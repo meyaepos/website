@@ -1,14 +1,15 @@
 /**
- * 模組 1：管理員專區核心中樞（第一階段基礎資安加固版）
+ * 模組 1：管理員專區核心中樞（第一階段基礎資安加固版 ＋ 雙層分類樹同步）
  * 防護：
- * 1. 所有受保護 API 全面改走 POST JSON Body，杜絕 Session Token 暴露於 URL Query String
+ * 1. 所有受保護 API 全面走 POST JSON Body，杜絕 Session Token 暴露於 URL Query String
  * 2. 登出時主動呼叫後端 adminLogout 撤銷憑證
- * 3. 強化 escapeHtml (含單引號) 與圖片 https:// 協定檢查
+ * 3. 強化 escapeHtml（含單雙引號）與圖片 https:// 協定檢查
  */
 window.CORE_PRODUCT_KEYS = ['id', 'name', 'price', '條碼', '庫存數量', '商品狀態', '更新時間'];
 
 window.AdminState = {
   authPolicy: { mode: 'STRICT_SESSION', requirePin: true },
+  categories: [],
   products: [],
   productHeaders: [...window.CORE_PRODUCT_KEYS],
   rawFolderNames: [],
@@ -159,6 +160,7 @@ window.AdminCore = {
     }
 
     sessionStorage.removeItem('MEYA_SESSION_TOKEN');
+    AdminState.categories = [];
     AdminState.products = [];
     AdminState.rawFolderNames = [];
     AdminState.announcements = [];
@@ -227,6 +229,7 @@ window.AdminCore = {
   },
 
   applyDashboardData: function(data) {
+    AdminState.categories = Array.isArray(data.categories) ? data.categories : [];
     AdminState.rawFolderNames = data.rawFolderNames || [];
     AdminState.productHeaders = data.productHeaders || [...window.CORE_PRODUCT_KEYS];
     AdminState.announcements = data.announcements || [];
