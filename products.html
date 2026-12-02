@@ -7,8 +7,8 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Alex+Brush&family=Cormorant+Garamond:wght@400;500;600&family=Noto+Sans+TC:wght@300;400;500;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="./css/variables.css?v=20261126b">
-  <link rel="stylesheet" href="./css/style.css?v=20261126b">
+  <link rel="stylesheet" href="./css/variables.css?v=20261202">
+  <link rel="stylesheet" href="./css/style.css?v=20261202">
 </head>
 <body class="cart-disabled">
 
@@ -49,12 +49,13 @@
       </div>
     </div>
 
+    <!-- 手機版雙語精品導覽列 -->
     <nav class="mobile-nav" aria-label="行動裝置選單">
-      <a href="./index.html?section=catalog" class="mobile-nav-link">新品上市</a>
-      <a href="./products.html" class="mobile-nav-link active">所有商品</a>
-      <a href="./index.html?section=articles" class="mobile-nav-link">批發知識文章</a>
-      <a href="./index.html?section=faq" class="mobile-nav-link">Q&amp;A</a>
-      <a href="#contact" class="mobile-nav-link" data-scroll-target="contact">聯絡我們</a>
+      <a href="./index.html?section=catalog" class="mobile-nav-link"><span class="nav-zh">新品上市</span><span class="nav-en">NEW IN</span></a>
+      <a href="./products.html" class="mobile-nav-link active"><span class="nav-zh">所有商品</span><span class="nav-en">SHOP ALL</span></a>
+      <a href="./index.html?section=articles" class="mobile-nav-link"><span class="nav-zh">批發知識文章</span><span class="nav-en">JOURNAL</span></a>
+      <a href="./index.html?section=faq" class="mobile-nav-link"><span class="nav-zh">Q&amp;A</span><span class="nav-en">F.A.Q</span></a>
+      <a href="#contact" class="mobile-nav-link" data-scroll-target="contact"><span class="nav-zh">聯絡我們</span><span class="nav-en">CONTACT</span></a>
     </nav>
 
     <div id="search-bar-drawer" class="search-drawer">
@@ -96,9 +97,9 @@
       <section class="shop-main" aria-label="商品列表">
         <div class="shop-toolbar">
           <div id="shop-sort-bar" class="shop-sort-group" role="group" aria-label="商品排序">
-            <button type="button" class="shop-sort-btn active" data-sort="default">最新上架</button>
-            <button type="button" class="shop-sort-btn" data-sort="price-asc">價格低到高</button>
-            <button type="button" class="shop-sort-btn" data-sort="price-desc">價格高到低</button>
+            <button type="button" class="shop-sort-btn active" data-sort="newest">最新</button>
+            <button type="button" class="shop-sort-btn" data-sort="price-asc">價格 ↑</button>
+            <button type="button" class="shop-sort-btn" data-sort="price-desc">價格 ↓</button>
           </div>
           <div id="shop-result-summary" class="shop-result-summary">商品載入中...</div>
         </div>
@@ -217,7 +218,7 @@
     </div>
   </div>
 
-  <script src="./js/config.js?v=20261126b"></script>
-  <script src="./js/products.js?v=20261126b"></script>
+  <script src="./js/config.js?v=20261202"></script>
+  <script src="./js/products.js?v=20261202"></script>
 </body>
 </html>
