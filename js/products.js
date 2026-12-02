@@ -1,22 +1,41 @@
 /**
- * is Meya 獨立「所有商品」目錄引擎
- * 功能：左側自動多層分類樹（支援 / 分隔主次分類）、三段排序、每頁 48 件（4×12）圓形分頁、0 元遮蔽與 2K 放大燈箱
+ * is Meya 獨立「所有商品」目錄引擎（雙層分類樹 ＋ 自動新品專區滿 48 件 ＋ 真實上架時間／價格排序）
  * 安全：全程純 DOM textContent 安全渲染防 XSS，圖片強制驗證 https:// 協定白名單，零前端機密
  */
 const OFFICIAL_LINE_URL = 'https://lin.ee/7gVn9gX';
 const PUBLIC_CACHE_KEY = 'MEYA_PUBLIC_WEBSITE_CACHE_V2';
-const PAGE_SIZE = 48; // 桌機 4 欄 × 12 列 ｜ 平板 3 欄 × 16 列 ｜ 手機 2 欄 × 24 列
+const PAGE_SIZE = 48;
+const AUTO_NEW_MIN_COUNT = 48;
 
+const DEFAULT_CATEGORY_TREE = [
+  { name: '新品專區 NEW IN', type: 'AUTO_NEW', sortOrder: 10, children: [] },
+  { name: 'Wiggle Wiggle', type: 'NORMAL', sortOrder: 20, children: [] },
+  {
+    name: '飾品 JEWELRY',
+    type: 'NORMAL',
+    sortOrder: 30,
+    children: ['日常配飾／戒指', '日常配飾／耳環', '日常配飾／項鍊', '日常配飾／手環 手鍊', '輕奢銀耀系列']
+  },
+  {
+    name: '髮飾 HAIR ACCESSORIES',
+    type: 'NORMAL',
+    sortOrder: 40,
+    children: ['Hairpin 髮夾／鯊魚夾', 'Scrunchie 髮圈／大腸髮圈']
+  }
+];
+
+let categoryTree = DEFAULT_CATEGORY_TREE.slice();
 let allPublishedProducts = [];
-let detectedCategoryKey = null;
-let activeParentCat = 'ALL'; // 'ALL' 或主分類名稱
-let activeChildCat = '';     // 空字串代表整組主分類，或指定子分類名稱
-let activeSort = 'default';  // 'default' | 'price-asc' | 'price-desc'
+let activeParentCat = 'ALL'; // 'ALL' 或大分類名稱
+let activeParentType = 'ALL'; // 'ALL' | 'AUTO_NEW' | 'NORMAL'
+let activeChildCat = '';
+let activeSort = 'newest'; // 'newest' | 'price-asc' | 'price-desc'
 let currentPage = 1;
 const expandedParentSet = new Set();
+let hasInitializedExpand = false;
 
 let lastRenderedAnnouncementsKey = '';
-let lastRenderedProductsKey = '';
+let lastRenderedCatalogKey = '';
 
 let currentModalProduct = null;
 let currentModalGallery = [];
@@ -30,6 +49,40 @@ function parseValidPrice(rawPrice) {
   return Number.isFinite(num) && num > 0 ? num : 0;
 }
 
+/**
+ * 跨瀏覽器（含 iOS Safari / LINE 內建瀏覽器）安全解析日期時間字串為時間戳
+ */
+function parseDateTimeMs(rawStr) {
+  const s = String(rawStr || '').trim();
+  if (!s) return 0;
+  const m = s.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?:[ T](\d{1,2}):(\d{1,2})(?::(\d{1,2}))?)?/);
+  if (m) {
+    const dt = new Date(
+      Number(m[1]),
+      Number(m[2]) - 1,
+      Number(m[3]),
+      Number(m[4] || 0),
+      Number(m[5] || 0),
+      Number(m[6] || 0)
+    );
+    return Number.isFinite(dt.getTime()) ? dt.getTime() : 0;
+  }
+  const fallback = Date.parse(s);
+  return Number.isFinite(fallback) ? fallback : 0;
+}
+
+function getYearMonthFromStr(rawStr) {
+  const s = String(rawStr || '').trim();
+  const m = s.match(/^(\d{4})[-/](\d{1,2})/);
+  if (!m) return '';
+  return m[1] + '-' + String(m[2]).padStart(2, '0');
+}
+
+function getCurrentYearMonth() {
+  const now = new Date();
+  return now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0');
+}
+
 function formatCdnImageUrl(rawUrl, widthPx) {
   const url = String(rawUrl || '').trim();
   if (!url || !/^https:\/\//i.test(url)) return '';
@@ -39,14 +92,37 @@ function formatCdnImageUrl(rawUrl, widthPx) {
   return url;
 }
 
-function parseCategoryParts(rawVal) {
-  const str = String(rawVal || '').trim();
-  if (!str) return { parent: '', child: '' };
-  const parts = str.split(/[\/／>]/).map(s => s.trim()).filter(Boolean);
-  if (parts.length >= 2) {
-    return { parent: parts[0], child: parts.slice(1).join(' / ') };
+function normalizeProductCategories(p, idx) {
+  let main = String(p.mainCategory || '').trim();
+  let sub = String(p.subCategory || '').trim();
+
+  if (!main && p['分類']) {
+    const raw = String(p['分類']).trim();
+    if (raw.indexOf('>') !== -1) {
+      const parts = raw.split('>').map(s => s.trim()).filter(Boolean);
+      main = parts[0] || '';
+      sub = parts.slice(1).join(' > ');
+    } else if (raw.indexOf('/') !== -1) {
+      const parts = raw.split('/').map(s => s.trim()).filter(Boolean);
+      main = parts[0] || '';
+      sub = parts.slice(1).join('／');
+    } else {
+      main = raw;
+    }
   }
-  return { parent: parts[0] || '', child: '' };
+
+  const pubStr = String(p.publishedAt || '').trim();
+  const sortNum = p.sortOrder !== undefined && p.sortOrder !== '' ? Number(p.sortOrder) : 100;
+
+  return {
+    ...p,
+    mainCategory: main,
+    subCategory: sub,
+    _origIdx: idx,
+    _sortOrder: Number.isFinite(sortNum) ? sortNum : 100,
+    _pubMs: parseDateTimeMs(pubStr),
+    _pubYM: getYearMonthFromStr(pubStr)
+  };
 }
 
 // 動態跑馬燈控制器
@@ -278,12 +354,27 @@ function applyWebsitePayload(data) {
     MarqueeRunner.start(text);
   }
 
+  const incomingCats = (Array.isArray(data.categories) && data.categories.length > 0)
+    ? data.categories
+    : DEFAULT_CATEGORY_TREE;
   const products = data.products || [];
-  const prodKey = JSON.stringify(products);
-  if (prodKey !== lastRenderedProductsKey) {
-    lastRenderedProductsKey = prodKey;
-    allPublishedProducts = products.map((p, idx) => ({ ...p, _origIdx: idx }));
-    detectCategoryKey();
+  const catalogKey = JSON.stringify({ c: incomingCats, p: products });
+
+  if (catalogKey !== lastRenderedCatalogKey) {
+    lastRenderedCatalogKey = catalogKey;
+    categoryTree = incomingCats;
+    allPublishedProducts = products.map((p, idx) => normalizeProductCategories(p, idx));
+
+    // 首次載入預設展開所有含小分類的大類（對齊專櫃左側目錄視覺）
+    if (!hasInitializedExpand) {
+      categoryTree.forEach(g => {
+        if (Array.isArray(g.children) && g.children.length > 0) {
+          expandedParentSet.add(g.name);
+        }
+      });
+      hasInitializedExpand = true;
+    }
+
     renderCategoryTree();
     renderFilteredProducts(true);
   }
@@ -317,6 +408,7 @@ async function initProductsPage() {
       localStorage.setItem(PUBLIC_CACHE_KEY, JSON.stringify({
         config: data.config || {},
         announcements: data.announcements || [],
+        categories: data.categories || [],
         products: data.products || [],
         articles: data.articles || [],
         faqs: data.faqs || []
@@ -328,6 +420,7 @@ async function initProductsPage() {
     console.error('[is Meya] 所有商品頁連線診斷：', error);
     if (!hasLocalCache) {
       MarqueeRunner.start('is Meya 韓國精品服飾・純銀飾品');
+      renderCategoryTree();
       document.getElementById('shop-result-summary').textContent = '目前尚未連線至商品資料庫，歡迎聯繫官方門市洽詢';
       document.getElementById('shop-product-grid').innerHTML =
         '<p style="grid-column: 1 / -1; text-align: center; color: #888; padding: 52px 0; font-size: 14px;">商品型錄準備中，歡迎直接聯繫官方門市洽詢。</p>';
@@ -347,69 +440,95 @@ function renderConfig(config) {
   }
 }
 
-// ================= 左側多層分類樹（支援「飾品/耳環」自動分層展開） =================
+// ================= 排序與「自動新品專區（當月新品 ＋ 補滿 48 件）」核心引擎 =================
 
-function detectCategoryKey() {
-  detectedCategoryKey = null;
-  for (let i = 0; i < allPublishedProducts.length; i++) {
-    const keys = Object.keys(allPublishedProducts[i]);
-    const hit = keys.find(k => ['分類', '類別', '系列', 'category', 'type'].includes(k.toLowerCase()));
-    if (hit) {
-      detectedCategoryKey = hit;
-      break;
-    }
-  }
+function compareByNewest(a, b) {
+  if (b._pubMs !== a._pubMs) return b._pubMs - a._pubMs;
+  if (a._sortOrder !== b._sortOrder) return a._sortOrder - b._sortOrder;
+  return a._origIdx - b._origIdx;
 }
 
-function buildCategoryTreeData() {
-  const map = new Map(); // parent -> { count, children: Map(child -> count) }
+/**
+ * 新品專區自動篩選規則：
+ * 1. 優先抓取「當月」最新上架商品（依上架時間由新到舊）
+ * 2. 若當月新品不足 48 項，自動依上架時間由新到舊補入以往上架商品至滿 48 項（或全數已上架商品）
+ */
+function getAutoNewProducts() {
+  const sortedNewest = allPublishedProducts.slice().sort(compareByNewest);
+  const currentYM = getCurrentYearMonth();
 
-  allPublishedProducts.forEach(p => {
-    const raw = detectedCategoryKey ? p[detectedCategoryKey] : '';
-    const { parent, child } = parseCategoryParts(raw);
-    if (!parent) return;
+  const thisMonthItems = [];
+  const earlierItems = [];
 
-    if (!map.has(parent)) {
-      map.set(parent, { count: 0, children: new Map() });
-    }
-    const group = map.get(parent);
-    group.count++;
-    if (child) {
-      group.children.set(child, (group.children.get(child) || 0) + 1);
-      // 首次載入預設展開有子分類的群組
-      if (expandedParentSet.size === 0) expandedParentSet.add(parent);
+  sortedNewest.forEach(p => {
+    if (p._pubYM && p._pubYM === currentYM) {
+      thisMonthItems.push(p);
+    } else {
+      earlierItems.push(p);
     }
   });
 
-  return map;
+  if (thisMonthItems.length >= AUTO_NEW_MIN_COUNT) {
+    return thisMonthItems;
+  }
+  const need = AUTO_NEW_MIN_COUNT - thisMonthItems.length;
+  return thisMonthItems.concat(earlierItems.slice(0, need));
+}
+
+function countProductsInGroup(group) {
+  if (group.type === 'AUTO_NEW') {
+    return getAutoNewProducts().length;
+  }
+  return allPublishedProducts.filter(p => p.mainCategory === group.name).length;
+}
+
+function countProductsInChild(parentName, childName) {
+  return allPublishedProducts.filter(
+    p => p.mainCategory === parentName && p.subCategory === childName
+  ).length;
+}
+
+// ================= 左側雙層分類樹（一律完整顯示全部分類） =================
+
+function makeCatRowButton(labelText, countNum, className, isActive) {
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = className + (isActive ? ' active' : '');
+
+  const labelSpan = document.createElement('span');
+  labelSpan.textContent = '› ' + labelText;
+
+  const badge = document.createElement('span');
+  badge.className = 'cat-count-badge';
+  badge.textContent = String(countNum);
+
+  btn.appendChild(labelSpan);
+  btn.appendChild(badge);
+  return btn;
 }
 
 function renderCategoryTree() {
   const container = document.getElementById('shop-category-tree');
   if (!container) return;
 
-  const treeMap = buildCategoryTreeData();
   container.textContent = '';
 
-  // 1. 全部商品頂部項目
-  const allBtn = document.createElement('button');
-  allBtn.type = 'button';
-  allBtn.className = 'cat-parent-btn' + (activeParentCat === 'ALL' ? ' active' : '');
-  const allLeft = document.createElement('span');
-  allLeft.textContent = `› 全部商品 (${allPublishedProducts.length})`;
-  allBtn.appendChild(allLeft);
+  // 1. 全部商品
+  const allBtn = makeCatRowButton('全部商品', allPublishedProducts.length, 'cat-parent-btn', activeParentCat === 'ALL');
   allBtn.addEventListener('click', () => {
     activeParentCat = 'ALL';
+    activeParentType = 'ALL';
     activeChildCat = '';
     onCategorySelected();
   });
   container.appendChild(allBtn);
 
-  // 2. 各主分類與可收合子分類
-  treeMap.forEach((group, parentName) => {
-    const hasChildren = group.children.size > 0;
-    const isExpanded = expandedParentSet.has(parentName);
-    const isParentActive = activeParentCat === parentName && !activeChildCat;
+  // 2. 依 CategoryDB 順序完整呈現所有大分類與小分類
+  categoryTree.forEach(group => {
+    const children = Array.isArray(group.children) ? group.children : [];
+    const hasChildren = children.length > 0;
+    const isExpanded = expandedParentSet.has(group.name);
+    const isParentActive = activeParentCat === group.name && !activeChildCat;
 
     const groupEl = document.createElement('div');
     groupEl.className = 'cat-group' + (isExpanded ? ' expanded' : '');
@@ -417,14 +536,12 @@ function renderCategoryTree() {
     const row = document.createElement('div');
     row.className = 'cat-parent-row';
 
-    const parentBtn = document.createElement('button');
-    parentBtn.type = 'button';
-    parentBtn.className = 'cat-parent-btn' + (isParentActive ? ' active' : '');
-    parentBtn.textContent = `› ${parentName} (${group.count})`;
+    const parentBtn = makeCatRowButton(group.name, countProductsInGroup(group), 'cat-parent-btn', isParentActive);
     parentBtn.addEventListener('click', () => {
-      activeParentCat = parentName;
+      activeParentCat = group.name;
+      activeParentType = group.type || 'NORMAL';
       activeChildCat = '';
-      if (hasChildren) expandedParentSet.add(parentName);
+      if (hasChildren) expandedParentSet.add(group.name);
       onCategorySelected();
     });
     row.appendChild(parentBtn);
@@ -437,8 +554,8 @@ function renderCategoryTree() {
       toggleBtn.textContent = isExpanded ? '⌃' : '⌄';
       toggleBtn.addEventListener('click', e => {
         e.stopPropagation();
-        if (expandedParentSet.has(parentName)) expandedParentSet.delete(parentName);
-        else expandedParentSet.add(parentName);
+        if (expandedParentSet.has(group.name)) expandedParentSet.delete(group.name);
+        else expandedParentSet.add(group.name);
         renderCategoryTree();
       });
       row.appendChild(toggleBtn);
@@ -449,16 +566,19 @@ function renderCategoryTree() {
     if (hasChildren) {
       const childWrap = document.createElement('div');
       childWrap.className = 'cat-children';
-      group.children.forEach((childCount, childName) => {
-        const isChildActive = activeParentCat === parentName && activeChildCat === childName;
-        const cBtn = document.createElement('button');
-        cBtn.type = 'button';
-        cBtn.className = 'cat-child-btn' + (isChildActive ? ' active' : '');
-        cBtn.textContent = `› ${childName} (${childCount})`;
+      children.forEach(childName => {
+        const isChildActive = activeParentCat === group.name && activeChildCat === childName;
+        const cBtn = makeCatRowButton(
+          childName,
+          countProductsInChild(group.name, childName),
+          'cat-child-btn',
+          isChildActive
+        );
         cBtn.addEventListener('click', () => {
-          activeParentCat = parentName;
+          activeParentCat = group.name;
+          activeParentType = group.type || 'NORMAL';
           activeChildCat = childName;
-          expandedParentSet.add(parentName);
+          expandedParentSet.add(group.name);
           onCategorySelected();
         });
         childWrap.appendChild(cBtn);
@@ -474,19 +594,17 @@ function onCategorySelected() {
   renderCategoryTree();
   renderFilteredProducts(true);
 
-  // 更新麵包屑與手機分類按鈕標題
   const displayLabel = activeParentCat === 'ALL'
-    ? '商品'
+    ? '所有商品'
     : (activeChildCat ? `${activeParentCat} / ${activeChildCat}` : activeParentCat);
 
   const pageTitle = document.getElementById('shop-page-title');
   const bcCurrent = document.getElementById('shop-breadcrumb-current');
   const mobileLabel = document.getElementById('mobile-cat-current');
-  if (pageTitle) pageTitle.textContent = activeParentCat === 'ALL' ? '商品' : (activeChildCat || activeParentCat);
+  if (pageTitle) pageTitle.textContent = activeParentCat === 'ALL' ? '所有商品' : (activeChildCat || activeParentCat);
   if (bcCurrent) bcCurrent.textContent = displayLabel;
   if (mobileLabel) mobileLabel.textContent = activeParentCat === 'ALL' ? '全部商品' : (activeChildCat || activeParentCat);
 
-  // 手機選完分類後自動收合抽屜
   const sidebar = document.getElementById('shop-sidebar');
   const toggleBtn = document.getElementById('btn-mobile-cat-toggle');
   if (sidebar && sidebar.classList.contains('mobile-open')) {
@@ -495,38 +613,46 @@ function onCategorySelected() {
   }
 }
 
-// ================= 篩選、排序與 48 件分頁渲染 =================
+// ================= 篩選、排序（最新上架時間 / 價格）與 48 件分頁渲染 =================
 
 function getFilteredAndSortedProducts() {
   const keyword = (document.getElementById('search-input').value || '').trim().toLowerCase();
 
-  const filtered = allPublishedProducts.filter(p => {
-    if (activeParentCat !== 'ALL') {
-      const rawCat = detectedCategoryKey ? p[detectedCategoryKey] : '';
-      const { parent, child } = parseCategoryParts(rawCat);
-      if (parent !== activeParentCat) return false;
-      if (activeChildCat && child !== activeChildCat) return false;
-    }
+  let pool;
+  if (activeParentCat === 'ALL') {
+    pool = allPublishedProducts.slice();
+  } else if (activeParentType === 'AUTO_NEW') {
+    pool = getAutoNewProducts();
+  } else {
+    // 點選大類 -> 呈現該大類全部商品；點選小類 -> 精準篩選該小類
+    pool = allPublishedProducts.filter(p => {
+      if (p.mainCategory !== activeParentCat) return false;
+      if (activeChildCat && p.subCategory !== activeChildCat) return false;
+      return true;
+    });
+  }
 
-    if (!keyword) return true;
-    return Object.keys(p)
-      .filter(k => k !== 'image' && k !== 'images' && k !== '_origIdx')
-      .some(k => String(p[k] || '').toLowerCase().includes(keyword));
-  });
+  const filtered = keyword
+    ? pool.filter(p =>
+        Object.keys(p)
+          .filter(k => k !== 'image' && k !== 'images' && !k.startsWith('_'))
+          .some(k => String(p[k] || '').toLowerCase().includes(keyword))
+      )
+    : pool;
 
   const sorted = filtered.slice();
   if (activeSort === 'price-asc' || activeSort === 'price-desc') {
     sorted.sort((a, b) => {
       const pa = parseValidPrice(a.price);
       const pb = parseValidPrice(b.price);
-      // 無售價（0 元洽詢）固定排在最後，絕不混進最低價或最高價
-      if (pa <= 0 && pb <= 0) return a._origIdx - b._origIdx;
+      // 0 元洽詢商品固定排於最末
+      if (pa <= 0 && pb <= 0) return compareByNewest(a, b);
       if (pa <= 0) return 1;
       if (pb <= 0) return -1;
       return activeSort === 'price-asc' ? (pa - pb) : (pb - pa);
     });
   } else {
-    sorted.sort((a, b) => a._origIdx - b._origIdx);
+    sorted.sort(compareByNewest);
   }
 
   return sorted;
@@ -549,17 +675,23 @@ function renderFilteredProducts(resetPage = false) {
       summaryEl.textContent = '共 0 件商品';
     } else {
       const endNo = Math.min(totalItems, startIdx + PAGE_SIZE);
-      summaryEl.textContent = `顯示第 ${startIdx + 1}–${endNo} 件，共 ${totalItems} 件商品`;
+      const extraNote = activeParentType === 'AUTO_NEW' ? '（優先當月新品・自動補滿最新 48 項）' : '';
+      summaryEl.textContent = `顯示第 ${startIdx + 1}–${endNo} 件，共 ${totalItems} 件商品${extraNote}`;
     }
   }
 
   const grid = document.getElementById('shop-product-grid');
   grid.textContent = '';
 
+  const curatedNote = document.getElementById('shop-curated-note');
+  if (curatedNote) {
+    curatedNote.style.display = (totalItems > 0 && totalItems < 12) ? 'flex' : 'none';
+  }
+
   if (pageItems.length === 0) {
     const emptyP = document.createElement('p');
     emptyP.style.cssText = 'grid-column: 1 / -1; text-align: center; color: #888; padding: 56px 0; font-size: 14px;';
-    emptyP.textContent = '目前此分類或關鍵字尚無符合商品，歡迎切換分類或聯繫官方 LINE 洽詢。';
+    emptyP.textContent = '此分類新品正陸續籌備上架中，歡迎瀏覽其他館別或聯繫官方 LINE 洽詢最新現貨。';
     grid.appendChild(emptyP);
     renderPagination(0, 1);
     return;
@@ -637,7 +769,6 @@ function renderPagination(totalItems, totalPages) {
 
   nav.appendChild(makeBtn('«', currentPage - 1, false, currentPage <= 1, '上一頁'));
 
-  // 智慧頁碼視窗（頁數過多時自動以 … 收合）
   const pages = [];
   if (totalPages <= 9) {
     for (let p = 1; p <= totalPages; p++) pages.push(p);
@@ -714,11 +845,14 @@ function openProductModal(product) {
   renderModalGallery();
 
   const specBox = document.getElementById('modal-dynamic-specs');
-  const hiddenKeys = new Set(['id', 'name', 'price', 'image', 'images', '狀態', '_origIdx']);
+  const hiddenKeys = new Set([
+    'id', 'name', 'price', 'image', 'images', '狀態',
+    'mainCategory', 'subCategory', 'sortOrder', 'publishedAt'
+  ]);
   specBox.textContent = '';
 
   Object.keys(product).forEach(k => {
-    if (hiddenKeys.has(k)) return;
+    if (hiddenKeys.has(k) || k.startsWith('_')) return;
     const val = String(product[k] || '').trim();
     if (!val) return;
     const line = document.createElement('div');
@@ -814,17 +948,15 @@ function bindEvents() {
 
   searchInput.addEventListener('input', () => renderFilteredProducts(true));
 
-  // 排序按鈕
   document.querySelectorAll('#shop-sort-bar .shop-sort-btn').forEach(btn => {
     btn.addEventListener('click', () => {
-      activeSort = btn.dataset.sort || 'default';
+      activeSort = btn.dataset.sort || 'newest';
       document.querySelectorAll('#shop-sort-bar .shop-sort-btn').forEach(b => b.classList.remove('active'));
       btn.classList.add('active');
       renderFilteredProducts(true);
     });
   });
 
-  // 手機分類抽屜開關
   const mobileCatBtn = document.getElementById('btn-mobile-cat-toggle');
   const sidebar = document.getElementById('shop-sidebar');
   if (mobileCatBtn && sidebar) {
@@ -834,7 +966,6 @@ function bindEvents() {
     });
   }
 
-  // 本頁聯絡我們平滑捲動
   document.querySelectorAll('[data-scroll-target]').forEach(link => {
     link.addEventListener('click', e => {
       const targetId = link.getAttribute('data-scroll-target');
