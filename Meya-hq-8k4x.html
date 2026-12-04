@@ -6,8 +6,8 @@
   <meta name="robots" content="noindex, nofollow">
   <title>MEYA 內部管理專區</title>
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="./css/admin.css?v=20261202">
-  <link rel="stylesheet" href="./css/labels.css?v=20261202">
+  <link rel="stylesheet" href="./css/admin.css?v=20261204">
+  <link rel="stylesheet" href="./css/labels.css?v=20261204">
   <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/jsbarcode@3.11.6/dist/JsBarcode.all.min.js"></script>
 </head>
@@ -43,7 +43,7 @@
         <span id="nav-ready-badge" class="badge badge-ready" style="display:none;">0</span>
       </div>
       <div class="nav-item" data-tab="tab-excel-builder">
-        <span>Excel 智慧建庫與匯出</span>
+        <span>Excel 智慧建庫與對標合併</span>
       </div>
       <div class="nav-item" data-tab="tab-articles">
         <span>批發知識文章管理</span>
@@ -104,7 +104,10 @@
 
           <div id="ready-priority-bar" class="ready-priority-bar" style="display:none;">
             <div id="ready-priority-text"></div>
-            <button id="btn-filter-ready" class="btn btn-success">⚡ 只看有原圖待上架</button>
+            <div class="toolbar-group" style="gap:8px;">
+              <button id="btn-filter-ready" class="btn btn-success">⚡ 只看有原圖待上架</button>
+              <button id="btn-auto-bind-unpublished" class="btn btn-warning" style="display:none;" title="僅針對從未上架且未綁圖之商品自動抓圖上架">🤖 一鍵自動歸檔上架</button>
+            </div>
           </div>
 
           <div class="card">
@@ -151,20 +154,20 @@
           </div>
         </section>
 
-        <!-- 分頁 2：Excel 智慧建庫與跨庫匯出 -->
+        <!-- 分頁 2：Excel / CSV / BAS 智慧建庫、對標合併與跨庫匯出 -->
         <section id="tab-excel-builder" class="tab-panel">
           <div class="card">
             <div class="card-head">
               <div>
-                <h3>Excel / CSV 智慧辨識建庫區</h3>
-                <p class="card-desc">匯入資料預設進入「進銷存資料庫 (DB_INVENTORY) ➔ 商品主檔」，與形象網站呈現層完全分離，不互相覆蓋。</p>
+                <h3>Excel / CSV / BAS 智慧辨識建庫與對標合併區</h3>
+                <p class="card-desc">匯入與對標合併皆寫入「進銷存資料庫 (DB_INVENTORY) ➔ 商品主檔」，與形象網站公開呈現層隔離，絕不外洩內部架構金額或成本。</p>
               </div>
             </div>
 
             <div id="file-dropzone" class="dropzone">
-              <p class="dropzone-title">📂 點擊選擇或直接將 Excel / CSV 拖曳至此</p>
-              <p class="dropzone-sub">支援增量匯入（自動阻擋既有編碼、只導入新商品），或依原表結構自動長出全新資料表分頁</p>
-              <input type="file" id="local-sheet-input" accept=".xlsx,.xls,.csv" style="display:none;">
+              <p class="dropzone-title">📂 點擊選擇或直接將 Excel / CSV / BAS 檔案拖曳至此</p>
+              <p class="dropzone-sub">支援「增量導入新商品」、「建立全新分頁」，以及「依商品編號對標補齊空白／人工確認覆蓋」</p>
+              <input type="file" id="local-sheet-input" accept=".xlsx,.xls,.csv,.bas" style="display:none;">
             </div>
 
             <div id="excel-analyze-panel" class="analyze-panel" style="display:none;">
@@ -184,6 +187,10 @@
                   <strong>模式 A：增量匯入進銷存「商品主檔」（自動略過既有編碼・只導新商品）</strong>
                   <span>依商品編號 (id) 極速比對：已存在的商品自動阻擋不覆蓋，尚未建檔的新商品直接一鍵匯入。</span>
                 </div>
+                <div id="mode-card-diff" class="mode-card" data-mode="UPDATE_EXISTING_DIFF">
+                  <strong>模式 C：既有商品對標合併（自動補空白 ＋ 衝突人工確認覆蓋）</strong>
+                  <span>依商品編號 (id) 對標既有主檔（適用 BAS 架構金額表合併）：空白欄位預設勾選補齊，已有舊值衝突強制列出「原值 ➔ 新值」由人工逐項確認，寫入前自動建立備份快照。</span>
+                </div>
                 <div id="mode-card-new" class="mode-card" data-mode="CREATE_NEW_TABLE">
                   <strong>模式 B：依此檔案長出全新資料表分頁（進銷存庫）</strong>
                   <span>以原欄位完整建立一張新分頁（若分頁已存在則自動追加欄位與資料列）。</span>
@@ -194,13 +201,13 @@
               </div>
 
               <div class="sub-block">
-                <strong class="sub-title">系統自動辨識之欄位結構（可微調目標欄位名稱，取消勾選則略過）：</strong>
+                <strong class="sub-title">系統自動辨識之欄位結構（勾選本次要處理的欄位，可微調目標欄位名稱）：</strong>
                 <div class="table-wrap scroll-box-md">
                   <table>
                     <thead>
                       <tr>
-                        <th style="width:52px;">匯入</th>
-                        <th>來源 Excel 欄位</th>
+                        <th style="width:52px;">納入</th>
+                        <th>來源檔案欄位</th>
                         <th>對應資料庫欄位（可編輯）</th>
                         <th>系統辨識結果</th>
                         <th>範例資料（第 1 筆）</th>
@@ -211,11 +218,56 @@
                 </div>
               </div>
 
-              <div class="sub-block">
+              <!-- 模式 A / B 專用：原始資料預覽表 -->
+              <div id="excel-preview-block" class="sub-block">
                 <strong class="sub-title">資料內容預覽（前 10 筆）：</strong>
                 <div class="table-wrap scroll-box-sm">
                   <table id="excel-preview-table"></table>
                 </div>
+              </div>
+
+              <!-- 模式 C 專用：人工確認覆蓋差異審查表 -->
+              <div id="diff-review-panel" class="sub-block" style="display:none;">
+                <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
+                  <strong class="sub-title" style="margin:0;">🔍 人工差異審查與覆蓋勾選表（未勾選項目絕不寫入）：</strong>
+                  <div class="toolbar-group" style="gap:6px;">
+                    <button type="button" id="btn-diff-select-blanks" class="btn btn-outline btn-xs">🟢 全選「補空白」</button>
+                    <button type="button" id="btn-diff-select-conflicts" class="btn btn-warning btn-xs">🟠 全選目前篩選「衝突覆蓋」</button>
+                    <button type="button" id="btn-diff-clear-all" class="btn btn-outline btn-xs">⬜ 全部取消勾選</button>
+                  </div>
+                </div>
+
+                <div class="toolbar-group" style="margin-bottom:10px; gap:8px; flex-wrap:wrap;">
+                  <select id="diff-filter-type" class="input-ctrl">
+                    <option value="ALL">顯示全部差異</option>
+                    <option value="CONFLICT">🟠 只看數值衝突（需人工確認）</option>
+                    <option value="FILL_BLANK">🟢 只看補齊空白</option>
+                    <option value="CHECKED">✅ 只看已勾選項目</option>
+                  </select>
+                  <select id="diff-filter-field" class="input-ctrl">
+                    <option value="ALL">全部欄位</option>
+                  </select>
+                  <input type="text" id="diff-filter-search" class="input-ctrl" placeholder="搜尋商品編號或品名...">
+                  <span id="diff-selected-counter" class="pill pill-ok">已勾選 0 項</span>
+                </div>
+
+                <div class="table-wrap scroll-box-md" style="max-height:380px;">
+                  <table>
+                    <thead>
+                      <tr>
+                        <th style="width:48px;">寫入</th>
+                        <th style="width:110px;">判定類型</th>
+                        <th style="width:150px;">商品編號 (id)</th>
+                        <th>商品名稱</th>
+                        <th style="width:130px;">目標欄位</th>
+                        <th>主檔原值 ➔ 新檔數值</th>
+                      </tr>
+                    </thead>
+                    <tbody id="diff-review-tbody"></tbody>
+                  </table>
+                </div>
+
+                <div id="diff-pagination-bar" class="pagination-bar" style="margin-top:8px;"></div>
               </div>
 
               <div class="action-right">
@@ -860,13 +912,41 @@
     </div>
   </div>
 
-  <script src="./js/config.js?v=20261202"></script>
-  <script src="./js/admin-core.js?v=20261202"></script>
-  <script src="./js/admin-products.js?v=20261202"></script>
-  <script src="./js/admin-media-upload.js?v=20261202"></script>
-  <script src="./js/admin-excel.js?v=20261202"></script>
-  <script src="./js/admin-content.js?v=20261202"></script>
-  <script src="./js/admin-labels.js?v=20261202"></script>
-  <script src="./js/admin-site.js?v=20261202"></script>
+  <!-- 彈窗 6（第三批預留骨架）：安全一鍵自動抓圖歸檔上架警示與進度視窗 -->
+  <div id="auto-bind-modal" class="modal-overlay">
+    <div class="modal-box" style="max-width:680px;">
+      <div class="modal-head">
+        <span>🤖 安全批量自動抓圖歸檔上架（防誤上架安全檢查）</span>
+        <button id="btn-close-autobind-x" class="btn btn-icon-close">✕</button>
+      </div>
+      <div class="edit-modal-body" style="padding:20px;">
+        <div style="background:#fef2f2; border:1px solid #fecaca; color:#991b1b; padding:12px 14px; border-radius:6px; font-size:13px; line-height:1.7; margin-bottom:14px;">
+          <strong>⚠️ 安全警示與嚴格範圍鎖定：</strong><br>
+          1. 本功能<strong>僅會抓取「從未上架官網（未上架）」且「尚無任何已綁定圖片」</strong>之商品。<br>
+          2. 凡曾經處理過的 <strong>「下架／已下架」</strong>、<strong>「已上架」</strong> 或 <strong>「已有圖片」</strong> 商品，前後端雙重鎖定一律排除，絕不誤上架。<br>
+          3. 系統將依檔名順序自動設第 1 張為主圖並立即上架，<strong>完成後請務必逐筆複核主圖順序與前台雙層分類</strong>。
+        </div>
+        <div id="auto-bind-summary" style="font-size:13px; color:#334155; margin-bottom:10px;"></div>
+        <div id="auto-bind-preview-list" style="max-height:220px; overflow-y:auto; border:1px solid #e2e8f0; border-radius:6px; padding:10px; background:#f8fafc; font-size:12.5px;"></div>
+        <div id="auto-bind-progress-box" style="display:none; margin-top:12px; padding:10px 12px; border-radius:6px; background:#eff6ff; border:1px solid #bfdbfe; color:#1e40af; font-size:13px;"></div>
+      </div>
+      <div class="modal-foot">
+        <span style="font-size:12px; color:#64748b;">每批自動分組處理 5 件，避免連線逾時</span>
+        <div class="toolbar-group">
+          <button id="btn-cancel-autobind" class="btn btn-outline">關閉</button>
+          <button id="btn-confirm-autobind" class="btn btn-danger">⚠️ 我已確認警示，開始批量自動歸檔上架</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="./js/config.js?v=20261204"></script>
+  <script src="./js/admin-core.js?v=20261204"></script>
+  <script src="./js/admin-products.js?v=20261204"></script>
+  <script src="./js/admin-media-upload.js?v=20261204"></script>
+  <script src="./js/admin-excel.js?v=20261204"></script>
+  <script src="./js/admin-content.js?v=20261204"></script>
+  <script src="./js/admin-labels.js?v=20261204"></script>
+  <script src="./js/admin-site.js?v=20261204"></script>
 </body>
 </html>
