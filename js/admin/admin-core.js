@@ -1,9 +1,9 @@
 /**
- * 模組 1：管理員專區核心中樞（第一階段基礎資安加固版 ＋ 多屬性分類與關鍵字規則同步）
+ * 模組 1：管理員專區核心中樞（極速單趟登入 ＋ 非阻塞背景掃描 ＋ 第一階段基礎資安加固版）
  * 防護：
  * 1. 所有受保護 API 全面走 POST JSON Body，杜絕 Session Token 暴露於 URL Query String
- * 2. 登出時主動呼叫後端 adminLogout 撤銷憑證，並清空前端記憶體狀態
- * 3. 強化 escapeHtml（含單雙引號）與圖片 https:// 協定白名單檢查
+ * 2. 登入時由後端單趟驗證並核發 Session 與儀表板資料，登出時主動向後端撤銷憑證並清空前端記憶體
+ * 3. 強化 escapeHtml（含單雙引號）與圖片 https:// 協定白名單檢查，所有異常提示皆用 textContent 安全輸出
  */
 window.CORE_PRODUCT_KEYS = ['id', 'name', 'price', '條碼', '庫存數量', '商品狀態', '更新時間'];
 
@@ -14,6 +14,8 @@ window.AdminState = {
   products: [],
   productHeaders: [...window.CORE_PRODUCT_KEYS],
   rawFolderNames: [],
+  rawFoldersNeedSync: false,
+  rawFoldersScanning: false,
   announcements: [],
   articles: [],
   faqs: [],
@@ -50,6 +52,11 @@ window.AdminCore = {
       });
     });
 
+    const rescanBtn = document.getElementById('btn-rescan-drive');
+    if (rescanBtn) {
+      rescanBtn.addEventListener('click', () => this.triggerBackgroundRawFolderScan(true));
+    }
+
     document.getElementById('btn-reload').addEventListener('click', () => this.loadDashboard());
     document.getElementById('btn-logout').addEventListener('click', () => this.lockAndLogout());
   },
@@ -79,6 +86,9 @@ window.AdminCore = {
   },
 
   tryRestoreSession: async function() {
+    const descEl = document.getElementById('login-policy-desc');
+    if (descEl) descEl.textContent = '⏳ 偵測到有效工作階段，正在秒速恢復後台...';
+
     try {
       const data = await this.apiPost('getAdminDashboard');
       if (data.status === 'success') {
@@ -90,6 +100,9 @@ window.AdminCore = {
     return false;
   },
 
+  /**
+   * 單趟極速登入：後端驗密成功後直接附帶儀表板資料，省去第二趟網路往返
+   */
   executeLogin: async function() {
     const errBox = document.getElementById('login-error-msg');
     const btn = document.getElementById('btn-login-submit');
@@ -103,14 +116,15 @@ window.AdminCore = {
 
     errBox.style.display = 'none';
     btn.disabled = true;
-    btn.textContent = '⏳ 驗證登入中...';
+    btn.textContent = '⏳ 驗證並同步後台資料中...';
 
     try {
       const res = await fetch(CONFIG.GAS_API_URL, {
         method: 'POST',
         body: JSON.stringify({
           action: 'adminLogin',
-          adminToken: adminToken
+          adminToken: adminToken,
+          includeDashboard: true
         })
       });
       const loginJson = await res.json();
@@ -120,12 +134,16 @@ window.AdminCore = {
 
       sessionStorage.setItem('MEYA_SESSION_TOKEN', loginJson.data.sessionToken);
 
-      const dashData = await this.apiPost('getAdminDashboard');
-      if (dashData.status !== 'success') {
-        throw new Error(dashData.message || '讀取後台資料失敗');
+      // 若後端已於單趟內直接回傳儀表板資料則立即解鎖；否則自動退回標準讀取相容舊版
+      if (loginJson.dashboard && loginJson.dashboard.status === 'success') {
+        this.unlockAdminUI(loginJson.dashboard);
+      } else {
+        const dashData = await this.apiPost('getAdminDashboard');
+        if (dashData.status !== 'success') {
+          throw new Error(dashData.message || '讀取後台資料失敗');
+        }
+        this.unlockAdminUI(dashData);
       }
-
-      this.unlockAdminUI(dashData);
     } catch (err) {
       errBox.textContent = err.message.replace(/^Unauthorized:\s*/, '');
       errBox.style.display = 'block';
@@ -165,6 +183,8 @@ window.AdminCore = {
     AdminState.categoryRules = [];
     AdminState.products = [];
     AdminState.rawFolderNames = [];
+    AdminState.rawFoldersNeedSync = false;
+    AdminState.rawFoldersScanning = false;
     AdminState.announcements = [];
     AdminState.articles = [];
     AdminState.faqs = [];
@@ -219,34 +239,32 @@ window.AdminCore = {
       }
       this.applyDashboardData(data);
     } catch (err) {
-      tbody.innerHTML = '';
-      const tr = document.createElement('tr');
-      const td = document.createElement('td');
-      td.colSpan = 7;
-      td.className = 'empty-cell';
-      td.style.color = '#e74c3c';
-      td.textContent = '載入失敗：' + err.message;
-      tr.appendChild(td);
-      tbody.appendChild(tr);
+      this.renderProductTableError('載入失敗：' + err.message);
     }
   },
 
-  applyDashboardData: function(data) {
-    AdminState.categories = Array.isArray(data.categories) ? data.categories : [];
-    AdminState.categoryRules = Array.isArray(data.categoryRules) ? data.categoryRules : [];
-    AdminState.rawFolderNames = data.rawFolderNames || [];
-    AdminState.productHeaders = data.productHeaders || [...window.CORE_PRODUCT_KEYS];
-    AdminState.announcements = data.announcements || [];
-    AdminState.articles = data.articles || [];
-    AdminState.faqs = data.faqs || [];
-    AdminState.errors = data.errors || [];
+  renderProductTableError: function(message) {
+    const tbody = document.getElementById('product-tbody');
+    if (!tbody) return;
+    tbody.textContent = '';
+    const tr = document.createElement('tr');
+    const td = document.createElement('td');
+    td.colSpan = 7;
+    td.className = 'empty-cell';
+    td.style.color = '#e74c3c';
+    td.style.fontWeight = '500';
+    td.textContent = message;
+    tr.appendChild(td);
+    tbody.appendChild(tr);
+  },
 
-    const folderPairs = AdminState.rawFolderNames.map(name => ({
+  recomputeProductFolderMatches: function() {
+    const folderPairs = (AdminState.rawFolderNames || []).map(name => ({
       raw: name,
       lower: String(name).trim().toLowerCase()
     }));
 
-    AdminState.products = (data.products || []).map(p => {
+    AdminState.products = (AdminState.products || []).map(p => {
       const prodId = String(p.id || '').trim();
       const prodLower = prodId.toLowerCase();
       const isPublishedOnWeb = p['狀態'] === '上架';
@@ -264,13 +282,94 @@ window.AdminCore = {
         _readyToMatch: !isPublishedOnWeb && Boolean(matchedFolder)
       };
     });
+  },
 
+  applyDashboardData: function(data) {
+    AdminState.categories = Array.isArray(data.categories) ? data.categories : [];
+    AdminState.categoryRules = Array.isArray(data.categoryRules) ? data.categoryRules : [];
+    AdminState.rawFolderNames = Array.isArray(data.rawFolderNames) ? data.rawFolderNames : [];
+    AdminState.rawFoldersNeedSync = data.rawFoldersNeedSync === true;
+    AdminState.productHeaders = data.productHeaders || [...window.CORE_PRODUCT_KEYS];
+    AdminState.announcements = data.announcements || [];
+    AdminState.articles = data.articles || [];
+    AdminState.faqs = data.faqs || [];
+    AdminState.errors = data.errors || [];
+    AdminState.products = Array.isArray(data.products) ? data.products : [];
+
+    this.recomputeProductFolderMatches();
     this.updateKpis();
-    if (window.AdminProducts) window.AdminProducts.renderTable(true);
+
+    // 顯性檢查商品模組是否成功載入，杜絕無聲卡在「載入資料中...」
+    if (window.AdminProducts && typeof window.AdminProducts.renderTable === 'function') {
+      window.AdminProducts.renderTable(true);
+    } else {
+      this.renderProductTableError(
+        '❌ 模組載入異常：找不到 ./js/admin/admin-products.js（或檔案語法遭截斷），請檢查 GitHub 檔案路徑與完整度後重新整理。'
+      );
+    }
+
     if (window.AdminExcel) window.AdminExcel.renderExportOptions(data.exportSheets || []);
     if (window.AdminContent) window.AdminContent.renderAll();
     if (window.AdminLabels) window.AdminLabels.syncData(data.config || {}, data.labelQueue || [], data.labelDbSource || '');
     if (window.AdminSite) window.AdminSite.renderAll(data.config || {});
+
+    // 若後端雲端原檔快取為冷啟動，於背景非同步掃描（完全不阻塞目前商品操作）
+    if (AdminState.rawFoldersNeedSync && !AdminState.rawFoldersScanning) {
+      this.triggerBackgroundRawFolderScan(false);
+    }
+  },
+
+  /**
+   * 非阻塞背景掃描雲端原檔資料夾（受後端 Auth.assertAuthorized 保護）
+   */
+  triggerBackgroundRawFolderScan: async function(forceRefresh) {
+    if (AdminState.rawFoldersScanning || !this.getSessionToken()) return;
+
+    AdminState.rawFoldersScanning = true;
+    const rescanBtn = document.getElementById('btn-rescan-drive');
+    if (rescanBtn) {
+      rescanBtn.disabled = true;
+      rescanBtn.textContent = '⏳ 掃描雲端原圖中...';
+    }
+    this.updateKpis();
+
+    try {
+      const json = await this.apiPost('scanRawFolders', { force: forceRefresh === true });
+      if (json.status !== 'success') {
+        if (this.handleAuthFailure(json.message)) return;
+        throw new Error(json.message || '雲端資料夾掃描失敗');
+      }
+
+      AdminState.rawFolderNames = Array.isArray(json.rawFolderNames) ? json.rawFolderNames : [];
+      AdminState.rawFoldersNeedSync = false;
+      AdminState.rawFoldersScanning = false;
+
+      this.recomputeProductFolderMatches();
+      this.updateKpis();
+
+      // 保持目前頁碼與篩選條件即時刷新待上架標記與一鍵上架按鈕
+      if (window.AdminProducts && typeof window.AdminProducts.renderTable === 'function') {
+        window.AdminProducts.renderTable(false);
+      }
+
+      if (forceRefresh === true) {
+        const readyCnt = AdminState.products.filter(p => p._readyToMatch).length;
+        alert(`✅ 雲端原檔掃描完成！共索引 ${AdminState.rawFolderNames.length} 個資料夾，偵測到 ${readyCnt} 件有原圖待上架商品。`);
+      }
+    } catch (err) {
+      console.error('[AdminCore] 背景掃描雲端原圖失敗：', err);
+      AdminState.rawFoldersScanning = false;
+      this.updateKpis();
+      if (forceRefresh === true) {
+        alert('❌ 重掃雲端原圖失敗：' + err.message);
+      }
+    } finally {
+      AdminState.rawFoldersScanning = false;
+      if (rescanBtn) {
+        rescanBtn.disabled = false;
+        rescanBtn.textContent = '🔄 重掃雲端原圖';
+      }
+    }
   },
 
   updateKpis: function() {
@@ -278,8 +377,9 @@ window.AdminCore = {
     const active = AdminState.products.filter(p => p['狀態'] === '上架').length;
     const notOnWeb = total - active;
     const readyList = AdminState.products.filter(p => p._readyToMatch);
+    const isColdScanning = AdminState.rawFoldersScanning && AdminState.rawFolderNames.length === 0;
 
-    document.getElementById('kpi-ready').textContent = readyList.length;
+    document.getElementById('kpi-ready').textContent = isColdScanning ? '掃描中...' : readyList.length;
     document.getElementById('kpi-total').textContent = total;
     document.getElementById('kpi-active').textContent = active;
     document.getElementById('kpi-pending').textContent = notOnWeb;
@@ -289,14 +389,24 @@ window.AdminCore = {
     readyBadge.style.display = readyList.length > 0 ? 'inline-block' : 'none';
 
     const priorityBar = document.getElementById('ready-priority-bar');
-    if (readyList.length > 0) {
+    const textEl = document.getElementById('ready-priority-text');
+    const btnFilterReady = document.getElementById('btn-filter-ready');
+
+    if (isColdScanning) {
+      textEl.textContent = '';
+      const strong = document.createElement('strong');
+      strong.textContent = '⏳ 正在背景掃描雲端原檔資料夾（掃描期間可照常搜尋、編修主檔與定位分類）...';
+      textEl.appendChild(strong);
+      if (btnFilterReady) btnFilterReady.style.display = 'none';
+      priorityBar.style.display = 'flex';
+    } else if (readyList.length > 0) {
       const previewIds = readyList.slice(0, 6).map(x => x.id).join('、');
-      const textEl = document.getElementById('ready-priority-text');
       textEl.textContent = '';
       const strong = document.createElement('strong');
       strong.textContent = `⚡ 系統自動偵測到 ${readyList.length} 筆商品已有原圖資料夾待上架官網`;
       textEl.appendChild(strong);
       textEl.appendChild(document.createTextNode(`（已自動置頂排序）：${previewIds}${readyList.length > 6 ? ' 等...' : ''}`));
+      if (btnFilterReady) btnFilterReady.style.display = 'inline-flex';
       priorityBar.style.display = 'flex';
     } else {
       priorityBar.style.display = 'none';
