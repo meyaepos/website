@@ -1,11 +1,13 @@
 /**
- * 模組 2：進銷存商品主檔管理、官網雙層分類定位、零拷貝圖庫選圖排序與上架引擎
+ * 模組 2：進銷存商品主檔管理、官網雙層分類定位、零拷貝圖庫選圖排序、安全一鍵自動歸檔上架引擎
  * 安全防護：
  * 1. 所有動態字串皆經 AdminCore.escapeHtml 或 textContent 處理，圖片網址經 AdminCore.sanitizeImageUrl 驗證
  * 2. 零硬編碼私有網域或密鑰，所有寫入皆經 AdminCore.apiPost 安全通道傳送
+ * 3. 一鍵自動歸檔上架採前後端雙重鎖定，僅允許「從未上架且無已綁定圖片」商品，杜絕已下架商品誤上架
  */
 window.AdminProducts = {
   PAGE_SIZE: 50,
+  AUTO_BIND_CHUNK_SIZE: 5, // 每批處理 5 件，兼顧 Drive 全域抓圖速度與防 GAS 逾時
 
   // 備援預設雙層分類（正常情況由後端 CategoryDB 即時提供）
   FALLBACK_CATEGORIES: [
@@ -37,6 +39,10 @@ window.AdminProducts = {
   editMode: 'EDIT',
   editingProductId: '',
   quickCatProduct: null,
+
+  // 批量自動歸檔上架狀態
+  isAutoBinding: false,
+  autoBindTargets: [],
 
   init: function() {
     const searchEl = document.getElementById('prod-search');
@@ -94,6 +100,16 @@ window.AdminProducts = {
       });
     }
 
+    // 安全一鍵自動歸檔上架按鈕與彈窗事件
+    const btnAutoBind = document.getElementById('btn-auto-bind-unpublished');
+    const btnCloseAutoX = document.getElementById('btn-close-autobind-x');
+    const btnCancelAuto = document.getElementById('btn-cancel-autobind');
+    const btnConfirmAuto = document.getElementById('btn-confirm-autobind');
+    if (btnAutoBind) btnAutoBind.addEventListener('click', () => this.openAutoBindModal());
+    if (btnCloseAutoX) btnCloseAutoX.addEventListener('click', () => this.closeAutoBindModal());
+    if (btnCancelAuto) btnCancelAuto.addEventListener('click', () => this.closeAutoBindModal());
+    if (btnConfirmAuto) btnConfirmAuto.addEventListener('click', () => this.executeAutoBindUnpublished());
+
     const previewImg = document.getElementById('preview-cdn-img');
     if (previewImg) {
       previewImg.addEventListener('click', () => this.openHdLightbox());
@@ -111,9 +127,6 @@ window.AdminProducts = {
     return this.FALLBACK_CATEGORIES;
   },
 
-  /**
-   * 僅列出可手動指派的大分類（排除由系統自動計算的 AUTO_NEW 新品專區）
-   */
   getAssignableCategories: function() {
     return this.getCategoryTree().filter(g => g.type !== 'AUTO_NEW');
   },
@@ -141,7 +154,6 @@ window.AdminProducts = {
       mainSel.appendChild(opt);
     });
 
-    // 若商品原本有非表列之舊分類名稱，保留為額外選項避免資料遺失
     if (curMain && groupNames.indexOf(curMain) === -1) {
       const legacyOpt = document.createElement('option');
       legacyOpt.value = curMain;
@@ -247,7 +259,244 @@ window.AdminProducts = {
     }
   },
 
-  // ================= 0B. 2K CDN 高清點擊放大燈箱 =================
+  // ================= 0B. 安全一鍵自動抓圖歸檔上架（嚴格排除下架 / 已上架 / 已有圖商品） =================
+
+  /**
+   * 嚴格篩選符合安全條件之商品：
+   * 1. 從未建入網站呈現庫（!web.exists）且狀態嚴格等於「未上架」（絕不包含「下架 / 已下架 / 上架」）
+   * 2. 尚無任何已綁定圖片（無主圖 ID 且無次圖清單）
+   * 3. 雲端原檔區已偵測到對應編號之資料夾（Boolean(p._matchedFolder)）
+   */
+  getAutoBindEligibleProducts: function() {
+    return (AdminState.products || []).filter(p => {
+      const web = p._web || {};
+      const status = String(p['狀態'] || '').trim();
+      const hasBoundImages = Boolean(web.coverId) || (Array.isArray(web.galleryIds) && web.galleryIds.length > 0);
+      return !web.exists && status === '未上架' && !hasBoundImages && Boolean(p._matchedFolder);
+    });
+  },
+
+  /**
+   * 統計雲端有原圖資料夾但因「已下架／已上架／已有圖」而被安全鎖排除之商品數
+   */
+  getAutoBindExcludedWithFolderCount: function() {
+    return (AdminState.products || []).filter(p => {
+      if (!p._matchedFolder) return false;
+      const web = p._web || {};
+      const status = String(p['狀態'] || '').trim();
+      const hasBoundImages = Boolean(web.coverId) || (Array.isArray(web.galleryIds) && web.galleryIds.length > 0);
+      return web.exists || status !== '未上架' || hasBoundImages;
+    }).length;
+  },
+
+  updateAutoBindButtonVisibility: function() {
+    const btn = document.getElementById('btn-auto-bind-unpublished');
+    if (!btn) return;
+    const eligible = this.getAutoBindEligibleProducts();
+    if (eligible.length > 0) {
+      btn.style.display = 'inline-flex';
+      btn.textContent = `🤖 一鍵自動歸檔上架 (${eligible.length})`;
+    } else {
+      btn.style.display = 'none';
+    }
+  },
+
+  openAutoBindModal: function() {
+    if (this.isAutoBinding) return;
+
+    const eligible = this.getAutoBindEligibleProducts();
+    const excludedCount = this.getAutoBindExcludedWithFolderCount();
+    this.autoBindTargets = eligible;
+
+    const summaryEl = document.getElementById('auto-bind-summary');
+    const listEl = document.getElementById('auto-bind-preview-list');
+    const progEl = document.getElementById('auto-bind-progress-box');
+    const confirmBtn = document.getElementById('btn-confirm-autobind');
+    const cancelBtn = document.getElementById('btn-cancel-autobind');
+    const esc = AdminCore.escapeHtml;
+
+    if (progEl) {
+      progEl.style.display = 'none';
+      progEl.textContent = '';
+    }
+    if (cancelBtn) {
+      cancelBtn.disabled = false;
+      cancelBtn.textContent = '取消關閉';
+    }
+
+    if (eligible.length === 0) {
+      summaryEl.innerHTML = '目前沒有符合條件的「<strong>未上架且未綁圖</strong>」商品。';
+      listEl.innerHTML = '<div style="color:#64748b; text-align:center; padding:18px;">所有已偵測到原圖之商品皆已完成上架或處於下架保護狀態。</div>';
+      confirmBtn.style.display = 'none';
+      document.getElementById('auto-bind-modal').classList.add('open');
+      return;
+    }
+
+    summaryEl.innerHTML = `
+      <div>• 本次符合安全條件、預計自動抓圖上架：<strong>${eligible.length} 件</strong>（皆為從未上架且無圖之新商品）</div>
+      <div style="font-size:12px; color:#15803d; margin-top:2px;">• 🛡️ 安全鎖已自動排除「已下架／已上架／已有圖片」商品共 <strong>${excludedCount} 件</strong>，絕不誤上架。</div>
+    `;
+
+    const rowsHtml = eligible.map((p, idx) => `
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; padding:6px 4px; border-bottom:1px solid #e2e8f0;">
+        <div style="min-width:0; flex:1;">
+          <strong>${idx + 1}. ${esc(p.id)}</strong>
+          <span style="color:#475569; margin-left:6px;">${esc(p.name)}</span>
+        </div>
+        <span class="pill pill-ready" style="flex-shrink:0;">📁 ${esc(p._matchedFolder)}</span>
+      </div>
+    `).join('');
+    listEl.innerHTML = rowsHtml;
+
+    confirmBtn.style.display = 'inline-flex';
+    confirmBtn.disabled = false;
+    confirmBtn.textContent = `⚠️ 我已確認警示，開始批量自動歸檔上架 (${eligible.length} 件)`;
+
+    document.getElementById('auto-bind-modal').classList.add('open');
+  },
+
+  executeAutoBindUnpublished: async function() {
+    if (this.isAutoBinding) return;
+
+    const targets = this.autoBindTargets.slice();
+    if (targets.length === 0) return;
+
+    const doubleCheckMsg = [
+      '⚠️ 最後安全確認：即將執行「一鍵自動抓圖歸檔上架」',
+      `• 預計處理商品：${targets.length} 件（僅限未上架且未綁圖）`,
+      '• 嚴格保護：後端將再次驗證，已下架 / 已上架 / 已有圖商品一律拒絕處理',
+      '• 自動規則：依雲端檔名自然排序，第 1 張自動設為主圖並公開上架',
+      '• 後續動作：完成後請務必人工複核主圖順序與設定雙層分類',
+      '',
+      '確認要立即開始分批執行嗎？'
+    ].join('\n');
+
+    if (!confirm(doubleCheckMsg)) return;
+
+    this.isAutoBinding = true;
+    const confirmBtn = document.getElementById('btn-confirm-autobind');
+    const cancelBtn = document.getElementById('btn-cancel-autobind');
+    const closeXBtn = document.getElementById('btn-close-autobind-x');
+    const progEl = document.getElementById('auto-bind-progress-box');
+    const listEl = document.getElementById('auto-bind-preview-list');
+    const esc = AdminCore.escapeHtml;
+
+    confirmBtn.disabled = true;
+    cancelBtn.disabled = true;
+    if (closeXBtn) closeXBtn.disabled = true;
+
+    progEl.style.display = 'block';
+    progEl.style.background = '#eff6ff';
+    progEl.style.borderColor = '#bfdbfe';
+    progEl.style.color = '#1e40af';
+
+    const allSucceeded = [];
+    const allSkippedOffShelf = [];
+    const allSkippedPublished = [];
+    const allSkippedHasImages = [];
+    const allSkippedNoImages = [];
+    const allErrors = [];
+
+    const totalChunks = Math.ceil(targets.length / this.AUTO_BIND_CHUNK_SIZE);
+    let processedCount = 0;
+    let authAborted = false;
+
+    try {
+      for (let i = 0; i < targets.length; i += this.AUTO_BIND_CHUNK_SIZE) {
+        const chunkNo = Math.floor(i / this.AUTO_BIND_CHUNK_SIZE) + 1;
+        const chunkIds = targets.slice(i, i + this.AUTO_BIND_CHUNK_SIZE).map(p => String(p.id));
+
+        confirmBtn.textContent = `⏳ 正在執行第 ${chunkNo} / ${totalChunks} 批...`;
+        progEl.textContent = `⏳ 正在全域定位雲端原圖並寫入網站呈現庫：第 ${chunkNo} / ${totalChunks} 批（已完成 ${processedCount} / ${targets.length} 件）...`;
+
+        const json = await AdminCore.apiPost('autoBindUnpublishedProducts', {
+          productIds: chunkIds
+        });
+
+        if (json.status !== 'success') {
+          if (AdminCore.handleAuthFailure(json.message)) {
+            authAborted = true;
+            break;
+          }
+          throw new Error(json.message || '批次對標 API 回傳異常');
+        }
+
+        const d = json.data || {};
+        (d.succeeded || []).forEach(item => allSucceeded.push(item));
+        (d.skippedOffShelf || []).forEach(id => allSkippedOffShelf.push(id));
+        (d.skippedAlreadyPublished || []).forEach(id => allSkippedPublished.push(id));
+        (d.skippedHasImages || []).forEach(id => allSkippedHasImages.push(id));
+        (d.skippedNoImages || []).forEach(id => allSkippedNoImages.push(id));
+        (d.errors || []).forEach(err => allErrors.push(err));
+
+        processedCount += chunkIds.length;
+      }
+
+      if (authAborted) return;
+
+      // 渲染完成報告與後續人工複核名單
+      const hasAnyIssue = allErrors.length > 0 || allSkippedNoImages.length > 0;
+      progEl.style.background = hasAnyIssue ? '#fffbeb' : '#f0fdf4';
+      progEl.style.borderColor = hasAnyIssue ? '#f59e0b' : '#86efac';
+      progEl.style.color = hasAnyIssue ? '#92400e' : '#166534';
+
+      const summaryParts = [
+        `<div style="font-weight:700; margin-bottom:4px;">✅ 批量自動歸檔上架完成！（共成功上架 ${allSucceeded.length} 件）</div>`,
+        `<div>👉 <strong>後續必做確認：</strong>請於下方商品列表檢視剛上架品項，確認「主圖順序」並點「🏷️ 定位分類」指派大／小分類。</div>`
+      ];
+      if (allSkippedNoImages.length > 0) {
+        summaryParts.push(`<div style="margin-top:4px;">• ⚠️ 雲端資料夾內無圖片已略過（${allSkippedNoImages.length} 件）：<code>${esc(allSkippedNoImages.join('、'))}</code></div>`);
+      }
+      if (allSkippedOffShelf.length > 0 || allSkippedPublished.length > 0 || allSkippedHasImages.length > 0) {
+        const blockedTotal = allSkippedOffShelf.length + allSkippedPublished.length + allSkippedHasImages.length;
+        summaryParts.push(`<div style="margin-top:4px;">• 🛡️ 後端安全鎖攔截（下架／已上架／已有圖共 ${blockedTotal} 件）：絕無誤上架。</div>`);
+      }
+      if (allErrors.length > 0) {
+        const errText = allErrors.map(e => `${e.id}(${e.reason})`).join('；');
+        summaryParts.push(`<div style="margin-top:4px; color:#b91c1c;">• ❌ 發生異常（${allErrors.length} 件）：${esc(errText)}</div>`);
+      }
+      progEl.innerHTML = summaryParts.join('');
+
+      if (allSucceeded.length > 0) {
+        listEl.innerHTML = allSucceeded.map((item, idx) => `
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; padding:6px 4px; border-bottom:1px solid #e2e8f0; background:#f0fdf4;">
+            <div style="min-width:0; flex:1;">
+              <strong>✅ ${idx + 1}. ${esc(item.id)}</strong>
+              <span style="color:#475569; margin-left:6px; font-size:11.5px;">📁 ${esc(item.folderPath)}</span>
+            </div>
+            <span class="pill pill-ok" style="flex-shrink:0;">已上架・${Number(item.photoCount || 0)} 張圖</span>
+          </div>
+        `).join('');
+      } else {
+        listEl.innerHTML = '<div style="color:#64748b; text-align:center; padding:18px;">本次沒有任何商品寫入上架（請檢視上方略過或異常說明）。</div>';
+      }
+
+      confirmBtn.style.display = 'none';
+      cancelBtn.textContent = '✅ 完成並關閉（開始人工複核）';
+
+      // 立即刷新後台主檔與 KPI 數字
+      AdminCore.loadDashboard();
+    } catch (err) {
+      progEl.style.background = '#fef2f2';
+      progEl.style.borderColor = '#ef4444';
+      progEl.style.color = '#991b1b';
+      progEl.textContent = '❌ 批量執行中斷：' + err.message + `（中斷前已成功上架 ${allSucceeded.length} 件）`;
+      confirmBtn.disabled = false;
+      confirmBtn.textContent = '重新嘗試剩餘項目';
+      if (allSucceeded.length > 0) AdminCore.loadDashboard();
+    } finally {
+      this.isAutoBinding = false;
+      cancelBtn.disabled = false;
+      if (closeXBtn) closeXBtn.disabled = false;
+    }
+  },
+
+  closeAutoBindModal: function() {
+    if (this.isAutoBinding) return;
+    document.getElementById('auto-bind-modal').classList.remove('open');
+  },
+
+  // ================= 0C. 2K CDN 高清點擊放大燈箱 =================
 
   setupHdLightbox: function() {
     const stage = document.querySelector('.canvas-stage');
@@ -346,6 +595,7 @@ window.AdminProducts = {
     try {
       if (resetPage) this.currentPage = 1;
       this.syncCategoryFilterDropdown();
+      this.updateAutoBindButtonVisibility();
 
       const kw = (document.getElementById('prod-search').value || '').trim().toLowerCase();
       const filter = document.getElementById('prod-filter').value || 'ALL';
