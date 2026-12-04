@@ -1,8 +1,13 @@
 /**
- * 模組 3：Excel / CSV 智慧增量建庫（阻擋既有重複編碼 ＋ 自動僅導入新商品）與跨資料庫匯出引擎
+ * 模組 3：Excel / CSV / BAS 智慧增量建庫、既有商品對標合併（人工確認覆蓋）與跨資料庫匯出引擎
+ * 安全防護：
+ * 1. 所有來源檔案文字與儲存格皆經 AdminCore.escapeHtml 跳脫，防範 XSS
+ * 2. 既有商品覆蓋強制列出差異表由人工勾選確認，並經 AdminCore.apiPost（強制後端驗權）分批寫入且自動備份
  */
 window.AdminExcel = {
   IMPORT_CHUNK_SIZE: 500,
+  MERGE_CHUNK_SIZE: 200,
+  DIFF_PAGE_SIZE: 80,
 
   XLSX_CDN_FALLBACKS: [
     'https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js',
@@ -11,12 +16,13 @@ window.AdminExcel = {
     'https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js'
   ],
 
+  // 精準優先序對標字典（同欄位優先比對精準名稱，避免「定價」誤搶「現在售價」）
   CORE_SYNONYMS: {
-    id: ['id', 'sku', '貨號', '品號', '商品編號', '編號', '產品代碼', '款號'],
-    name: ['name', 'title', '品名', '商品名稱', '產品名稱', '名稱'],
+    id: ['id', '商品編號', 'sku', '貨號', '品號', '產品代碼', '款號', '編號'],
+    name: ['name', '商品名稱', '品名', '產品名稱', 'title', '名稱'],
     price: ['現在售價', 'price', '售價', '零售價', '門市價', '單價', '價格', '牌價', '定價'],
-    '條碼': ['條碼', 'barcode', '國際條碼', 'ean'],
-    '庫存數量': ['庫存', '庫存數量', 'stock', 'qty', '數量'],
+    '條碼': ['條碼', '條碼編號', 'barcode', '國際條碼', 'ean'],
+    '庫存數量': ['庫存數量', '庫存', 'stock', 'qty', '數量'],
     '商品狀態': ['商品狀態', '狀態', 'status']
   },
 
@@ -24,29 +30,41 @@ window.AdminExcel = {
   fileName: '',
   rawMatrix: [],
   columnMappings: [],
-  importMode: 'MERGE_PRODUCTS',
+  importMode: 'MERGE_PRODUCTS', // 'MERGE_PRODUCTS' | 'UPDATE_EXISTING_DIFF' | 'CREATE_NEW_TABLE'
   scanReport: null,
 
+  // 模式 C 差異審查狀態
+  diffEntries: [],
+  diffSummary: null,
+  diffCurrentPage: 1,
+
   init: function() {
-    this.updateModeCardCopy();
     this.bindDropzone();
     document.getElementById('excel-sheet-select').addEventListener('change', () => this.onWorksheetChange());
     document.getElementById('mode-card-merge').addEventListener('click', () => this.selectImportMode('MERGE_PRODUCTS'));
+    const diffCard = document.getElementById('mode-card-diff');
+    if (diffCard) diffCard.addEventListener('click', () => this.selectImportMode('UPDATE_EXISTING_DIFF'));
     document.getElementById('mode-card-new').addEventListener('click', () => this.selectImportMode('CREATE_NEW_TABLE'));
     document.getElementById('new-table-name-input').addEventListener('click', e => e.stopPropagation());
     document.getElementById('btn-reset-excel').addEventListener('click', () => this.resetPanel());
     document.getElementById('btn-execute-build').addEventListener('click', () => this.executeDynamicBuild());
     document.getElementById('btn-export-csv').addEventListener('click', () => this.exportSelectedSheet('csv'));
     document.getElementById('btn-export-json').addEventListener('click', () => this.exportSelectedSheet('json'));
-  },
 
-  updateModeCardCopy: function() {
-    const mergeCard = document.getElementById('mode-card-merge');
-    if (!mergeCard) return;
-    const titleEl = mergeCard.querySelector('strong');
-    const descEl = mergeCard.querySelector('span');
-    if (titleEl) titleEl.textContent = '模式 A：增量匯入進銷存「商品主檔」（自動略過既有編碼・只導新商品）';
-    if (descEl) descEl.textContent = '依商品編號 (id) 極速比對：已存在的商品自動阻擋不覆蓋，尚未建檔的新商品直接一鍵匯入。';
+    // 模式 C 差異表控制事件
+    const typeSel = document.getElementById('diff-filter-type');
+    const fieldSel = document.getElementById('diff-filter-field');
+    const kwInp = document.getElementById('diff-filter-search');
+    if (typeSel) typeSel.addEventListener('change', () => { this.diffCurrentPage = 1; this.renderDiffReviewTable(); });
+    if (fieldSel) fieldSel.addEventListener('change', () => { this.diffCurrentPage = 1; this.renderDiffReviewTable(); });
+    if (kwInp) kwInp.addEventListener('input', () => { this.diffCurrentPage = 1; this.renderDiffReviewTable(); });
+
+    const btnSelBlanks = document.getElementById('btn-diff-select-blanks');
+    const btnSelConflicts = document.getElementById('btn-diff-select-conflicts');
+    const btnClearAll = document.getElementById('btn-diff-clear-all');
+    if (btnSelBlanks) btnSelBlanks.addEventListener('click', () => this.bulkToggleDiff('BLANKS'));
+    if (btnSelConflicts) btnSelConflicts.addEventListener('click', () => this.bulkToggleDiff('CONFLICTS_FILTERED'));
+    if (btnClearAll) btnClearAll.addEventListener('click', () => this.bulkToggleDiff('CLEAR'));
   },
 
   ensureXlsxLoaded: async function() {
@@ -56,20 +74,13 @@ window.AdminExcel = {
       const s = document.createElement('script');
       s.src = url;
       s.async = true;
-      const timer = setTimeout(() => {
-        s.remove();
-        reject(new Error('載入逾時'));
-      }, 8000);
+      const timer = setTimeout(() => { s.remove(); reject(new Error('載入逾時')); }, 8000);
       s.onload = () => {
         clearTimeout(timer);
         if (typeof window.XLSX !== 'undefined') resolve(true);
         else reject(new Error('套件未初始化'));
       };
-      s.onerror = () => {
-        clearTimeout(timer);
-        s.remove();
-        reject(new Error('連線失敗'));
-      };
+      s.onerror = () => { clearTimeout(timer); s.remove(); reject(new Error('連線失敗')); };
       document.head.appendChild(s);
     });
 
@@ -100,6 +111,32 @@ window.AdminExcel = {
     });
   },
 
+  /**
+   * 智慧讀取檔案：相容二進位 Excel (.xlsx/.xls) 與純文字檔 (.csv/.bas，自動偵測 UTF-8 / Big5 防中文亂碼)
+   */
+  parseWorkbookFromBuffer: function(arrayBuffer, fileName) {
+    const bytes = new Uint8Array(arrayBuffer);
+    const isZipXlsx = bytes.length >= 2 && bytes[0] === 0x50 && bytes[1] === 0x4B;
+    const isOleXls = bytes.length >= 2 && bytes[0] === 0xD0 && bytes[1] === 0xCF;
+    const lowerName = String(fileName || '').toLowerCase();
+
+    if (isZipXlsx || isOleXls || lowerName.endsWith('.xlsx') || lowerName.endsWith('.xls')) {
+      return window.XLSX.read(bytes, { type: 'array' });
+    }
+
+    // 純文字 .csv / .bas 智慧偵測 UTF-8 / Big5 編碼
+    let decoded = '';
+    try {
+      decoded = new TextDecoder('utf-8', { fatal: false }).decode(bytes);
+      if (decoded.indexOf('\uFFFD') !== -1) {
+        decoded = new TextDecoder('big5', { fatal: false }).decode(bytes);
+      }
+    } catch (_) {
+      return window.XLSX.read(bytes, { type: 'array' });
+    }
+    return window.XLSX.read(decoded, { type: 'string' });
+  },
+
   loadLocalFile: async function(file) {
     this.fileName = file.name;
     const dzTitle = document.querySelector('#file-dropzone .dropzone-title');
@@ -107,12 +144,12 @@ window.AdminExcel = {
 
     try {
       if (typeof window.XLSX === 'undefined') {
-        if (dzTitle) dzTitle.textContent = '⏳ 正在自動切換備援線路載入 Excel 解析元件...';
+        if (dzTitle) dzTitle.textContent = '⏳ 正在自動切換備援線路載入解析元件...';
         await this.ensureXlsxLoaded();
       }
     } catch (err) {
       if (dzTitle) dzTitle.textContent = originalTitle;
-      alert('讀取 Excel/CSV 失敗：' + err.message);
+      alert('讀取檔案失敗：' + err.message);
       return;
     } finally {
       if (dzTitle && originalTitle) dzTitle.textContent = originalTitle;
@@ -121,7 +158,7 @@ window.AdminExcel = {
     const reader = new FileReader();
     reader.onload = e => {
       try {
-        this.workbook = window.XLSX.read(new Uint8Array(e.target.result), { type: 'array' });
+        this.workbook = this.parseWorkbookFromBuffer(e.target.result, file.name);
         const select = document.getElementById('excel-sheet-select');
         select.innerHTML = '';
         this.workbook.SheetNames.forEach(name => {
@@ -135,10 +172,56 @@ window.AdminExcel = {
         document.getElementById('excel-analyze-panel').style.display = 'block';
         this.onWorksheetChange();
       } catch (err) {
-        alert('讀取 Excel/CSV 失敗：' + err.message);
+        alert('讀取 Excel / CSV / BAS 失敗：' + err.message);
       }
     };
     reader.readAsArrayBuffer(file);
+  },
+
+  /**
+   * 兩階段智慧欄位對標：先比對精準名稱，再比對包含字詞，確保「現在售價」優先於「定價」
+   */
+  detectAutoCoreMapping: function(headersList) {
+    const colToCore = {};
+    const usedCols = new Set();
+
+    Object.keys(this.CORE_SYNONYMS).forEach(coreKey => {
+      const syns = this.CORE_SYNONYMS[coreKey];
+      // 第一輪：完全精準命中
+      for (const syn of syns) {
+        const synLower = syn.toLowerCase();
+        const hitIdx = headersList.findIndex((h, idx) => !usedCols.has(idx) && h.toLowerCase() === synLower);
+        if (hitIdx !== -1) {
+          colToCore[hitIdx] = coreKey;
+          usedCols.add(hitIdx);
+          return;
+        }
+      }
+      // 第二輪：包含關鍵字命中
+      for (const syn of syns) {
+        const synLower = syn.toLowerCase();
+        const hitIdx = headersList.findIndex((h, idx) => !usedCols.has(idx) && h.toLowerCase().includes(synLower));
+        if (hitIdx !== -1) {
+          colToCore[hitIdx] = coreKey;
+          usedCols.add(hitIdx);
+          return;
+        }
+      }
+    });
+
+    return colToCore;
+  },
+
+  computeTargetNameForMode: function(mapping, mode) {
+    if (mode === 'CREATE_NEW_TABLE') return mapping.rawName;
+    if (mode === 'UPDATE_EXISTING_DIFF') {
+      // 模式 C：僅強制將編號對標至 id，其餘欄位若主檔已有同名欄位則保留原名，方便精準合併 BAS 各階架構金額
+      if (mapping.autoCoreName === 'id') return 'id';
+      if ((AdminState.productHeaders || []).includes(mapping.rawName)) return mapping.rawName;
+      return mapping.rawName;
+    }
+    // 模式 A：增量建庫對齊核心欄位
+    return mapping.autoCoreName ? mapping.autoCoreName : mapping.rawName;
   },
 
   onWorksheetChange: function() {
@@ -154,7 +237,8 @@ window.AdminExcel = {
 
     const rawHeaders = this.rawMatrix[0];
     const firstDataRow = this.rawMatrix[1] || [];
-    const usedCoreKeys = new Set();
+    const normalizedHeaders = rawHeaders.map((h, i) => String(h || '').trim() || ('未命名欄位_' + (i + 1)));
+    const autoCoreMap = this.detectAutoCoreMapping(normalizedHeaders);
 
     this.columnMappings = [];
     rawHeaders.forEach((rawH, colIdx) => {
@@ -163,29 +247,16 @@ window.AdminExcel = {
       if (!cleanRaw && !sampleVal) return;
 
       const displayRaw = cleanRaw || ('未命名欄位_' + (colIdx + 1));
-      let autoTarget = displayRaw;
-      let autoCoreName = null;
-
-      const lower = displayRaw.toLowerCase();
-      for (const coreKey of Object.keys(this.CORE_SYNONYMS)) {
-        if (usedCoreKeys.has(coreKey)) continue;
-        const hit = this.CORE_SYNONYMS[coreKey].some(syn => lower === syn.toLowerCase() || lower.includes(syn.toLowerCase()));
-        if (hit) {
-          autoTarget = coreKey;
-          autoCoreName = coreKey;
-          usedCoreKeys.add(coreKey);
-          break;
-        }
-      }
-
-      this.columnMappings.push({
+      const m = {
         colIdx: colIdx,
         include: true,
         rawName: displayRaw,
-        targetName: this.importMode === 'MERGE_PRODUCTS' ? autoTarget : displayRaw,
-        autoCoreName: autoCoreName,
+        autoCoreName: autoCoreMap[colIdx] || null,
+        targetName: displayRaw,
         sampleVal: sampleVal
-      });
+      };
+      m.targetName = this.computeTargetNameForMode(m, this.importMode);
+      this.columnMappings.push(m);
     });
 
     document.getElementById('excel-row-count').textContent =
@@ -193,25 +264,421 @@ window.AdminExcel = {
     document.getElementById('new-table-name-input').value =
       sheetName === 'Sheet1' ? this.fileName.replace(/\.[^.]+$/, '') : sheetName;
 
-    this.renderHeaderMappingTable();
-    this.evaluateIncrementalScan();
-    this.renderPreviewTable();
+    this.refreshActiveModeView();
   },
 
   selectImportMode: function(mode) {
     this.importMode = mode;
     document.getElementById('mode-card-merge').classList.toggle('selected', mode === 'MERGE_PRODUCTS');
+    const diffCard = document.getElementById('mode-card-diff');
+    if (diffCard) diffCard.classList.toggle('selected', mode === 'UPDATE_EXISTING_DIFF');
     document.getElementById('mode-card-new').classList.toggle('selected', mode === 'CREATE_NEW_TABLE');
 
     this.columnMappings.forEach(m => {
-      m.targetName = (mode === 'MERGE_PRODUCTS' && m.autoCoreName) ? m.autoCoreName : m.rawName;
+      m.targetName = this.computeTargetNameForMode(m, mode);
     });
-    this.renderHeaderMappingTable();
-    this.evaluateIncrementalScan();
-    this.renderPreviewTable();
+
+    this.refreshActiveModeView();
   },
 
-  // ================= 增量編碼極速比對（O(N) 毫秒級分類：新商品 vs 既有阻擋） =================
+  refreshActiveModeView: function() {
+    const isDiffMode = this.importMode === 'UPDATE_EXISTING_DIFF';
+    const previewBlock = document.getElementById('excel-preview-block');
+    const diffPanel = document.getElementById('diff-review-panel');
+
+    if (previewBlock) previewBlock.style.display = isDiffMode ? 'none' : 'block';
+    if (diffPanel) diffPanel.style.display = isDiffMode ? 'block' : 'none';
+
+    this.renderHeaderMappingTable();
+    if (isDiffMode) {
+      this.analyzeAndRenderDiffMode();
+    } else {
+      this.evaluateIncrementalScan();
+      this.renderPreviewTable();
+    }
+  },
+
+  // ================= 模式 C：既有商品對標差異比對與人工確認覆蓋 =================
+
+  normalizeForCompare: function(val) {
+    const s = String(val === null || val === undefined ? '' : val).trim();
+    if (!s) return '';
+    const noComma = s.replace(/,/g, '');
+    if (/^-?\d+(\.\d+)?$/.test(noComma)) {
+      const n = Number(noComma);
+      if (Number.isFinite(n)) return String(n);
+    }
+    return s;
+  },
+
+  isBlankOrZeroValue: function(val) {
+    const norm = this.normalizeForCompare(val);
+    return norm === '' || norm === '0';
+  },
+
+  analyzeAndRenderDiffMode: function() {
+    const dataRows = this.rawMatrix.slice(1);
+    const idMapping = this.columnMappings.find(m => m.include && m.targetName === 'id');
+    const activeFieldCols = this.columnMappings.filter(
+      m => m.include && m.targetName && m.targetName !== 'id' && m.targetName !== '更新時間'
+    );
+
+    const banner = this.ensureScanBannerEl();
+    const esc = AdminCore.escapeHtml;
+
+    if (!idMapping) {
+      this.diffEntries = [];
+      this.diffSummary = null;
+      banner.style.background = '#fef2f2';
+      banner.style.border = '2px solid #ef4444';
+      banner.style.color = '#991b1b';
+      banner.innerHTML = '<strong>⚠️ 請先將來源檔的商品編號欄位對應為 <code>id</code></strong>，系統才能對標既有進銷存商品主檔。';
+      banner.style.display = 'block';
+      this.renderDiffReviewTable();
+      this.updateDiffActionButton();
+      return;
+    }
+
+    // 建立現有主檔 O(1) 查詢表
+    const masterById = new Map();
+    (AdminState.products || []).forEach(p => {
+      const norm = String(p.id || '').trim().toUpperCase();
+      if (norm) masterById.set(norm, p);
+    });
+
+    const entries = [];
+    const seenIds = new Set();
+    let matchedProducts = 0;
+    let unmatchedNewCount = 0;
+    let sameCellsCount = 0;
+    let fillBlankCount = 0;
+    let conflictCount = 0;
+    const fieldSet = new Set();
+
+    dataRows.forEach((row) => {
+      const rawId = String(row[idMapping.colIdx] !== undefined ? row[idMapping.colIdx] : '').trim();
+      if (!rawId) return;
+      const normId = rawId.toUpperCase();
+      if (seenIds.has(normId)) return;
+      seenIds.add(normId);
+
+      const master = masterById.get(normId);
+      if (!master) {
+        unmatchedNewCount++;
+        return;
+      }
+      matchedProducts++;
+
+      activeFieldCols.forEach(col => {
+        const rawNew = row[col.colIdx] !== undefined ? String(row[col.colIdx]).trim() : '';
+        if (!rawNew) return; // 來源檔為空白時絕不覆蓋主檔原有資料
+
+        const rawOld = master[col.targetName] !== undefined && master[col.targetName] !== null
+          ? String(master[col.targetName]).trim()
+          : '';
+
+        const normOld = this.normalizeForCompare(rawOld);
+        const normNew = this.normalizeForCompare(rawNew);
+
+        if (normOld === normNew) {
+          sameCellsCount++;
+          return;
+        }
+
+        const isFillBlank = this.isBlankOrZeroValue(rawOld);
+        const type = isFillBlank ? 'FILL_BLANK' : 'CONFLICT';
+        if (isFillBlank) fillBlankCount++;
+        else conflictCount++;
+
+        fieldSet.add(col.targetName);
+        entries.push({
+          key: normId + '||' + col.targetName,
+          productId: String(master.id || rawId),
+          productName: String(master.name || ''),
+          field: col.targetName,
+          oldVal: rawOld,
+          newVal: rawNew,
+          type: type,
+          // 補空白預設自動勾選；已有舊值衝突預設不勾選，強制人工確認
+          checked: isFillBlank
+        });
+      });
+    });
+
+    // 衝突項目排在最上方方便人工優先檢視
+    entries.sort((a, b) => {
+      if (a.type !== b.type) return a.type === 'CONFLICT' ? -1 : 1;
+      return a.productId.localeCompare(b.productId);
+    });
+
+    this.diffEntries = entries;
+    this.diffCurrentPage = 1;
+    this.diffSummary = {
+      matchedProducts,
+      unmatchedNewCount,
+      sameCellsCount,
+      fillBlankCount,
+      conflictCount
+    };
+
+    // 更新欄位篩選下拉選單
+    const fieldSel = document.getElementById('diff-filter-field');
+    if (fieldSel) {
+      const prev = fieldSel.value || 'ALL';
+      fieldSel.textContent = '';
+      const allOpt = document.createElement('option');
+      allOpt.value = 'ALL';
+      allOpt.textContent = '全部異動欄位';
+      fieldSel.appendChild(allOpt);
+      Array.from(fieldSet).forEach(f => {
+        const opt = document.createElement('option');
+        opt.value = f;
+        opt.textContent = f;
+        fieldSel.appendChild(opt);
+      });
+      fieldSel.value = Array.from(fieldSel.options).some(o => o.value === prev) ? prev : 'ALL';
+    }
+
+    // 顯示對標總覽橫幅
+    if (entries.length === 0) {
+      banner.style.background = '#f0fdf4';
+      banner.style.border = '1px solid #86efac';
+      banner.style.color = '#166534';
+      banner.innerHTML = `<strong>✅ 對標比對完成：</strong>命中既有商品 <strong>${matchedProducts} 筆</strong>，所有勾選欄位數值皆與主檔一致，無需覆蓋。${unmatchedNewCount > 0 ? `（另有 ${unmatchedNewCount} 筆主檔尚無此編號，如需新增請改用模式 A）` : ''}`;
+    } else {
+      banner.style.background = '#fffbeb';
+      banner.style.border = '2px solid #f59e0b';
+      banner.style.color = '#92400e';
+      banner.innerHTML = `
+        <div style="font-weight:700; font-size:14px; margin-bottom:4px;">🔍 對標差異掃描完成：命中 <strong>${matchedProducts} 筆</strong>既有商品（共 <strong>${entries.length} 個</strong>差異儲存格）</div>
+        <div>• 🟢 <strong>補齊空白／原為 0：${fillBlankCount} 項</strong>（已預設勾選）　｜　🟠 <strong>既有舊值衝突：${conflictCount} 項</strong>（預設未勾選，請下方人工確認後打勾）</div>
+        <div style="font-size:12px; margin-top:3px;">• ⚪ 數值相同自動略過：${sameCellsCount} 項${unmatchedNewCount > 0 ? `　｜　🔵 主檔尚無此編號：${unmatchedNewCount} 筆（本模式不新增，如需建檔請改用模式 A）` : ''}</div>
+      `;
+    }
+    banner.style.display = 'block';
+
+    this.renderDiffReviewTable();
+    this.updateDiffActionButton();
+  },
+
+  getFilteredDiffEntries: function() {
+    const typeFilter = (document.getElementById('diff-filter-type') || {}).value || 'ALL';
+    const fieldFilter = (document.getElementById('diff-filter-field') || {}).value || 'ALL';
+    const kw = ((document.getElementById('diff-filter-search') || {}).value || '').trim().toLowerCase();
+
+    return this.diffEntries.filter(e => {
+      if (typeFilter === 'CONFLICT' && e.type !== 'CONFLICT') return false;
+      if (typeFilter === 'FILL_BLANK' && e.type !== 'FILL_BLANK') return false;
+      if (typeFilter === 'CHECKED' && !e.checked) return false;
+      if (fieldFilter !== 'ALL' && e.field !== fieldFilter) return false;
+      if (kw) {
+        return e.productId.toLowerCase().includes(kw) ||
+          e.productName.toLowerCase().includes(kw) ||
+          e.field.toLowerCase().includes(kw);
+      }
+      return true;
+    });
+  },
+
+  renderDiffReviewTable: function() {
+    const tbody = document.getElementById('diff-review-tbody');
+    const pgBar = document.getElementById('diff-pagination-bar');
+    if (!tbody) return;
+
+    const list = this.getFilteredDiffEntries();
+    const total = list.length;
+    const totalPages = Math.max(1, Math.ceil(total / this.DIFF_PAGE_SIZE));
+    if (this.diffCurrentPage > totalPages) this.diffCurrentPage = totalPages;
+
+    const startIdx = (this.diffCurrentPage - 1) * this.DIFF_PAGE_SIZE;
+    const pageItems = list.slice(startIdx, startIdx + this.DIFF_PAGE_SIZE);
+    const esc = AdminCore.escapeHtml;
+
+    if (pageItems.length === 0) {
+      tbody.innerHTML = '<tr><td colspan="6" class="empty-cell">目前篩選條件下沒有差異項目</td></tr>';
+      if (pgBar) pgBar.innerHTML = '<span>共 0 項差異</span>';
+      this.updateDiffActionButton();
+      return;
+    }
+
+    tbody.innerHTML = '';
+    pageItems.forEach(entry => {
+      const tr = document.createElement('tr');
+      const isConflict = entry.type === 'CONFLICT';
+      tr.style.background = isConflict
+        ? (entry.checked ? '#fef3c7' : '#fff7ed')
+        : (entry.checked ? '#f0fdf4' : '#ffffff');
+
+      const pillHtml = isConflict
+        ? '<span class="pill pill-wait">🟠 衝突覆蓋</span>'
+        : '<span class="pill pill-ok">🟢 補齊空白</span>';
+
+      const oldText = entry.oldVal !== '' ? esc(entry.oldVal) : '<span style="color:#94a3b8;">(空白)</span>';
+      const newText = `<strong style="color:${isConflict ? '#b45309' : '#15803d'};">${esc(entry.newVal)}</strong>`;
+
+      tr.innerHTML = `
+        <td style="text-align:center;"><input type="checkbox" class="chk-diff-item" ${entry.checked ? 'checked' : ''}></td>
+        <td>${pillHtml}</td>
+        <td><strong>${esc(entry.productId)}</strong></td>
+        <td style="max-width:220px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;" title="${esc(entry.productName)}">${esc(entry.productName)}</td>
+        <td><span class="pill pill-new">${esc(entry.field)}</span></td>
+        <td>${oldText} <span style="color:#64748b; margin:0 4px;">➔</span> ${newText}</td>
+      `;
+
+      tr.querySelector('.chk-diff-item').addEventListener('change', e => {
+        entry.checked = e.target.checked;
+        tr.style.background = isConflict
+          ? (entry.checked ? '#fef3c7' : '#fff7ed')
+          : (entry.checked ? '#f0fdf4' : '#ffffff');
+        this.updateDiffActionButton();
+      });
+
+      tbody.appendChild(tr);
+    });
+
+    if (pgBar) {
+      const end = Math.min(total, startIdx + this.DIFF_PAGE_SIZE);
+      pgBar.innerHTML = `
+        <span>顯示第 ${startIdx + 1}～${end} 項，共 <strong>${total}</strong> 項差異（第 ${this.diffCurrentPage} / ${totalPages} 頁）</span>
+        <div class="toolbar-group">
+          <button type="button" class="btn btn-outline btn-xs" id="btn-diff-prev" ${this.diffCurrentPage <= 1 ? 'disabled' : ''}>← 上一頁</button>
+          <button type="button" class="btn btn-outline btn-xs" id="btn-diff-next" ${this.diffCurrentPage >= totalPages ? 'disabled' : ''}>下一頁 →</button>
+        </div>
+      `;
+      const prevBtn = document.getElementById('btn-diff-prev');
+      const nextBtn = document.getElementById('btn-diff-next');
+      if (prevBtn) prevBtn.addEventListener('click', () => { this.diffCurrentPage--; this.renderDiffReviewTable(); });
+      if (nextBtn) nextBtn.addEventListener('click', () => { this.diffCurrentPage++; this.renderDiffReviewTable(); });
+    }
+
+    this.updateDiffActionButton();
+  },
+
+  bulkToggleDiff: function(actionType) {
+    if (actionType === 'CLEAR') {
+      this.diffEntries.forEach(e => { e.checked = false; });
+    } else if (actionType === 'BLANKS') {
+      this.diffEntries.forEach(e => { if (e.type === 'FILL_BLANK') e.checked = true; });
+    } else if (actionType === 'CONFLICTS_FILTERED') {
+      const filteredConflicts = this.getFilteredDiffEntries().filter(e => e.type === 'CONFLICT');
+      if (filteredConflicts.length === 0) return alert('目前篩選條件下沒有「數值衝突」項目。');
+      if (!confirm(`⚠️ 確定要將目前篩選出的 ${filteredConflicts.length} 項「既有舊值衝突」全部打勾為準備覆蓋嗎？\n（覆蓋前系統仍會自動建立主檔備份快照）`)) {
+        return;
+      }
+      filteredConflicts.forEach(e => { e.checked = true; });
+    }
+    this.renderDiffReviewTable();
+  },
+
+  updateDiffActionButton: function() {
+    const checkedEntries = this.diffEntries.filter(e => e.checked);
+    const checkedBlanks = checkedEntries.filter(e => e.type === 'FILL_BLANK').length;
+    const checkedConflicts = checkedEntries.filter(e => e.type === 'CONFLICT').length;
+    const uniqueProds = new Set(checkedEntries.map(e => e.productId)).size;
+
+    const counterEl = document.getElementById('diff-selected-counter');
+    if (counterEl) {
+      counterEl.textContent = `已勾選 ${checkedEntries.length} 項（${uniqueProds} 件商品：補白 ${checkedBlanks} / 覆蓋 ${checkedConflicts}）`;
+    }
+
+    const buildBtn = document.getElementById('btn-execute-build');
+    if (buildBtn && this.importMode === 'UPDATE_EXISTING_DIFF') {
+      buildBtn.disabled = checkedEntries.length === 0;
+      buildBtn.className = checkedConflicts > 0 ? 'btn btn-warning' : 'btn btn-success';
+      buildBtn.textContent = checkedEntries.length > 0
+        ? `💾 確認寫入已勾選的 ${uniqueProds} 件商品（共 ${checkedEntries.length} 個欄位）`
+        : '請先於上方差異表勾選要寫入的項目';
+    }
+  },
+
+  executeMergeDiff: async function() {
+    const checkedEntries = this.diffEntries.filter(e => e.checked);
+    if (checkedEntries.length === 0) {
+      return alert('請至少勾選一項要補齊或覆蓋的差異項目。');
+    }
+
+    const groupedMap = new Map();
+    let blankCnt = 0;
+    let conflictCnt = 0;
+
+    checkedEntries.forEach(entry => {
+      if (entry.type === 'CONFLICT') conflictCnt++;
+      else blankCnt++;
+
+      if (!groupedMap.has(entry.productId)) {
+        groupedMap.set(entry.productId, { productId: entry.productId, fields: {} });
+      }
+      groupedMap.get(entry.productId).fields[entry.field] = entry.newVal;
+    });
+
+    const updatesList = Array.from(groupedMap.values());
+    const confirmMsg = [
+      '⚠️ 最後確認：即將更新進銷存「商品主檔」',
+      `• 影響商品數：${updatesList.length} 件`,
+      `• 寫入欄位總數：${checkedEntries.length} 格（🟢 補齊空白 ${blankCnt} 格 ／ 🟠 覆蓋舊值 ${conflictCnt} 格）`,
+      '• 安全保護：寫入前將自動建立隱藏備份分頁（_備份_商品主檔_時間戳）',
+      '',
+      '確定要執行對標合併寫入嗎？'
+    ].join('\n');
+
+    if (!confirm(confirmMsg)) return;
+
+    const btn = document.getElementById('btn-execute-build');
+    btn.disabled = true;
+
+    try {
+      const totalChunks = Math.ceil(updatesList.length / this.MERGE_CHUNK_SIZE);
+      let totalUpdatedProducts = 0;
+      let totalUpdatedCells = 0;
+      let backupSheetName = '';
+      const allAddedCols = new Set();
+
+      for (let i = 0; i < updatesList.length; i += this.MERGE_CHUNK_SIZE) {
+        const chunkNo = Math.floor(i / this.MERGE_CHUNK_SIZE) + 1;
+        btn.textContent = `⏳ 正在寫入第 ${chunkNo} / ${totalChunks} 批（自動備份與對標更新中）...`;
+
+        const chunk = updatesList.slice(i, i + this.MERGE_CHUNK_SIZE);
+        const json = await AdminCore.apiPost('batchMergeMasterProducts', {
+          updates: chunk,
+          createBackup: i === 0,
+          sourceName: this.fileName
+        });
+
+        if (json.status !== 'success') {
+          if (AdminCore.handleAuthFailure(json.message)) return;
+          throw new Error(json.message);
+        }
+
+        totalUpdatedProducts += json.data.updatedCount || 0;
+        totalUpdatedCells += json.data.updatedCellsCount || 0;
+        if (json.data.backupSheetName) backupSheetName = json.data.backupSheetName;
+        (json.data.addedColumns || []).forEach(c => allAddedCols.add(c));
+      }
+
+      const doneLines = [
+        '✅ 既有商品對標合併覆蓋完成！',
+        `• 成功更新商品：${totalUpdatedProducts} 件`,
+        `• 成功寫入欄位儲存格：${totalUpdatedCells} 格`
+      ];
+      if (allAddedCols.size > 0) {
+        doneLines.push(`• 自動向右擴充新欄位：${Array.from(allAddedCols).join('、')}`);
+      }
+      if (backupSheetName) {
+        doneLines.push(`• 已自動建立隱藏備份快照：《${backupSheetName}》`);
+      }
+
+      alert(doneLines.join('\n'));
+      this.resetPanel();
+      AdminCore.loadDashboard();
+    } catch (err) {
+      alert('❌ 對標合併寫入發生錯誤：' + err.message);
+    } finally {
+      btn.disabled = false;
+      this.updateDiffActionButton();
+    }
+  },
+
+  // ================= 模式 A / B：增量編碼極速比對（完整保留原邏輯） =================
 
   analyzeIncrementalRows: function() {
     const dataRows = this.rawMatrix.slice(1);
@@ -241,15 +708,13 @@ window.AdminExcel = {
       return result;
     }
 
-    // 1. 建立現有資料庫編碼雜湊集合（僅掃描編碼，毫秒級完成）
     const existingNormSet = new Set();
     (AdminState.products || []).forEach(p => {
       const norm = String(p.id || '').trim().toUpperCase();
       if (norm) existingNormSet.add(norm);
     });
 
-    // 2. 掃描檔案內每一列：既有 -> 阻擋；檔內重複 -> 阻擋；全新 -> 放入匯入清單
-    const seenNewInFile = new Map(); // norm -> firstDataNo
+    const seenNewInFile = new Map();
 
     dataRows.forEach((row, idx) => {
       const rawId = String(row[idMapping.colIdx] !== undefined ? row[idMapping.colIdx] : '').trim();
@@ -320,7 +785,6 @@ window.AdminExcel = {
     const totalBlocked = dbBlockedCount + fileBlockedCount;
 
     if (newCount === 0 && totalBlocked > 0) {
-      // 全部都是既有商品，沒有任何新商品可匯入
       banner.style.background = '#fef2f2';
       banner.style.border = '2px solid #ef4444';
       banner.style.color = '#991b1b';
@@ -328,20 +792,19 @@ window.AdminExcel = {
       banner.innerHTML = `
         <div style="font-weight:700; font-size:14px; margin-bottom:4px;">⛔ 掃描完畢：檔案內全部 ${totalBlocked} 筆皆為已存在或重複編碼，無新商品可匯入</div>
         <div>• 資料庫既有編碼（已阻擋）：${sample}${dbBlockedCount > 12 ? ` 等共 ${dbBlockedCount} 筆` : ''}</div>
-        <div style="font-size:12px; margin-top:4px; color:#7f1d1d;">若要修改既有商品資料，請直接於「商品主檔與官網上架 ➔ 編修主檔」進行調整。</div>
+        <div style="font-size:12px; margin-top:4px; color:#7f1d1d;">💡 若您要將此檔案的金額或欄位對標補齊／覆蓋至既有商品，請點選上方 <strong>「模式 C：既有商品對標合併」</strong>。</div>
       `;
       banner.style.display = 'block';
 
       if (buildBtn) {
         buildBtn.disabled = true;
         buildBtn.className = 'btn btn-danger';
-        buildBtn.textContent = '⛔ 無新商品可匯入（已全數阻擋）';
+        buildBtn.textContent = '⛔ 無新商品可匯入（可改選模式 C 對標合併）';
       }
       return report;
     }
 
     if (totalBlocked > 0 && newCount > 0) {
-      // 混合狀態：自動阻擋既有編碼，放行導入新商品
       banner.style.background = '#fffbeb';
       banner.style.border = '2px solid #f59e0b';
       banner.style.color = '#92400e';
@@ -368,7 +831,6 @@ window.AdminExcel = {
       return report;
     }
 
-    // 全部皆為新商品
     banner.style.background = '#f0fdf4';
     banner.style.border = '1px solid #86efac';
     banner.style.color = '#166534';
@@ -384,8 +846,11 @@ window.AdminExcel = {
   },
 
   getColumnStatusTagHtml: function(targetName) {
-    if (this.importMode !== 'MERGE_PRODUCTS') {
+    if (this.importMode === 'CREATE_NEW_TABLE') {
       return '<span class="pill pill-new">新資料表欄位</span>';
+    }
+    if (targetName === 'id') {
+      return '<span class="pill pill-ok">🔑 對標主鍵 (id)</span>';
     }
     if (window.CORE_PRODUCT_KEYS.includes(targetName)) {
       return '<span class="pill pill-ok">核心主檔欄位</span>';
@@ -413,24 +878,29 @@ window.AdminExcel = {
 
       tr.querySelector('.chk-col').addEventListener('change', e => {
         this.columnMappings[idx].include = e.target.checked;
-        this.evaluateIncrementalScan();
-        this.renderPreviewTable();
+        if (this.importMode === 'UPDATE_EXISTING_DIFF') {
+          this.analyzeAndRenderDiffMode();
+        } else {
+          this.evaluateIncrementalScan();
+          this.renderPreviewTable();
+        }
       });
       tr.querySelector('.inp-target').addEventListener('input', e => {
         const val = e.target.value.trim();
         this.columnMappings[idx].targetName = val;
         tr.querySelector('.col-status-cell').innerHTML = this.getColumnStatusTagHtml(val);
-        this.evaluateIncrementalScan();
-        this.renderPreviewTable();
+        if (this.importMode === 'UPDATE_EXISTING_DIFF') {
+          this.analyzeAndRenderDiffMode();
+        } else {
+          this.evaluateIncrementalScan();
+          this.renderPreviewTable();
+        }
       });
 
       tbody.appendChild(tr);
     });
   },
 
-  /**
-   * 預覽表：增量模式下優先把「即將匯入的新商品」排在最前面檢視，並清楚標記每列判定狀態
-   */
   renderPreviewTable: function() {
     const table = document.getElementById('excel-preview-table');
     const esc = AdminCore.escapeHtml;
@@ -444,7 +914,6 @@ window.AdminExcel = {
     const dataRows = this.rawMatrix.slice(1);
     const report = this.scanReport || this.analyzeIncrementalRows();
 
-    // 優先展示新商品（最多 8 筆）＋ 抽樣展示阻擋項目，避免大檔案裡新商品藏在最後面看不到
     let previewIndices = [];
     if (report.isMergeMode && report.newRowIndices.length > 0) {
       previewIndices = report.newRowIndices.slice(0, 8);
@@ -484,6 +953,10 @@ window.AdminExcel = {
   },
 
   executeDynamicBuild: async function() {
+    if (this.importMode === 'UPDATE_EXISTING_DIFF') {
+      return this.executeMergeDiff();
+    }
+
     const activeCols = this.columnMappings.filter(m => m.include && m.targetName);
     if (activeCols.length === 0) return alert('請至少勾選一個有效欄位！');
 
@@ -495,7 +968,7 @@ window.AdminExcel = {
         return alert('匯入進銷存「商品主檔」時，必須包含對應到「id」與「name」的欄位！');
       }
       if (report.newRowIndices.length === 0) {
-        return alert('⛔ 此檔案沒有任何尚未建檔的新商品（既有編碼皆已自動阻擋），無須執行匯入。');
+        return alert('⛔ 此檔案沒有任何尚未建檔的新商品（既有編碼皆已自動阻擋），如需更新既有商品請切換至「模式 C」。');
       }
     }
 
@@ -505,7 +978,6 @@ window.AdminExcel = {
 
     if (!targetSheetName) return alert('請輸入要建立的新資料表名稱！');
 
-    // 前端已先過濾出「真正要寫入的新商品」，大幅減少網路傳輸與 GAS 運算負擔
     const dataRows = this.rawMatrix.slice(1);
     const targetIndices = this.importMode === 'MERGE_PRODUCTS'
       ? report.newRowIndices
@@ -559,14 +1031,8 @@ window.AdminExcel = {
         (json.data.addedColumns || []).forEach(col => allAddedCols.add(col));
       }
 
-      const allBlockedDb = [
-        ...report.dbDupList.map(x => x.id),
-        ...backendBlockedDb
-      ];
-      const allBlockedFile = [
-        ...report.fileDupList.map(x => x.id),
-        ...backendBlockedFile
-      ];
+      const allBlockedDb = [...report.dbDupList.map(x => x.id), ...backendBlockedDb];
+      const allBlockedFile = [...report.fileDupList.map(x => x.id), ...backendBlockedFile];
 
       const summaryLines = [
         `✅ 進銷存增量匯入完成！（目標分頁：《${targetSheetName}》）`,
@@ -602,6 +1068,9 @@ window.AdminExcel = {
     this.rawMatrix = [];
     this.columnMappings = [];
     this.scanReport = null;
+    this.diffEntries = [];
+    this.diffSummary = null;
+    this.diffCurrentPage = 1;
     const banner = document.getElementById('excel-dup-alert-banner');
     if (banner) banner.style.display = 'none';
     document.getElementById('excel-analyze-panel').style.display = 'none';
