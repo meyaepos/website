@@ -1,6 +1,9 @@
 /**
- * is Meya 獨立「所有商品」目錄引擎（雙層分類樹 ＋ 自動新品專區滿 48 件 ＋ 真實上架時間／價格排序）
- * 安全：全程純 DOM textContent 安全渲染防 XSS，圖片強制驗證 https:// 協定白名單，零前端機密
+ * is Meya 獨立「所有商品」目錄引擎（多屬性雙層分類 ＋ 自動新品專區滿 48 件 ＋ 真實上架時間／價格排序）
+ * 安全防護：
+ * 1. 全程採用純 DOM (createElement + textContent) 渲染動態商品與分類文字，防範 XSS
+ * 2. 所有圖片強制驗證 https:// 協定白名單，杜絕 javascript: 或非法來源注入
+ * 3. 零前端機密或內部資料庫 ID，僅讀取後端白名單公開資料
  */
 const OFFICIAL_LINE_URL = 'https://lin.ee/7gVn9gX';
 const PUBLIC_CACHE_KEY = 'MEYA_PUBLIC_WEBSITE_CACHE_V2';
@@ -92,37 +95,81 @@ function formatCdnImageUrl(rawUrl, widthPx) {
   return url;
 }
 
-function normalizeProductCategories(p, idx) {
-  let main = String(p.mainCategory || '').trim();
-  let sub = String(p.subCategory || '').trim();
+/**
+ * 統一解析多屬性分類陣列（優先吃後端新版 categories 陣列，向下相容舊版「|」「>」「/」字串）
+ */
+function extractProductCategoryPairs(p) {
+  const list = [];
+  const seen = new Set();
 
-  if (!main && p['分類']) {
-    const raw = String(p['分類']).trim();
-    if (raw.indexOf('>') !== -1) {
-      const parts = raw.split('>').map(s => s.trim()).filter(Boolean);
-      main = parts[0] || '';
-      sub = parts.slice(1).join(' > ');
-    } else if (raw.indexOf('/') !== -1) {
-      const parts = raw.split('/').map(s => s.trim()).filter(Boolean);
-      main = parts[0] || '';
-      sub = parts.slice(1).join('／');
-    } else {
-      main = raw;
+  const pushPair = (mRaw, sRaw) => {
+    const main = String(mRaw || '').trim();
+    const sub = String(sRaw || '').trim();
+    if (!main && !sub) return;
+    const key = main + '||' + sub;
+    if (!seen.has(key)) {
+      seen.add(key);
+      list.push({ main, sub });
     }
+  };
+
+  if (Array.isArray(p.categories) && p.categories.length > 0) {
+    p.categories.forEach(item => {
+      if (item && typeof item === 'object') {
+        pushPair(item.main, item.sub);
+      }
+    });
+  } else if (p['分類']) {
+    String(p['分類'])
+      .split('|')
+      .map(seg => seg.trim())
+      .filter(Boolean)
+      .forEach(seg => {
+        if (seg.indexOf('>') !== -1) {
+          const parts = seg.split('>').map(s => s.trim()).filter(Boolean);
+          pushPair(parts[0] || '', parts.slice(1).join(' > '));
+        } else if (seg.indexOf('/') !== -1) {
+          const parts = seg.split('/').map(s => s.trim()).filter(Boolean);
+          pushPair(parts[0] || '', parts.slice(1).join('／'));
+        } else {
+          pushPair(seg, '');
+        }
+      });
+  } else if (p.mainCategory || p.subCategory) {
+    pushPair(p.mainCategory, p.subCategory);
   }
 
+  return list;
+}
+
+function normalizeProductCategories(p, idx) {
+  const catPairs = extractProductCategoryPairs(p);
   const pubStr = String(p.publishedAt || '').trim();
   const sortNum = p.sortOrder !== undefined && p.sortOrder !== '' ? Number(p.sortOrder) : 100;
+  const catSearchText = catPairs
+    .map(c => (c.main + ' ' + c.sub).trim())
+    .join(' ')
+    .toLowerCase();
 
   return {
     ...p,
-    mainCategory: main,
-    subCategory: sub,
+    mainCategory: catPairs.length > 0 ? catPairs[0].main : '',
+    subCategory: catPairs.length > 0 ? catPairs[0].sub : '',
+    _categories: catPairs,
+    _catSearchText: catSearchText,
     _origIdx: idx,
     _sortOrder: Number.isFinite(sortNum) ? sortNum : 100,
     _pubMs: parseDateTimeMs(pubStr),
     _pubYM: getYearMonthFromStr(pubStr)
   };
+}
+
+function productMatchesMainCategory(product, mainName) {
+  return Array.isArray(product._categories) && product._categories.some(c => c.main === mainName);
+}
+
+function productMatchesSubCategory(product, mainName, subName) {
+  return Array.isArray(product._categories) && product._categories.some(c => c.main === mainName && c.sub === subName);
 }
 
 // 動態跑馬燈控制器
@@ -475,17 +522,16 @@ function getAutoNewProducts() {
   return thisMonthItems.concat(earlierItems.slice(0, need));
 }
 
+// 多屬性計數：以唯一商品為單位計算，同一件商品有多個同大類子屬性時自動去重只計 1 次
 function countProductsInGroup(group) {
   if (group.type === 'AUTO_NEW') {
     return getAutoNewProducts().length;
   }
-  return allPublishedProducts.filter(p => p.mainCategory === group.name).length;
+  return allPublishedProducts.filter(p => productMatchesMainCategory(p, group.name)).length;
 }
 
 function countProductsInChild(parentName, childName) {
-  return allPublishedProducts.filter(
-    p => p.mainCategory === parentName && p.subCategory === childName
-  ).length;
+  return allPublishedProducts.filter(p => productMatchesSubCategory(p, parentName, childName)).length;
 }
 
 // ================= 左側雙層分類樹（一律完整顯示全部分類） =================
@@ -613,7 +659,7 @@ function onCategorySelected() {
   }
 }
 
-// ================= 篩選、排序（最新上架時間 / 價格）與 48 件分頁渲染 =================
+// ================= 多屬性篩選（自動去重）、排序（最新上架時間 / 價格）與 48 件分頁渲染 =================
 
 function getFilteredAndSortedProducts() {
   const keyword = (document.getElementById('search-input').value || '').trim().toLowerCase();
@@ -624,20 +670,20 @@ function getFilteredAndSortedProducts() {
   } else if (activeParentType === 'AUTO_NEW') {
     pool = getAutoNewProducts();
   } else {
-    // 點選大類 -> 呈現該大類全部商品；點選小類 -> 精準篩選該小類
+    // 多屬性匹配：點大類彙整該大類全部唯一商品（自動去重）；點小類精準篩選含該小屬性之商品
     pool = allPublishedProducts.filter(p => {
-      if (p.mainCategory !== activeParentCat) return false;
-      if (activeChildCat && p.subCategory !== activeChildCat) return false;
-      return true;
+      if (activeChildCat) return productMatchesSubCategory(p, activeParentCat, activeChildCat);
+      return productMatchesMainCategory(p, activeParentCat);
     });
   }
 
   const filtered = keyword
-    ? pool.filter(p =>
-        Object.keys(p)
-          .filter(k => k !== 'image' && k !== 'images' && !k.startsWith('_'))
-          .some(k => String(p[k] || '').toLowerCase().includes(keyword))
-      )
+    ? pool.filter(p => {
+        if (p._catSearchText && p._catSearchText.includes(keyword)) return true;
+        return Object.keys(p)
+          .filter(k => k !== 'image' && k !== 'images' && k !== 'categories' && !k.startsWith('_'))
+          .some(k => String(p[k] || '').toLowerCase().includes(keyword));
+      })
     : pool;
 
   const sorted = filtered.slice();
@@ -847,7 +893,7 @@ function openProductModal(product) {
   const specBox = document.getElementById('modal-dynamic-specs');
   const hiddenKeys = new Set([
     'id', 'name', 'price', 'image', 'images', '狀態',
-    'mainCategory', 'subCategory', 'sortOrder', 'publishedAt'
+    'mainCategory', 'subCategory', 'categories', 'sortOrder', 'publishedAt'
   ]);
   specBox.textContent = '';
 
