@@ -1,15 +1,16 @@
 /**
- * 模組 1：管理員專區核心中樞（第一階段基礎資安加固版 ＋ 雙層分類樹同步）
+ * 模組 1：管理員專區核心中樞（第一階段基礎資安加固版 ＋ 多屬性分類與關鍵字規則同步）
  * 防護：
  * 1. 所有受保護 API 全面走 POST JSON Body，杜絕 Session Token 暴露於 URL Query String
- * 2. 登出時主動呼叫後端 adminLogout 撤銷憑證
- * 3. 強化 escapeHtml（含單雙引號）與圖片 https:// 協定檢查
+ * 2. 登出時主動呼叫後端 adminLogout 撤銷憑證，並清空前端記憶體狀態
+ * 3. 強化 escapeHtml（含單雙引號）與圖片 https:// 協定白名單檢查
  */
 window.CORE_PRODUCT_KEYS = ['id', 'name', 'price', '條碼', '庫存數量', '商品狀態', '更新時間'];
 
 window.AdminState = {
   authPolicy: { mode: 'STRICT_SESSION', requirePin: true },
   categories: [],
+  categoryRules: [],
   products: [],
   productHeaders: [...window.CORE_PRODUCT_KEYS],
   rawFolderNames: [],
@@ -161,6 +162,7 @@ window.AdminCore = {
 
     sessionStorage.removeItem('MEYA_SESSION_TOKEN');
     AdminState.categories = [];
+    AdminState.categoryRules = [];
     AdminState.products = [];
     AdminState.rawFolderNames = [];
     AdminState.announcements = [];
@@ -175,6 +177,7 @@ window.AdminCore = {
     document.getElementById('login-token-input').focus();
   },
 
+  // 統一收斂為 POST JSON Body，防止 Session Token 進入瀏覽器紀錄或伺服器存取日誌
   apiGet: async function(action, extraParams = {}) {
     return this.apiPost(action, extraParams);
   },
@@ -230,6 +233,7 @@ window.AdminCore = {
 
   applyDashboardData: function(data) {
     AdminState.categories = Array.isArray(data.categories) ? data.categories : [];
+    AdminState.categoryRules = Array.isArray(data.categoryRules) ? data.categoryRules : [];
     AdminState.rawFolderNames = data.rawFolderNames || [];
     AdminState.productHeaders = data.productHeaders || [...window.CORE_PRODUCT_KEYS];
     AdminState.announcements = data.announcements || [];
