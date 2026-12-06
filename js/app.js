@@ -1,9 +1,9 @@
 /**
- * is Meya 形象網站首頁主程式（12 件精選左右輪播 ＋ 批發知識文章 ＋ Q&A）
+ * is Meya 形象網站首頁主程式（12 件精選左右輪播 ＋ 批發知識文章 ＋ Q&A ＋ 獨立 SEO 頁面銜接）
  * 安全與效能：
- * 1. 全站採純 DOM textContent 安全渲染防 XSS，圖片強制驗證 https:// 協定白名單
- * 2. 嚴格遮蔽 NT$ 0（無有效售價改顯示官方 LINE 洽詢）
- * 3. localStorage 秒開快取 ＋ Google CDN 三段分級尺寸 (=w480 / =w1200 / =w2048) ＋ 2K 放大燈箱
+ * 1. 全站採純 DOM (createElement + textContent) 安全渲染防 XSS，圖片與連結強制驗證協定白名單
+ * 2. 商品彈窗採中文白名單渲染並阻擋物件/英文系統欄位，嚴格遮蔽 NT$ 0（改顯示官方 LINE 洽詢）
+ * 3. localStorage 秒開快取（與所有商品頁共用且保留 categories / seoTags）＋ Google CDN 三段分級尺寸 ＋ 2K 放大燈箱
  */
 const OFFICIAL_LINE_URL = 'https://lin.ee/7gVn9gX';
 const PUBLIC_CACHE_KEY = 'MEYA_PUBLIC_WEBSITE_CACHE_V2';
@@ -12,6 +12,7 @@ const FEATURED_LIMIT = 12;
 let allPublishedProducts = [];
 let allPublishedArticles = [];
 let allPublishedFaqs = [];
+let allSeoTags = [];
 
 let activeArticleCategory = 'ALL';
 let activeFaqCategory = 'ALL';
@@ -44,6 +45,27 @@ function formatCdnImageUrl(rawUrl, widthPx) {
   return url;
 }
 
+/**
+ * 嚴格驗證網址代稱 (slug)，僅允許小寫英數與連字號
+ */
+function sanitizeSafeSlug(rawSlug) {
+  const clean = String(rawSlug || '').trim().toLowerCase();
+  return /^[a-z0-9-]+$/.test(clean) ? clean : '';
+}
+
+/**
+ * 將站內相對路徑 (/journal/...) 安全轉為 ./journal/...，同時相容 GitHub Pages 子路徑與正式獨立網域；
+ * 外部網址僅允許 https://，阻擋 javascript: 注入
+ */
+function resolveSafeSiteUrl(rawUrl) {
+  const clean = String(rawUrl || '').replace(/[\r\n\t\u0000]/g, '').trim();
+  if (!clean) return '';
+  if (/^https:\/\//i.test(clean)) return clean;
+  if (clean.startsWith('/') && !clean.startsWith('//')) return '.' + clean;
+  if (clean.startsWith('./') && !clean.includes('..')) return clean;
+  return '';
+}
+
 function renderMultilineParagraphs(containerEl, rawText) {
   containerEl.textContent = '';
   const blocks = String(rawText || '').split(/\r?\n/);
@@ -54,6 +76,197 @@ function renderMultilineParagraphs(containerEl, rawText) {
     p.textContent = trimmed;
     containerEl.appendChild(p);
   });
+}
+
+/**
+ * 純 DOM 安全渲染知識文內文（支援 ## / ### 小標題與 Markdown 比較表格，零 innerHTML 防 XSS）
+ */
+function renderRichArticleBody(containerEl, rawText) {
+  containerEl.textContent = '';
+  const lines = String(rawText || '').replace(/\r\n/g, '\n').split('\n');
+  let i = 0;
+
+  while (i < lines.length) {
+    const line = lines[i].trim();
+    if (!line) {
+      i++;
+      continue;
+    }
+
+    // 偵測 Markdown 比較表格（如第 4 篇材質表、第 9 篇合作方案表）
+    if (line.startsWith('|') && line.endsWith('|') && i + 1 < lines.length) {
+      const nextLine = lines[i + 1].trim();
+      if (/^\|[\s\-:|]+\|$/.test(nextLine)) {
+        const parseCells = rowStr => rowStr.slice(1, -1).split('|').map(c => c.trim());
+        const headers = parseCells(line);
+        const bodyRows = [];
+        i += 2;
+        while (i < lines.length) {
+          const rLine = lines[i].trim();
+          if (!rLine.startsWith('|') || !rLine.endsWith('|')) break;
+          bodyRows.push(parseCells(rLine));
+          i++;
+        }
+
+        const wrap = document.createElement('div');
+        wrap.style.cssText = 'overflow-x:auto; margin:16px 0; border:1px solid #e7e1d8; border-radius:6px;';
+
+        const table = document.createElement('table');
+        table.style.cssText = 'width:100%; border-collapse:collapse; font-size:14px; background:#ffffff;';
+
+        const thead = document.createElement('thead');
+        const headTr = document.createElement('tr');
+        headers.forEach(h => {
+          const th = document.createElement('th');
+          th.style.cssText = 'padding:10px 12px; background:#f8f5f0; color:#333333; font-weight:600; text-align:left; border-bottom:1px solid #e7e1d8; white-space:nowrap;';
+          th.textContent = h;
+          headTr.appendChild(th);
+        });
+        thead.appendChild(headTr);
+        table.appendChild(thead);
+
+        const tbody = document.createElement('tbody');
+        bodyRows.forEach((cols, rIdx) => {
+          const tr = document.createElement('tr');
+          cols.forEach(c => {
+            const td = document.createElement('td');
+            td.style.cssText = 'padding:10px 12px; color:#444444; text-align:left;' +
+              (rIdx < bodyRows.length - 1 ? ' border-bottom:1px solid #eee9e2;' : '');
+            td.textContent = c;
+            tr.appendChild(td);
+          });
+          tbody.appendChild(tr);
+        });
+        table.appendChild(tbody);
+        wrap.appendChild(table);
+        containerEl.appendChild(wrap);
+        continue;
+      }
+    }
+
+    if (line.startsWith('### ')) {
+      const h5 = document.createElement('h5');
+      h5.style.cssText = 'font-size:15.5px; font-weight:600; color:#333333; margin:18px 0 8px;';
+      h5.textContent = line.slice(4).trim();
+      containerEl.appendChild(h5);
+      i++;
+      continue;
+    }
+
+    if (line.startsWith('## ')) {
+      const h4 = document.createElement('h4');
+      h4.style.cssText = 'font-size:17px; font-weight:600; color:#222222; margin:24px 0 10px; padding-left:10px; border-left:3px solid #8b7355; line-height:1.45;';
+      h4.textContent = line.slice(3).trim();
+      containerEl.appendChild(h4);
+      i++;
+      continue;
+    }
+
+    const p = document.createElement('p');
+    p.textContent = line;
+    containerEl.appendChild(p);
+    i++;
+  }
+}
+
+/**
+ * 統一整理單一商品的純中文前台規格清單（嚴格排除系統英文鍵值與物件陣列，避免出現 [object Object]）
+ */
+function buildCleanChineseProductSpecs(product) {
+  const specs = [];
+  const usedLabels = new Set();
+
+  const pushSpec = (label, value) => {
+    const cleanVal = String(value || '').trim();
+    if (!cleanVal || usedLabels.has(label)) return;
+    usedLabels.add(label);
+    specs.push({ label, value: cleanVal });
+  };
+
+  // 1. 優先組合乾淨的「商品分類」
+  const catStrings = [];
+  const seenCats = new Set();
+  if (Array.isArray(product.categories) && product.categories.length > 0) {
+    product.categories.forEach(item => {
+      if (!item || typeof item !== 'object') return;
+      const m = String(item.main || '').trim();
+      const s = String(item.sub || '').trim();
+      const text = s ? (m ? `${m} > ${s}` : s) : m;
+      if (text && !seenCats.has(text)) {
+        seenCats.add(text);
+        catStrings.push(text);
+      }
+    });
+  } else if (typeof product['分類'] === 'string' && product['分類'].trim()) {
+    product['分類']
+      .split('|')
+      .map(s => s.trim())
+      .filter(Boolean)
+      .forEach(text => {
+        if (!seenCats.has(text)) {
+          seenCats.add(text);
+          catStrings.push(text);
+        }
+      });
+  } else if (product.mainCategory || product.subCategory) {
+    const m = String(product.mainCategory || '').trim();
+    const s = String(product.subCategory || '').trim();
+    const text = s ? (m ? `${m} > ${s}` : s) : m;
+    if (text) catStrings.push(text);
+  }
+  if (catStrings.length > 0) {
+    pushSpec('商品分類', catStrings.join('、'));
+  }
+
+  // 2. 明確對應已知前台中文規格欄位（忽略系統內部欄位與物件型別）
+  const chineseLabelMap = {
+    '商品說明': '商品說明',
+    '文案說明': '商品說明',
+    'description': '商品說明',
+    '材質': '商品材質',
+    '尺寸': '商品尺寸',
+    '顏色': '顏色款式',
+    '規格': '商品規格',
+    '產地': '商品產地'
+  };
+
+  const blockedKeys = new Set([
+    'id', 'name', 'price', 'image', 'images', '狀態', '分類',
+    'mainCategory', 'subCategory', 'categories', 'sortOrder',
+    'publishedAt', 'updatedAt', 'slug', 'tags', 'robots'
+  ]);
+
+  Object.keys(product).forEach(key => {
+    if (blockedKeys.has(key) || key.startsWith('_')) return;
+    const rawVal = product[key];
+    // 嚴格禁止將陣列或物件轉字串，杜絕 [object Object]
+    if (rawVal === null || rawVal === undefined || typeof rawVal === 'object') return;
+
+    const val = String(rawVal).trim();
+    if (!val) return;
+
+    if (Object.prototype.hasOwnProperty.call(chineseLabelMap, key)) {
+      pushSpec(chineseLabelMap[key], val);
+    } else if (/[\u4e00-\u9fa5]/.test(key)) {
+      // 僅放行含中文字元之自訂公開欄位，全英文內部系統欄位一律隱藏
+      pushSpec(key, val);
+    }
+  });
+
+  return specs;
+}
+
+function getProductSearchText(product) {
+  const parts = [product.id, product.name, product['分類'], product['商品說明']];
+  if (Array.isArray(product.categories)) {
+    product.categories.forEach(c => {
+      if (c && typeof c === 'object') {
+        if (c.main) parts.push(c.main);
+        if (c.sub) parts.push(c.sub);
+      }
+    });
+  }
+  return parts.filter(Boolean).join(' ').toLowerCase();
 }
 
 // ================= 精品導覽列作用中狀態與捲動追蹤 =================
@@ -438,6 +651,9 @@ document.addEventListener('DOMContentLoaded', () => {
 
 function applyWebsitePayload(data) {
   renderConfig(data.config || {});
+  if (Array.isArray(data.seoTags)) {
+    allSeoTags = data.seoTags;
+  }
 
   const announcements = data.announcements || [];
   const annKey = JSON.stringify(announcements);
@@ -501,6 +717,8 @@ async function initWebsite() {
       localStorage.setItem(PUBLIC_CACHE_KEY, JSON.stringify({
         config: data.config || {},
         announcements: data.announcements || [],
+        categories: data.categories || [],
+        seoTags: data.seoTags || [],
         products: data.products || [],
         articles: data.articles || [],
         faqs: data.faqs || []
@@ -561,11 +779,7 @@ function renderFeaturedCarousel() {
 
   const keyword = (document.getElementById('search-input').value || '').trim().toLowerCase();
   const matched = keyword
-    ? allPublishedProducts.filter(p =>
-        Object.keys(p)
-          .filter(k => k !== 'image' && k !== 'images')
-          .some(k => String(p[k] || '').toLowerCase().includes(keyword))
-      )
+    ? allPublishedProducts.filter(p => getProductSearchText(p).includes(keyword))
     : allPublishedProducts;
 
   const featuredList = matched.slice(0, FEATURED_LIMIT);
@@ -695,20 +909,18 @@ function openProductModal(product) {
 
   renderModalGallery();
 
+  // 僅輸出乾淨中文規格清單，徹底隱藏系統英文鍵值與物件陣列
   const specBox = document.getElementById('modal-dynamic-specs');
-  const hiddenKeys = new Set(['id', 'name', 'price', 'image', 'images', '狀態']);
   specBox.textContent = '';
 
-  Object.keys(product).forEach(k => {
-    if (hiddenKeys.has(k)) return;
-    const val = String(product[k] || '').trim();
-    if (!val) return;
+  const cleanSpecs = buildCleanChineseProductSpecs(product);
+  cleanSpecs.forEach(item => {
     const line = document.createElement('div');
     const label = document.createElement('strong');
     label.style.color = '#333';
-    label.textContent = k + '：';
+    label.textContent = item.label + '：';
     line.appendChild(label);
-    line.appendChild(document.createTextNode(val));
+    line.appendChild(document.createTextNode(item.value));
     specBox.appendChild(line);
   });
 
@@ -844,7 +1056,7 @@ function renderArticlesGrid() {
       coverWrap.className = 'article-card-cover';
       const img = document.createElement('img');
       img.src = safeCover;
-      img.alt = art.title || '';
+      img.alt = art.imageAlt || art.title || '';
       img.loading = 'lazy';
       img.decoding = 'async';
       img.onerror = function() { coverWrap.style.display = 'none'; card.classList.add('text-only'); };
@@ -891,6 +1103,11 @@ function renderArticlesGrid() {
   });
 }
 
+function findTagSlugByName(tagName) {
+  const hit = allSeoTags.find(t => t && t.name === tagName);
+  return hit ? sanitizeSafeSlug(hit.slug) : '';
+}
+
 function openArticleModal(art) {
   const coverWrap = document.getElementById('article-modal-cover-wrap');
   const coverImg = document.getElementById('article-modal-cover');
@@ -898,7 +1115,7 @@ function openArticleModal(art) {
 
   if (safeCover) {
     coverImg.src = safeCover;
-    coverImg.alt = art.title || '';
+    coverImg.alt = art.imageAlt || art.title || '';
     coverWrap.style.display = 'block';
   } else {
     coverImg.src = '';
@@ -908,7 +1125,60 @@ function openArticleModal(art) {
   document.getElementById('article-modal-cat').textContent = art.category || '批發知識';
   document.getElementById('article-modal-date').textContent = art.updatedAt ? String(art.updatedAt).slice(0, 10) : '';
   document.getElementById('article-modal-title').textContent = art.title || '';
-  renderMultilineParagraphs(document.getElementById('article-modal-content'), art.content || '');
+
+  const contentEl = document.getElementById('article-modal-content');
+  renderRichArticleBody(contentEl, art.content || '');
+
+  // 彈窗文末附上 #關鍵字 標籤與「閱讀全文（獨立文章頁）」導流，完整銜接 SEO 靜態頁
+  const tags = Array.isArray(art.tags) ? art.tags.filter(Boolean) : [];
+  const safeSlug = sanitizeSafeSlug(art.slug);
+
+  if (tags.length > 0 || safeSlug) {
+    const footerBox = document.createElement('div');
+    footerBox.style.cssText = 'margin-top:24px; padding-top:16px; border-top:1px solid #ece7e0; display:flex; flex-direction:column; gap:14px;';
+
+    if (tags.length > 0) {
+      const tagRow = document.createElement('div');
+      tagRow.style.cssText = 'display:flex; flex-wrap:wrap; gap:6px;';
+      tags.forEach(tagName => {
+        const tSlug = findTagSlugByName(tagName);
+        if (tSlug) {
+          const a = document.createElement('a');
+          a.href = './tag/' + tSlug + '/';
+          a.textContent = '#' + tagName;
+          a.style.cssText = 'display:inline-block; padding:4px 10px; border-radius:999px; background:#f6f3ee; color:#5c4b37; font-size:12.5px; text-decoration:none; border:1px solid #e7dfd4;';
+          tagRow.appendChild(a);
+        } else {
+          const span = document.createElement('span');
+          span.textContent = '#' + tagName;
+          span.style.cssText = 'display:inline-block; padding:4px 10px; border-radius:999px; background:#f6f3ee; color:#5c4b37; font-size:12.5px; border:1px solid #e7dfd4;';
+          tagRow.appendChild(span);
+        }
+      });
+      footerBox.appendChild(tagRow);
+    }
+
+    if (safeSlug) {
+      const linkRow = document.createElement('div');
+      linkRow.style.cssText = 'display:flex; flex-wrap:wrap; gap:10px; align-items:center;';
+
+      const fullLink = document.createElement('a');
+      fullLink.href = './journal/' + safeSlug + '/';
+      fullLink.textContent = '前往獨立文章頁（閱讀全文）↗';
+      fullLink.style.cssText = 'display:inline-flex; align-items:center; padding:8px 16px; border-radius:4px; background:#333333; color:#ffffff; font-size:13px; text-decoration:none; font-weight:500;';
+      linkRow.appendChild(fullLink);
+
+      const allJournalLink = document.createElement('a');
+      allJournalLink.href = './journal/';
+      allJournalLink.textContent = '瀏覽全部批發知識文 →';
+      allJournalLink.style.cssText = 'font-size:13px; color:#7a6246; text-decoration:underline;';
+      linkRow.appendChild(allJournalLink);
+
+      footerBox.appendChild(linkRow);
+    }
+
+    contentEl.appendChild(footerBox);
+  }
 
   const backdrop = document.getElementById('article-modal-backdrop');
   backdrop.classList.add('open');
@@ -1005,6 +1275,22 @@ function renderFaqAccordion() {
     const panel = document.createElement('div');
     panel.className = 'faq-answer-panel';
     renderMultilineParagraphs(panel, item.answer || '');
+
+    const safeRelUrl = resolveSafeSiteUrl(item.relatedUrl);
+    if (safeRelUrl) {
+      const relWrap = document.createElement('div');
+      relWrap.style.cssText = 'margin-top:10px;';
+      const relLink = document.createElement('a');
+      relLink.href = safeRelUrl;
+      if (/^https:\/\//i.test(safeRelUrl)) {
+        relLink.target = '_blank';
+        relLink.rel = 'noopener noreferrer';
+      }
+      relLink.textContent = '相關延伸閱讀 ↗';
+      relLink.style.cssText = 'font-size:13px; color:#7a6246; text-decoration:underline; font-weight:500;';
+      relWrap.appendChild(relLink);
+      panel.appendChild(relWrap);
+    }
 
     btn.addEventListener('click', () => {
       const isOpen = wrap.classList.toggle('open');
