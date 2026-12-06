@@ -1,0 +1,687 @@
+/**
+ * is Meya 形象網站全站共用核心引擎（首頁與所有商品頁共用）
+ * 負責：公開資料快取同步、頂部無縫跑馬燈、純中文商品規格白名單、商品詳情彈窗（含修復版橫向縮圖列）與 2K 放大燈箱
+ *
+ * 內建第一階段基礎資安防護：
+ * 1. 零前端機密：僅呼叫公開唯讀 API（?action=getWebsiteInitData），不含任何管理密鑰、Token 或資料庫 ID
+ * 2. 最小資料暴露：商品規格採純中文白名單渲染並阻擋物件／陣列與英文內部系統欄位，嚴格遮蔽 NT$ 0
+ * 3. 純 DOM 防 XSS：動態文字全面採 createElement ＋ textContent，圖片與連結強制驗證 https:// 與安全站內路徑白名單
+ */
+window.MeyaSite = (function() {
+  const OFFICIAL_LINE_URL = 'https://lin.ee/7gVn9gX';
+  const PUBLIC_CACHE_KEY = 'MEYA_PUBLIC_WEBSITE_CACHE_V2';
+
+  // ================= 1. 資安消毒與共用格式化工具 =================
+
+  function parseValidPrice(rawPrice) {
+    if (rawPrice === null || rawPrice === undefined) return 0;
+    const cleaned = String(rawPrice).replace(/[^0-9.-]/g, '').trim();
+    if (!cleaned) return 0;
+    const num = Number(cleaned);
+    return Number.isFinite(num) && num > 0 ? num : 0;
+  }
+
+  function formatCdnImageUrl(rawUrl, widthPx) {
+    const url = String(rawUrl || '').trim();
+    if (!url || !/^https:\/\//i.test(url)) return '';
+    if (url.indexOf('googleusercontent.com/') !== -1 && !/=w\d+|=s\d+/i.test(url)) {
+      return url + '=w' + widthPx;
+    }
+    return url;
+  }
+
+  function sanitizeSafeSlug(rawSlug) {
+    const clean = String(rawSlug || '').trim().toLowerCase();
+    return /^[a-z0-9-]+$/.test(clean) ? clean : '';
+  }
+
+  /**
+   * 僅允許 https:// 外部安全網址或站內相對路徑（/ 或 ./），阻擋 javascript: 與協定相對路徑 //
+   */
+  function resolveSafeSiteUrl(rawUrl) {
+    const clean = String(rawUrl || '').replace(/[\r\n\t\u0000]/g, '').trim();
+    if (!clean) return '';
+    if (/^https:\/\//i.test(clean)) return clean;
+    if (clean.startsWith('/') && !clean.startsWith('//')) return '.' + clean;
+    if (clean.startsWith('./') && !clean.includes('..')) return clean;
+    return '';
+  }
+
+  function renderMultilineParagraphs(containerEl, rawText) {
+    if (!containerEl) return;
+    containerEl.textContent = '';
+    const blocks = String(rawText || '').split(/\r?\n/);
+    blocks.forEach(line => {
+      const trimmed = line.trim();
+      if (!trimmed) return;
+      const p = document.createElement('p');
+      p.textContent = trimmed;
+      containerEl.appendChild(p);
+    });
+  }
+
+  function getProductGalleryUrls(product) {
+    if (!product) return [];
+    const list = String(product.images || '')
+      .split(',')
+      .map(u => u.trim())
+      .filter(u => /^https:\/\//i.test(u));
+
+    const cover = String(product.image || '').trim();
+    if (/^https:\/\//i.test(cover) && !list.includes(cover)) {
+      list.unshift(cover);
+    }
+    return list;
+  }
+
+  /**
+   * 純中文前台規格白名單（自動彙整多屬性「商品分類」，嚴格阻擋系統英文欄位與物件陣列 [object Object]）
+   */
+  function buildCleanChineseProductSpecs(product) {
+    const specs = [];
+    const usedLabels = new Set();
+
+    const pushSpec = (label, value) => {
+      const cleanVal = String(value || '').trim();
+      if (!cleanVal || usedLabels.has(label)) return;
+      usedLabels.add(label);
+      specs.push({ label, value: cleanVal });
+    };
+
+    const catStrings = [];
+    const seenCats = new Set();
+    if (Array.isArray(product.categories) && product.categories.length > 0) {
+      product.categories.forEach(item => {
+        if (!item || typeof item !== 'object') return;
+        const m = String(item.main || '').trim();
+        const s = String(item.sub || '').trim();
+        const text = s ? (m ? `${m} > ${s}` : s) : m;
+        if (text && !seenCats.has(text)) {
+          seenCats.add(text);
+          catStrings.push(text);
+        }
+      });
+    } else if (typeof product['分類'] === 'string' && product['分類'].trim()) {
+      product['分類']
+        .split('|')
+        .map(s => s.trim())
+        .filter(Boolean)
+        .forEach(text => {
+          if (!seenCats.has(text)) {
+            seenCats.add(text);
+            catStrings.push(text);
+          }
+        });
+    } else if (product.mainCategory || product.subCategory) {
+      const m = String(product.mainCategory || '').trim();
+      const s = String(product.subCategory || '').trim();
+      const text = s ? (m ? `${m} > ${s}` : s) : m;
+      if (text) catStrings.push(text);
+    }
+
+    if (catStrings.length > 0) {
+      pushSpec('商品分類', catStrings.join('、'));
+    }
+
+    const chineseLabelMap = {
+      '商品說明': '商品說明',
+      '文案說明': '商品說明',
+      'description': '商品說明',
+      '材質': '商品材質',
+      '尺寸': '商品尺寸',
+      '顏色': '顏色款式',
+      '規格': '商品規格',
+      '產地': '商品產地'
+    };
+
+    const blockedKeys = new Set([
+      'id', 'name', 'price', 'image', 'images', '狀態', '分類',
+      'mainCategory', 'subCategory', 'categories', 'sortOrder',
+      'publishedAt', 'updatedAt', 'slug', 'tags', 'robots'
+    ]);
+
+    Object.keys(product).forEach(key => {
+      if (blockedKeys.has(key) || key.startsWith('_')) return;
+      const rawVal = product[key];
+      if (rawVal === null || rawVal === undefined || typeof rawVal === 'object') return;
+
+      const val = String(rawVal).trim();
+      if (!val) return;
+
+      if (Object.prototype.hasOwnProperty.call(chineseLabelMap, key)) {
+        pushSpec(chineseLabelMap[key], val);
+      } else if (/[\u4e00-\u9fa5]/.test(key)) {
+        pushSpec(key, val);
+      }
+    });
+
+    return specs;
+  }
+
+  function getProductSearchText(product) {
+    const parts = [product.id, product.name, product['分類'], product['商品說明']];
+    if (Array.isArray(product.categories)) {
+      product.categories.forEach(c => {
+        if (c && typeof c === 'object') {
+          if (c.main) parts.push(c.main);
+          if (c.sub) parts.push(c.sub);
+        }
+      });
+    }
+    Object.keys(product).forEach(k => {
+      if (k.startsWith('_') || !/[\u4e00-\u9fa5]/.test(k)) return;
+      const v = product[k];
+      if (v !== null && v !== undefined && typeof v !== 'object') parts.push(v);
+    });
+    return parts.filter(Boolean).join(' ').toLowerCase();
+  }
+
+  function applySiteConfig(config) {
+    const cfg = config || {};
+    if (cfg.cart_enabled === true) {
+      document.body.classList.remove('cart-disabled');
+    } else {
+      document.body.classList.add('cart-disabled');
+    }
+    if (cfg.free_shipping) {
+      const el = document.getElementById('free-shipping-text');
+      if (el) el.textContent = cfg.free_shipping;
+    }
+  }
+
+  /**
+   * 統一讀取本機快取並背景同步 GAS 公開端點（完整保存 categories 與 seoTags 避免跨頁覆蓋遺失）
+   */
+  async function loadPublicWebsiteData(handlers) {
+    const { onPayload, onError, onFinally } = handlers || {};
+    let hasLocalCache = false;
+
+    try {
+      const cachedRaw = localStorage.getItem(PUBLIC_CACHE_KEY);
+      if (cachedRaw) {
+        const cached = JSON.parse(cachedRaw);
+        if (cached && Array.isArray(cached.products)) {
+          if (typeof onPayload === 'function') onPayload(cached, true);
+          hasLocalCache = true;
+        }
+      }
+    } catch (_) {}
+
+    try {
+      if (typeof CONFIG === 'undefined' || !CONFIG.GAS_API_URL) {
+        throw new Error('找不到 js/config.js 或 GAS_API_URL 尚未設定');
+      }
+
+      const response = await fetch(CONFIG.GAS_API_URL + '?action=getWebsiteInitData');
+      if (!response.ok) throw new Error('伺服器回應狀態碼：' + response.status);
+
+      const data = await response.json();
+      if (data.status !== 'success') throw new Error(data.message || '資料庫回傳異常');
+
+      const fullPayload = {
+        config: data.config || {},
+        announcements: data.announcements || [],
+        categories: data.categories || [],
+        seoTags: data.seoTags || [],
+        products: data.products || [],
+        articles: data.articles || [],
+        faqs: data.faqs || []
+      };
+
+      try {
+        localStorage.setItem(PUBLIC_CACHE_KEY, JSON.stringify(fullPayload));
+      } catch (_) {}
+
+      if (typeof onPayload === 'function') onPayload(fullPayload, false);
+    } catch (error) {
+      if (typeof onError === 'function') onError(error, hasLocalCache);
+    } finally {
+      if (typeof onFinally === 'function') onFinally();
+    }
+  }
+
+  // ================= 2. 頂部無縫跑馬燈控制器 =================
+
+  const MarqueeRunner = {
+    rafId: null,
+    x: 0,
+    lastTime: 0,
+    paused: false,
+    speedPxPerSec: 72,
+
+    start: function(text) {
+      const mainEl = document.getElementById('marquee-content');
+      const cloneEl = document.getElementById('marquee-content-clone');
+      if (!mainEl) return;
+
+      const container = mainEl.parentElement;
+      if (cloneEl) cloneEl.style.display = 'none';
+
+      container.style.display = 'block';
+      container.style.width = '100%';
+      container.style.overflow = 'hidden';
+
+      mainEl.style.display = 'inline-block';
+      mainEl.style.whiteSpace = 'nowrap';
+      mainEl.style.animation = 'none';
+      mainEl.textContent = text;
+
+      if (this.rafId) cancelAnimationFrame(this.rafId);
+
+      this.x = container.clientWidth || window.innerWidth;
+      this.lastTime = 0;
+      mainEl.style.transform = `translate3d(${this.x}px, 0, 0)`;
+
+      const step = (now) => {
+        if (!this.lastTime) this.lastTime = now;
+        const dt = Math.min((now - this.lastTime) / 1000, 0.05);
+        this.lastTime = now;
+
+        if (!this.paused) {
+          this.x -= this.speedPxPerSec * dt;
+          const textWidth = mainEl.offsetWidth || 200;
+          const containerWidth = container.clientWidth || window.innerWidth;
+          if (this.x < -textWidth) this.x = containerWidth;
+          mainEl.style.transform = `translate3d(${this.x}px, 0, 0)`;
+        }
+
+        this.rafId = requestAnimationFrame(step);
+      };
+
+      this.rafId = requestAnimationFrame(step);
+    },
+
+    startFromList: function(newsList) {
+      const list = Array.isArray(newsList) ? newsList.filter(Boolean) : [];
+      const text = list.length > 0 ? list.join('　　✦　　') : '歡迎蒞臨 is Meya 官方形象網站';
+      this.start(text);
+    },
+
+    bindHover: function() {
+      const bar = document.querySelector('.announcement-bar');
+      if (!bar) return;
+      bar.addEventListener('mouseenter', () => { this.paused = true; });
+      bar.addEventListener('mouseleave', () => { this.paused = false; });
+    }
+  };
+
+  // ================= 3. 前台 2K 高清全螢幕放大燈箱 =================
+
+  const FrontLightbox = {
+    zoomMode: 'fit',
+
+    isOpen: function() {
+      const box = document.getElementById('front-hd-lightbox');
+      return Boolean(box && box.classList.contains('open'));
+    },
+
+    ensureDom: function() {
+      if (document.getElementById('front-hd-lightbox')) return;
+
+      const el = document.createElement('div');
+      el.id = 'front-hd-lightbox';
+      el.className = 'front-lightbox';
+      el.innerHTML = `
+        <div class="front-lightbox-bar">
+          <div id="front-lb-meta" class="front-lightbox-meta"></div>
+          <div class="front-lightbox-controls">
+            <button type="button" class="front-lb-btn front-lb-zoom active" data-zoom="fit">適應螢幕</button>
+            <button type="button" class="front-lb-btn front-lb-zoom" data-zoom="100">100% 細節</button>
+            <button type="button" class="front-lb-btn front-lb-zoom" data-zoom="150">150% 微距</button>
+            <button type="button" id="front-lb-close" class="front-lb-btn front-lb-close">✕ 關閉</button>
+          </div>
+        </div>
+        <div class="front-lightbox-body">
+          <button type="button" id="front-lb-prev" class="front-lb-nav front-lb-prev" aria-label="上一張">‹</button>
+          <div id="front-lb-stage" class="front-lightbox-stage">
+            <img id="front-lb-img" class="front-lightbox-img" src="" alt="商品高清放大圖">
+          </div>
+          <button type="button" id="front-lb-next" class="front-lb-nav front-lb-next" aria-label="下一張">›</button>
+        </div>
+      `;
+      document.body.appendChild(el);
+
+      el.querySelectorAll('.front-lb-zoom').forEach(btn => {
+        btn.addEventListener('click', () => this.applyZoom(btn.dataset.zoom));
+      });
+
+      document.getElementById('front-lb-close').addEventListener('click', () => this.close());
+      document.getElementById('front-lb-prev').addEventListener('click', () => this.step(-1));
+      document.getElementById('front-lb-next').addEventListener('click', () => this.step(1));
+
+      document.getElementById('front-lb-stage').addEventListener('click', e => {
+        if (e.target.id === 'front-lb-stage') this.close();
+      });
+
+      const imgEl = document.getElementById('front-lb-img');
+      imgEl.addEventListener('click', e => {
+        e.stopPropagation();
+        this.applyZoom(this.zoomMode === 'fit' ? '100' : 'fit');
+      });
+
+      document.addEventListener('keydown', e => {
+        if (!this.isOpen()) return;
+        if (e.key === 'Escape') {
+          e.stopImmediatePropagation();
+          this.close();
+        } else if (e.key === 'ArrowLeft') {
+          this.step(-1);
+        } else if (e.key === 'ArrowRight') {
+          this.step(1);
+        }
+      });
+    },
+
+    open: function() {
+      if (!ProductModal.currentGallery || ProductModal.currentGallery.length === 0) return;
+      this.ensureDom();
+      this.renderCurrentImage();
+      document.getElementById('front-hd-lightbox').classList.add('open');
+    },
+
+    renderCurrentImage: function() {
+      const gallery = ProductModal.currentGallery;
+      const idx = ProductModal.currentImgIndex;
+      const rawUrl = gallery[idx] || '';
+      const hdUrl = formatCdnImageUrl(rawUrl, 2048);
+      const imgEl = document.getElementById('front-lb-img');
+      const metaEl = document.getElementById('front-lb-meta');
+      const prevBtn = document.getElementById('front-lb-prev');
+      const nextBtn = document.getElementById('front-lb-next');
+
+      const prod = ProductModal.currentProduct;
+      const title = prod ? (prod.name || prod.id || '') : '';
+      const counter = gallery.length > 1 ? `（${idx + 1} / ${gallery.length}）` : '';
+      metaEl.textContent = `${title} ${counter}`;
+
+      const showNav = gallery.length > 1;
+      prevBtn.style.display = showNav ? 'flex' : 'none';
+      nextBtn.style.display = showNav ? 'flex' : 'none';
+
+      imgEl.onload = () => {
+        if (this.zoomMode !== 'fit') this.applyZoom(this.zoomMode);
+      };
+      imgEl.src = hdUrl;
+      this.applyZoom('fit');
+    },
+
+    applyZoom: function(mode) {
+      this.zoomMode = mode;
+      const imgEl = document.getElementById('front-lb-img');
+      const stageEl = document.getElementById('front-lb-stage');
+
+      document.querySelectorAll('.front-lb-zoom').forEach(btn => {
+        btn.classList.toggle('active', btn.dataset.zoom === mode);
+      });
+
+      if (mode === 'fit') {
+        imgEl.classList.remove('zoomed');
+        imgEl.style.width = '';
+        imgEl.style.height = '';
+        stageEl.scrollTo(0, 0);
+      } else {
+        const natW = imgEl.naturalWidth || 1600;
+        const natH = imgEl.naturalHeight || 2133;
+        const scale = mode === '150' ? 1.5 : 1;
+        imgEl.classList.add('zoomed');
+        imgEl.style.width = Math.round(natW * scale) + 'px';
+        imgEl.style.height = Math.round(natH * scale) + 'px';
+
+        requestAnimationFrame(() => {
+          stageEl.scrollLeft = Math.max(0, (stageEl.scrollWidth - stageEl.clientWidth) / 2);
+          stageEl.scrollTop = Math.max(0, (stageEl.scrollHeight - stageEl.clientHeight) / 2);
+        });
+      }
+    },
+
+    step: function(delta) {
+      const len = ProductModal.currentGallery.length;
+      if (len <= 1) return;
+      ProductModal.currentImgIndex = (ProductModal.currentImgIndex + delta + len) % len;
+      ProductModal.renderGallery();
+      this.renderCurrentImage();
+    },
+
+    close: function() {
+      const box = document.getElementById('front-hd-lightbox');
+      if (box) box.classList.remove('open');
+    }
+  };
+
+  // ================= 4. 全站共用商品詳情彈窗（純中文規格 ＋ 修復版多圖橫向縮圖列） =================
+
+  const ProductModal = {
+    currentProduct: null,
+    currentGallery: [],
+    currentImgIndex: 0,
+    eventsBound: false,
+
+    open: function(product) {
+      this.currentProduct = product;
+      this.currentGallery = getProductGalleryUrls(product);
+      this.currentImgIndex = 0;
+
+      const skuEl = document.getElementById('modal-sku');
+      const nameEl = document.getElementById('modal-name');
+      const priceEl = document.getElementById('modal-price');
+      const addCartBtn = document.querySelector('.product-modal .btn-add-to-cart');
+
+      if (skuEl) skuEl.textContent = '商品編號 ' + (product.id || '');
+      if (nameEl) nameEl.textContent = product.name || '';
+
+      const validPrice = parseValidPrice(product.price);
+      if (priceEl) {
+        if (validPrice > 0) {
+          priceEl.className = 'price-tag';
+          priceEl.textContent = 'NT$ ' + validPrice.toLocaleString();
+          if (addCartBtn) addCartBtn.style.display = '';
+        } else {
+          priceEl.className = 'price-tag price-inquiry';
+          priceEl.textContent = '';
+          priceEl.appendChild(document.createTextNode('價格請洽 '));
+          const lineLink = document.createElement('a');
+          lineLink.href = OFFICIAL_LINE_URL;
+          lineLink.target = '_blank';
+          lineLink.rel = 'noopener noreferrer';
+          lineLink.className = 'price-inquiry-link';
+          lineLink.textContent = '官方 LINE ↗';
+          priceEl.appendChild(lineLink);
+          priceEl.appendChild(document.createTextNode(' 或門市洽詢'));
+          if (addCartBtn) addCartBtn.style.display = 'none';
+        }
+      }
+
+      this.renderGallery();
+
+      const specBox = document.getElementById('modal-dynamic-specs');
+      if (specBox) {
+        specBox.textContent = '';
+        buildCleanChineseProductSpecs(product).forEach(item => {
+          const line = document.createElement('div');
+          const label = document.createElement('strong');
+          label.style.color = '#333';
+          label.textContent = item.label + '：';
+          line.appendChild(label);
+          line.appendChild(document.createTextNode(item.value));
+          specBox.appendChild(line);
+        });
+      }
+
+      const backdrop = document.getElementById('product-modal-backdrop');
+      if (backdrop) backdrop.classList.add('open');
+    },
+
+    renderGallery: function() {
+      const imgBox = document.querySelector('.modal-img-box');
+      const mainImg = document.getElementById('modal-img');
+      if (!imgBox || !mainImg) return;
+
+      imgBox.style.position = 'relative';
+      const currentUrl = this.currentGallery[this.currentImgIndex] || '';
+      mainImg.src = formatCdnImageUrl(currentUrl, 1200);
+      mainImg.decoding = 'async';
+      mainImg.title = '點擊放大檢視 2K 高清細節';
+
+      imgBox.querySelectorAll('.gallery-nav-btn, .gallery-thumbs-bar, .modal-zoom-badge, .gallery-count-badge').forEach(el => el.remove());
+
+      if (currentUrl) {
+        const zoomBadge = document.createElement('button');
+        zoomBadge.type = 'button';
+        zoomBadge.className = 'modal-zoom-badge';
+        zoomBadge.textContent = '🔍 點擊放大細節';
+        zoomBadge.addEventListener('click', e => {
+          e.stopPropagation();
+          FrontLightbox.open();
+        });
+        imgBox.appendChild(zoomBadge);
+      }
+
+      if (this.currentGallery.length <= 1) return;
+
+      const countBadge = document.createElement('div');
+      countBadge.className = 'gallery-count-badge';
+      countBadge.textContent = `${this.currentImgIndex + 1} / ${this.currentGallery.length}`;
+      countBadge.style.cssText = 'position:absolute; top:12px; right:12px; padding:4px 10px; border-radius:999px; background:rgba(30,30,30,0.68); color:#ffffff; font-size:12px; font-weight:500; letter-spacing:0.04em; z-index:4; pointer-events:none;';
+      imgBox.appendChild(countBadge);
+
+      const makeNavBtn = (text, side, delta) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'gallery-nav-btn';
+        btn.textContent = text;
+        btn.style.cssText = `position:absolute; top:45%; ${side}:10px; transform:translateY(-50%); width:32px; height:32px; border-radius:50%; background:rgba(255,255,255,0.88); color:#333; font-size:18px; display:flex; align-items:center; justify-content:center; box-shadow:0 2px 6px rgba(0,0,0,0.16); z-index:4;`;
+        btn.addEventListener('click', e => {
+          e.stopPropagation();
+          const len = this.currentGallery.length;
+          this.currentImgIndex = (this.currentImgIndex + delta + len) % len;
+          this.renderGallery();
+        });
+        return btn;
+      };
+
+      imgBox.appendChild(makeNavBtn('‹', 'left', -1));
+      imgBox.appendChild(makeNavBtn('›', 'right', 1));
+
+      // flex-start ＋ 首尾縮圖 margin:auto：照片少時自動置中，照片多時從第 1 張完整呈現並可橫向滑到底
+      const strip = document.createElement('div');
+      strip.className = 'gallery-thumbs-bar';
+      strip.style.cssText = [
+        'position:absolute',
+        'left:0',
+        'right:0',
+        'bottom:0',
+        'display:flex',
+        'flex-wrap:nowrap',
+        'justify-content:flex-start',
+        'align-items:center',
+        'gap:6px',
+        'padding:8px 12px',
+        'overflow-x:auto',
+        'overflow-y:hidden',
+        '-webkit-overflow-scrolling:touch',
+        'background:linear-gradient(to top, rgba(255,255,255,0.94) 72%, rgba(255,255,255,0))',
+        'box-sizing:border-box',
+        'z-index:4'
+      ].join(';');
+
+      strip.addEventListener('wheel', e => {
+        if (strip.scrollWidth > strip.clientWidth && Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+          e.preventDefault();
+          strip.scrollLeft += e.deltaY;
+        }
+      }, { passive: false });
+
+      let activeThumbEl = null;
+      const lastIdx = this.currentGallery.length - 1;
+
+      this.currentGallery.forEach((url, idx) => {
+        const isCurrent = idx === this.currentImgIndex;
+        const t = document.createElement('img');
+        t.src = formatCdnImageUrl(url, 160);
+        t.alt = `商品縮圖 ${idx + 1}`;
+        t.decoding = 'async';
+        t.style.cssText = [
+          'flex:0 0 auto',
+          'width:44px',
+          'height:54px',
+          'object-fit:cover',
+          'border-radius:4px',
+          'cursor:pointer',
+          'background:#ffffff',
+          'transition:opacity 0.15s ease',
+          `opacity:${isCurrent ? '1' : '0.78'}`,
+          `border:2px solid ${isCurrent ? '#222222' : 'rgba(255,255,255,0.92)'}`,
+          'box-shadow:0 1px 4px rgba(0,0,0,0.22)',
+          idx === 0 ? 'margin-left:auto' : '',
+          idx === lastIdx ? 'margin-right:auto' : ''
+        ].filter(Boolean).join(';');
+
+        t.addEventListener('click', e => {
+          e.stopPropagation();
+          this.currentImgIndex = idx;
+          this.renderGallery();
+        });
+
+        if (isCurrent) activeThumbEl = t;
+        strip.appendChild(t);
+      });
+
+      imgBox.appendChild(strip);
+
+      if (activeThumbEl) {
+        requestAnimationFrame(() => {
+          const targetLeft = activeThumbEl.offsetLeft - (strip.clientWidth - activeThumbEl.clientWidth) / 2;
+          strip.scrollLeft = Math.max(0, targetLeft);
+        });
+      }
+    },
+
+    close: function() {
+      FrontLightbox.close();
+      const backdrop = document.getElementById('product-modal-backdrop');
+      if (backdrop) backdrop.classList.remove('open');
+    },
+
+    bindEvents: function() {
+      if (this.eventsBound) return;
+      this.eventsBound = true;
+
+      const modalImg = document.getElementById('modal-img');
+      if (modalImg) modalImg.addEventListener('click', () => FrontLightbox.open());
+
+      const closeBtn = document.getElementById('modal-close-btn');
+      if (closeBtn) closeBtn.addEventListener('click', () => this.close());
+
+      const backdrop = document.getElementById('product-modal-backdrop');
+      if (backdrop) {
+        backdrop.addEventListener('click', e => {
+          if (e.target === backdrop) this.close();
+        });
+      }
+
+      document.addEventListener('keydown', e => {
+        if (e.key === 'Escape' && !FrontLightbox.isOpen()) {
+          this.close();
+        }
+      });
+    }
+  };
+
+  return {
+    OFFICIAL_LINE_URL,
+    PUBLIC_CACHE_KEY,
+    parseValidPrice,
+    formatCdnImageUrl,
+    sanitizeSafeSlug,
+    resolveSafeSiteUrl,
+    renderMultilineParagraphs,
+    getProductGalleryUrls,
+    buildCleanChineseProductSpecs,
+    getProductSearchText,
+    applySiteConfig,
+    loadPublicWebsiteData,
+    MarqueeRunner,
+    FrontLightbox,
+    ProductModal
+  };
+})();
