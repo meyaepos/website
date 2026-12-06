@@ -1,13 +1,15 @@
 /**
- * is Meya 獨立「所有商品」目錄引擎（模組化瘦身版：多屬性雙層分類 ＋ 自動新品專區滿 48 件 ＋ 排序分頁）
+ * is Meya 獨立「所有商品」目錄引擎（模組化瘦身版 ＋ 舊快取自癒補載）
  * 相依模組：./js/site-common.js (window.MeyaSite)
- * 安全防護：
+ * 內建第一階段基礎資安防護：
  * 1. 全程採用純 DOM (createElement + textContent) 渲染動態商品、分類與錯誤提示，杜絕 XSS
- * 2. 所有商品彈窗、縮圖列與 2K 燈箱統一委派予 MeyaSite，同步套用純中文規格白名單與 https:// 圖片檢查
+ * 2. 自癒補載僅允許固定站內相對路徑 ./js/site-common.js，不接受任何外部或使用者輸入來源
+ * 3. 商品彈窗、縮圖列與 2K 燈箱統一委派予 MeyaSite，同步套用純中文規格白名單與 https:// 圖片檢查
  */
 (function() {
   const PAGE_SIZE = 48;
   const AUTO_NEW_MIN_COUNT = 48;
+  const COMMON_SCRIPT_SRC = './js/site-common.js?v=20261206d';
 
   const DEFAULT_CATEGORY_TREE = [
     { name: '新品專區 NEW IN', type: 'AUTO_NEW', sortOrder: 10, children: [] },
@@ -41,6 +43,59 @@
 
   function getSite() {
     return window.MeyaSite;
+  }
+
+  // ================= 0. 舊快取 HTML 自癒補載（避免老顧客卡在「讀取中」） =================
+
+  function ensureMeyaSiteLoaded(onReady, onFail) {
+    if (window.MeyaSite) {
+      onReady(window.MeyaSite);
+      return;
+    }
+
+    const existing = document.querySelector('script[data-meya-autoload="site-common"]');
+    if (existing) {
+      existing.addEventListener('load', () => {
+        if (window.MeyaSite) onReady(window.MeyaSite);
+        else onFail('共用核心模組未正確初始化');
+      });
+      existing.addEventListener('error', () => onFail('無法載入共用核心模組'));
+      return;
+    }
+
+    const script = document.createElement('script');
+    script.src = COMMON_SCRIPT_SRC;
+    script.async = false;
+    script.setAttribute('data-meya-autoload', 'site-common');
+    script.onload = () => {
+      if (window.MeyaSite) onReady(window.MeyaSite);
+      else onFail('共用核心模組未正確初始化');
+    };
+    script.onerror = () => onFail('無法載入共用核心模組');
+    document.head.appendChild(script);
+  }
+
+  function renderFatalFallback(message) {
+    const summaryEl = document.getElementById('shop-result-summary');
+    if (summaryEl) summaryEl.textContent = message;
+
+    const treeEl = document.getElementById('shop-category-tree');
+    if (treeEl) {
+      treeEl.textContent = '';
+      const tip = document.createElement('div');
+      tip.className = 'cat-loading';
+      tip.textContent = '請重新整理頁面以同步最新資料';
+      treeEl.appendChild(tip);
+    }
+
+    const grid = document.getElementById('shop-product-grid');
+    if (grid) {
+      grid.textContent = '';
+      const emptyP = document.createElement('p');
+      emptyP.style.cssText = 'grid-column: 1 / -1; text-align: center; color: #888; padding: 52px 0; font-size: 14px;';
+      emptyP.textContent = message;
+      grid.appendChild(emptyP);
+    }
   }
 
   // ================= 1. 時間解析與多屬性分類正規化 =================
@@ -499,7 +554,7 @@
     const incomingCats = (Array.isArray(data.categories) && data.categories.length > 0)
       ? data.categories
       : DEFAULT_CATEGORY_TREE;
-    const products = data.products || [];
+    const products = Array.isArray(data.products) ? data.products : [];
     const catalogKey = JSON.stringify({ c: incomingCats, p: products });
 
     if (catalogKey !== lastRenderedCatalogKey) {
@@ -540,8 +595,7 @@
     }
   }
 
-  function bindShopEvents() {
-    const Site = getSite();
+  function bindShopEvents(Site) {
     const drawer = document.getElementById('search-bar-drawer');
     const searchInput = document.getElementById('search-input');
 
@@ -603,37 +657,39 @@
     Site.ProductModal.bindEvents();
   }
 
-  document.addEventListener('DOMContentLoaded', () => {
-    const Site = getSite();
-    if (!Site) {
-      console.error('[is Meya] 缺少共用模組 ./js/site-common.js');
-      return;
-    }
-
+  function bootProductsPage(Site) {
     Site.MarqueeRunner.bindHover();
     setupHeaderScrollEffect();
     applyInitialUrlParams();
-    bindShopEvents();
+    bindShopEvents(Site);
 
     Site.loadPublicWebsiteData({
-      onPayload: data => applyWebsitePayload(data),
+      onPayload: data => {
+        try {
+          applyWebsitePayload(data);
+        } catch (renderErr) {
+          console.error('[is Meya] 所有商品頁渲染異常：', renderErr);
+          renderFatalFallback('商品資料解析異常，請重新整理頁面再試。');
+        }
+      },
       onError: (error, hasLocalCache) => {
         console.error('[is Meya] 所有商品頁連線診斷：', error);
         if (!hasLocalCache) {
           Site.MarqueeRunner.start('is Meya 韓國精品服飾・純銀飾品');
           renderCategoryTree();
-          const summaryEl = document.getElementById('shop-result-summary');
-          if (summaryEl) summaryEl.textContent = '目前尚未連線至商品資料庫，歡迎聯繫官方門市洽詢';
-          const grid = document.getElementById('shop-product-grid');
-          if (grid) {
-            grid.textContent = '';
-            const emptyP = document.createElement('p');
-            emptyP.style.cssText = 'grid-column: 1 / -1; text-align: center; color: #888; padding: 52px 0; font-size: 14px;';
-            emptyP.textContent = '商品型錄準備中，歡迎直接聯繫官方門市洽詢。';
-            grid.appendChild(emptyP);
-          }
+          renderFatalFallback('目前尚未連線至商品資料庫，歡迎聯繫官方門市洽詢。');
         }
       }
     });
+  }
+
+  document.addEventListener('DOMContentLoaded', () => {
+    ensureMeyaSiteLoaded(
+      Site => bootProductsPage(Site),
+      reason => {
+        console.error('[is Meya] 啟動失敗：', reason);
+        renderFatalFallback('頁面資源更新中，請重新整理瀏覽器頁面。');
+      }
+    );
   });
 })();
