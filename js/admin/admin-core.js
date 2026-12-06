@@ -1,5 +1,5 @@
 /**
- * 模組 1：管理員專區核心中樞（極速單趟登入 ＋ 非阻塞背景掃描 ＋ 第一階段基礎資安加固版）
+ * 模組 1：管理員專區核心中樞（極速單趟登入 ＋ 非阻塞背景掃描 ＋ 共用 SEO 標籤同步 ＋ 第一階段基礎資安加固版）
  * 防護：
  * 1. 所有受保護 API 全面走 POST JSON Body，杜絕 Session Token 暴露於 URL Query String
  * 2. 登入時由後端單趟驗證並核發 Session 與儀表板資料，登出時主動向後端撤銷憑證並清空前端記憶體
@@ -11,6 +11,7 @@ window.AdminState = {
   authPolicy: { mode: 'STRICT_SESSION', requirePin: true },
   categories: [],
   categoryRules: [],
+  seoTags: [],
   products: [],
   productHeaders: [...window.CORE_PRODUCT_KEYS],
   rawFolderNames: [],
@@ -134,7 +135,6 @@ window.AdminCore = {
 
       sessionStorage.setItem('MEYA_SESSION_TOKEN', loginJson.data.sessionToken);
 
-      // 若後端已於單趟內直接回傳儀表板資料則立即解鎖；否則自動退回標準讀取相容舊版
       if (loginJson.dashboard && loginJson.dashboard.status === 'success') {
         this.unlockAdminUI(loginJson.dashboard);
       } else {
@@ -181,6 +181,7 @@ window.AdminCore = {
     sessionStorage.removeItem('MEYA_SESSION_TOKEN');
     AdminState.categories = [];
     AdminState.categoryRules = [];
+    AdminState.seoTags = [];
     AdminState.products = [];
     AdminState.rawFolderNames = [];
     AdminState.rawFoldersNeedSync = false;
@@ -287,6 +288,7 @@ window.AdminCore = {
   applyDashboardData: function(data) {
     AdminState.categories = Array.isArray(data.categories) ? data.categories : [];
     AdminState.categoryRules = Array.isArray(data.categoryRules) ? data.categoryRules : [];
+    AdminState.seoTags = Array.isArray(data.seoTags) ? data.seoTags : [];
     AdminState.rawFolderNames = Array.isArray(data.rawFolderNames) ? data.rawFolderNames : [];
     AdminState.rawFoldersNeedSync = data.rawFoldersNeedSync === true;
     AdminState.productHeaders = data.productHeaders || [...window.CORE_PRODUCT_KEYS];
@@ -299,7 +301,6 @@ window.AdminCore = {
     this.recomputeProductFolderMatches();
     this.updateKpis();
 
-    // 顯性檢查商品模組是否成功載入，杜絕無聲卡在「載入資料中...」
     if (window.AdminProducts && typeof window.AdminProducts.renderTable === 'function') {
       window.AdminProducts.renderTable(true);
     } else {
@@ -313,7 +314,6 @@ window.AdminCore = {
     if (window.AdminLabels) window.AdminLabels.syncData(data.config || {}, data.labelQueue || [], data.labelDbSource || '');
     if (window.AdminSite) window.AdminSite.renderAll(data.config || {});
 
-    // 若後端雲端原檔快取為冷啟動，於背景非同步掃描（完全不阻塞目前商品操作）
     if (AdminState.rawFoldersNeedSync && !AdminState.rawFoldersScanning) {
       this.triggerBackgroundRawFolderScan(false);
     }
@@ -347,7 +347,6 @@ window.AdminCore = {
       this.recomputeProductFolderMatches();
       this.updateKpis();
 
-      // 保持目前頁碼與篩選條件即時刷新待上架標記與一鍵上架按鈕
       if (window.AdminProducts && typeof window.AdminProducts.renderTable === 'function') {
         window.AdminProducts.renderTable(false);
       }
