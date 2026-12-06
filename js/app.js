@@ -239,7 +239,6 @@ function buildCleanChineseProductSpecs(product) {
   Object.keys(product).forEach(key => {
     if (blockedKeys.has(key) || key.startsWith('_')) return;
     const rawVal = product[key];
-    // 嚴格禁止將陣列或物件轉字串，杜絕 [object Object]
     if (rawVal === null || rawVal === undefined || typeof rawVal === 'object') return;
 
     const val = String(rawVal).trim();
@@ -248,7 +247,6 @@ function buildCleanChineseProductSpecs(product) {
     if (Object.prototype.hasOwnProperty.call(chineseLabelMap, key)) {
       pushSpec(chineseLabelMap[key], val);
     } else if (/[\u4e00-\u9fa5]/.test(key)) {
-      // 僅放行含中文字元之自訂公開欄位，全英文內部系統欄位一律隱藏
       pushSpec(key, val);
     }
   });
@@ -937,7 +935,7 @@ function renderModalGallery() {
   mainImg.decoding = 'async';
   mainImg.title = '點擊放大檢視 2K 高清細節';
 
-  imgBox.querySelectorAll('.gallery-nav-btn, .gallery-thumbs-bar, .modal-zoom-badge').forEach(el => el.remove());
+  imgBox.querySelectorAll('.gallery-nav-btn, .gallery-thumbs-bar, .modal-zoom-badge, .gallery-count-badge').forEach(el => el.remove());
 
   if (currentUrl) {
     const zoomBadge = document.createElement('button');
@@ -953,8 +951,16 @@ function renderModalGallery() {
 
   if (currentModalGallery.length <= 1) return;
 
+  // 右上角顯示目前張數 / 總張數，方便一眼辨識總圖片數
+  const countBadge = document.createElement('div');
+  countBadge.className = 'gallery-count-badge';
+  countBadge.textContent = `${currentModalImgIndex + 1} / ${currentModalGallery.length}`;
+  countBadge.style.cssText = 'position:absolute; top:12px; right:12px; padding:4px 10px; border-radius:999px; background:rgba(30,30,30,0.68); color:#ffffff; font-size:12px; font-weight:500; letter-spacing:0.04em; z-index:4; pointer-events:none;';
+  imgBox.appendChild(countBadge);
+
   const makeNavBtn = (text, side, delta) => {
     const btn = document.createElement('button');
+    btn.type = 'button';
     btn.className = 'gallery-nav-btn';
     btn.textContent = text;
     btn.style.cssText = `position:absolute; top:45%; ${side}:10px; transform:translateY(-50%); width:32px; height:32px; border-radius:50%; background:rgba(255,255,255,0.88); color:#333; font-size:18px; display:flex; align-items:center; justify-content:center; box-shadow:0 2px 6px rgba(0,0,0,0.16); z-index:4;`;
@@ -969,24 +975,80 @@ function renderModalGallery() {
   imgBox.appendChild(makeNavBtn('‹', 'left', -1));
   imgBox.appendChild(makeNavBtn('›', 'right', 1));
 
+  // 修復 Flexbox 置中溢位：採 flex-start ＋ 首尾縮圖 margin:auto，圖少自動置中、圖多從第 1 張完整呈現並可橫向滑到底
   const strip = document.createElement('div');
   strip.className = 'gallery-thumbs-bar';
-  strip.style.cssText = 'position:absolute; left:0; right:0; bottom:10px; display:flex; justify-content:center; gap:6px; padding:0 10px; overflow-x:auto; z-index:4;';
+  strip.style.cssText = [
+    'position:absolute',
+    'left:0',
+    'right:0',
+    'bottom:0',
+    'display:flex',
+    'flex-wrap:nowrap',
+    'justify-content:flex-start',
+    'align-items:center',
+    'gap:6px',
+    'padding:8px 12px',
+    'overflow-x:auto',
+    'overflow-y:hidden',
+    '-webkit-overflow-scrolling:touch',
+    'background:linear-gradient(to top, rgba(255,255,255,0.94) 72%, rgba(255,255,255,0))',
+    'box-sizing:border-box',
+    'z-index:4'
+  ].join(';');
+
+  // 電腦端在縮圖列使用滾輪可直接橫向捲動
+  strip.addEventListener('wheel', e => {
+    if (strip.scrollWidth > strip.clientWidth && Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+      e.preventDefault();
+      strip.scrollLeft += e.deltaY;
+    }
+  }, { passive: false });
+
+  let activeThumbEl = null;
+  const lastIdx = currentModalGallery.length - 1;
 
   currentModalGallery.forEach((url, idx) => {
+    const isCurrent = idx === currentModalImgIndex;
     const t = document.createElement('img');
     t.src = formatCdnImageUrl(url, 160);
+    t.alt = `商品縮圖 ${idx + 1}`;
     t.decoding = 'async';
-    t.style.cssText = `width:42px; height:52px; object-fit:cover; border-radius:3px; cursor:pointer; background:#fff; border:2px solid ${idx === currentModalImgIndex ? '#333333' : 'rgba(255,255,255,0.85)'}; box-shadow:0 1px 4px rgba(0,0,0,0.22);`;
+    t.style.cssText = [
+      'flex:0 0 auto',
+      'width:44px',
+      'height:54px',
+      'object-fit:cover',
+      'border-radius:4px',
+      'cursor:pointer',
+      'background:#ffffff',
+      'transition:opacity 0.15s ease',
+      `opacity:${isCurrent ? '1' : '0.78'}`,
+      `border:2px solid ${isCurrent ? '#222222' : 'rgba(255,255,255,0.92)'}`,
+      'box-shadow:0 1px 4px rgba(0,0,0,0.22)',
+      idx === 0 ? 'margin-left:auto' : '',
+      idx === lastIdx ? 'margin-right:auto' : ''
+    ].filter(Boolean).join(';');
+
     t.addEventListener('click', e => {
       e.stopPropagation();
       currentModalImgIndex = idx;
       renderModalGallery();
     });
+
+    if (isCurrent) activeThumbEl = t;
     strip.appendChild(t);
   });
 
   imgBox.appendChild(strip);
+
+  // 自動將目前選中的縮圖對焦至縮圖列可視中央
+  if (activeThumbEl) {
+    requestAnimationFrame(() => {
+      const targetLeft = activeThumbEl.offsetLeft - (strip.clientWidth - activeThumbEl.clientWidth) / 2;
+      strip.scrollLeft = Math.max(0, targetLeft);
+    });
+  }
 }
 
 // ================= 批發知識文章專區 =================
