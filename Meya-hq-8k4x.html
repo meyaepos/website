@@ -6,8 +6,8 @@
   <meta name="robots" content="noindex, nofollow">
   <title>MEYA 內部管理專區</title>
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="./css/admin.css?v=20261204c">
-  <link rel="stylesheet" href="./css/labels.css?v=20261204c">
+  <link rel="stylesheet" href="./css/admin.css?v=20261206">
+  <link rel="stylesheet" href="./css/labels.css?v=20261206">
   <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/jsbarcode@3.11.6/dist/JsBarcode.all.min.js"></script>
 </head>
@@ -300,10 +300,11 @@
             <div class="card-head">
               <div>
                 <h3>批發知識文章管理</h3>
-                <p class="card-desc">支援「圖文並茂」或「純文字」兩種格式；封面圖留空即自動以純文字專欄卡片呈現，前台點擊即可展開完整閱讀視窗。</p>
+                <p class="card-desc">只需填寫「標題、分類與內文」即可一鍵上架；進階 SEO 與獨立網址頁（<code>/journal/{slug}/</code>）於儲存後自動編轉上線，無需手動維護程式碼。</p>
               </div>
-              <div class="toolbar-group">
-                <input type="text" id="article-search" class="input-ctrl" placeholder="搜尋文章標題或分類...">
+              <div class="toolbar-group" style="gap:8px;">
+                <input type="text" id="article-search" class="input-ctrl" placeholder="搜尋標題、分類、網址或 #標籤...">
+                <button type="button" id="btn-trigger-seo-rebuild" class="btn btn-outline" title="平時儲存文章時系統即自動重編；若曾直接手動編輯試算表，可按此立即更新公開靜態頁">🚀 手動重編 SEO 頁</button>
                 <button type="button" id="btn-create-article" class="btn btn-success">＋ 新增知識文章</button>
               </div>
             </div>
@@ -314,7 +315,7 @@
                   <tr>
                     <th style="width:76px;">版型/封面</th>
                     <th style="width:120px;">分類與排序</th>
-                    <th>文章標題與摘要</th>
+                    <th>文章標題、獨立網址與 #標籤</th>
                     <th style="width:86px;">狀態</th>
                     <th style="width:140px;">最後更新</th>
                     <th style="width:170px;">操作</th>
@@ -334,10 +335,11 @@
             <div class="card-head">
               <div>
                 <h3>常見問題 Q&amp;A 管理</h3>
-                <p class="card-desc">管理官網手風琴折疊問答清單；可設定分類標籤與排序權重（數字越小排越前面）。</p>
+                <p class="card-desc">管理官網 <code>/faq/</code> 問答清單與 <code>FAQPage</code> 結構化資料；儲存後系統自動重新編轉靜態頁與標籤彙整頁。</p>
               </div>
-              <div class="toolbar-group">
-                <input type="text" id="faq-search" class="input-ctrl" placeholder="搜尋問題、回答或分類...">
+              <div class="toolbar-group" style="gap:8px;">
+                <input type="text" id="faq-search" class="input-ctrl" placeholder="搜尋問題、回答、分類或 #標籤...">
+                <button type="button" id="btn-trigger-seo-rebuild-faq" class="btn btn-outline" title="平時儲存 Q&amp;A 時系統即自動重編；若曾直接手動編輯試算表，可按此立即更新公開靜態頁">🚀 手動重編 SEO 頁</button>
                 <button type="button" id="btn-create-faq" class="btn btn-success">＋ 新增 Q&amp;A</button>
               </div>
             </div>
@@ -347,7 +349,7 @@
                 <thead>
                   <tr>
                     <th style="width:120px;">分類與排序</th>
-                    <th>問題與回答摘要</th>
+                    <th>問題、回答摘要與 #標籤</th>
                     <th style="width:86px;">狀態</th>
                     <th style="width:140px;">最後更新</th>
                     <th style="width:170px;">操作</th>
@@ -767,7 +769,7 @@
     </div>
   </div>
 
-  <!-- 彈窗 3：批發知識文章編輯視窗 -->
+  <!-- 彈窗 3：批發知識文章編輯視窗（極簡發文 ＋ 共用 #關鍵字複選 ＋ 折疊進階 SEO） -->
   <div id="article-edit-modal" class="modal-overlay">
     <div class="modal-box edit-modal-box">
       <div class="modal-head">
@@ -778,12 +780,20 @@
         <input type="hidden" id="art-inp-id">
         <div class="edit-fields-grid">
           <div class="edit-field-item full-span">
-            <label>文章標題 *</label>
-            <input type="text" id="art-inp-title" class="input-ctrl" placeholder="例如：925 純銀飾品批發挑選指南">
+            <label>文章標題 *（前台自動輸出為 H1 主標題）</label>
+            <input type="text" id="art-inp-title" class="input-ctrl" placeholder="例如：925 銀飾品批發挑選指南：新手店家必看 3 大重點">
           </div>
           <div class="edit-field-item">
-            <label>文章分類</label>
-            <input type="text" id="art-inp-category" class="input-ctrl" placeholder="例如：批發選品、飾品保養、創業經營">
+            <label>文章分類 *</label>
+            <select id="art-inp-category" class="input-ctrl">
+              <option value="批發選品">批發選品</option>
+              <option value="開店經營">開店經營</option>
+              <option value="材質知識">材質知識</option>
+              <option value="飾品保養">飾品保養</option>
+              <option value="通路經營">通路經營</option>
+              <option value="合作方案">合作方案</option>
+              <option value="門市服務">門市服務</option>
+            </select>
           </div>
           <div class="edit-field-item">
             <label>排序權重（數字越小排越前面）</label>
@@ -792,12 +802,29 @@
           <div class="edit-field-item">
             <label>上架狀態</label>
             <select id="art-inp-status" class="input-ctrl">
-              <option value="上架">上架（公開顯示）</option>
-              <option value="下架">下架（草稿隱藏）</option>
+              <option value="上架">上架（公開顯示並開放搜尋引擎收錄）</option>
+              <option value="下架">下架（草稿隱藏，自動標記 noindex）</option>
             </select>
           </div>
+
           <div class="edit-field-item full-span">
-            <label>封面圖片（選填：留空即為「純文字文章」，可直接上傳或貼入 https:// 圖片網址）</label>
+            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; margin-bottom:6px;">
+              <label style="margin:0;">#關鍵字標籤（點選加入，建議選 3–8 個，可共用至 /tag/ 彙整頁）</label>
+              <div class="toolbar-group" style="gap:6px;">
+                <span id="art-tags-count" class="pill pill-new">已選 0 個</span>
+                <button type="button" id="btn-art-tags-preset" class="btn btn-outline btn-xs">全選 10 個預設</button>
+                <button type="button" id="btn-art-tags-clear" class="btn btn-outline btn-xs">清空</button>
+              </div>
+            </div>
+            <div id="art-tags-box" style="display:flex; flex-wrap:wrap; gap:6px; padding:10px; border:1px solid #cbd5e1; border-radius:6px; background:#f8fafc;"></div>
+            <div class="toolbar-group" style="gap:8px; margin-top:8px;">
+              <input type="text" id="art-tag-custom-inp" class="input-ctrl flex-1" placeholder="輸入自訂標籤（2–20字，免打 #，按 Enter 立即加入並同步全站共用）">
+              <button type="button" id="btn-art-tag-add" class="btn btn-outline btn-xs">＋ 加入自訂標籤</button>
+            </div>
+          </div>
+
+          <div class="edit-field-item full-span">
+            <label>封面／分享圖（選填：建議 1200×630；留空即呈現純文字專欄並沿用品牌預設分享圖）</label>
             <div class="toolbar-group" style="gap:8px;">
               <input type="text" id="art-inp-image" class="input-ctrl flex-1" placeholder="留空為純文字文章；或點右側上傳圖片自動填入">
               <button type="button" id="btn-upload-article-cover" class="btn btn-info">📤 上傳封面圖</button>
@@ -807,21 +834,63 @@
             <span id="art-upload-status" style="font-size:12px; color:#2563eb; margin-top:4px;"></span>
             <div id="art-cover-preview-box" style="display:none; margin-top:8px; align-items:center; gap:10px;">
               <img id="art-cover-preview-img" src="" alt="封面預覽" style="height:84px; border-radius:6px; border:1px solid #cbd5e1; object-fit:cover;">
-              <span style="font-size:12px; color:#64748b;">已設定封面圖（前台將呈現為圖文卡片）</span>
+              <span style="font-size:12px; color:#64748b;">已設定封面圖（前台將呈現為圖文卡片並自動帶入社群分享縮圖）</span>
             </div>
           </div>
+
           <div class="edit-field-item full-span">
-            <label>列表摘要（選填：留空時系統自動擷取內文前 70 字）</label>
-            <input type="text" id="art-inp-summary" class="input-ctrl" placeholder="簡短一句話介紹本篇重點...">
+            <label>列表摘要（選填：留空時底層自動擷取內文前 80 字）</label>
+            <input type="text" id="art-inp-summary" class="input-ctrl" placeholder="簡短一句話介紹本篇重點，留空自動擷取...">
           </div>
+
           <div class="edit-field-item full-span">
-            <label>文章完整內文 *（直接換行即可自動分段）</label>
-            <textarea id="art-inp-content" class="input-ctrl" rows="9" style="resize:vertical; line-height:1.7;" placeholder="請輸入文章完整內容，使用 Enter 換行即可自然分段..."></textarea>
+            <label>文章完整內文 *（直接換行即可分段；若需小標題請在該行開頭加 <code>## </code>，系統會自動轉為 H2 標題）</label>
+            <textarea id="art-inp-content" class="input-ctrl" rows="10" style="resize:vertical; line-height:1.7;" placeholder="請輸入文章完整內容，使用 Enter 換行分段；小標可寫為「## 一、選品重點」..."></textarea>
+          </div>
+
+          <div class="edit-field-item full-span">
+            <details id="art-seo-details" style="border:1px solid #e2e8f0; border-radius:8px; padding:10px 14px; background:#f8fafc;">
+              <summary style="cursor:pointer; font-weight:600; font-size:13px; color:#334155;">▸ 進階 SEO 設定（選填・全部留空將由底層引擎自動補齊合規格式）</summary>
+              <div class="edit-fields-grid" style="margin-top:12px;">
+                <div class="edit-field-item">
+                  <label>網址代稱 (slug，僅限小寫英文／數字／連字號)</label>
+                  <input type="text" id="art-inp-slug" class="input-ctrl" placeholder="留空自動生成，例：925-silver-wholesale-guide">
+                </div>
+                <div class="edit-field-item">
+                  <label>主關鍵字 (focus_keyword)</label>
+                  <input type="text" id="art-inp-focus-kw" class="input-ctrl" placeholder="例：925銀飾品批發">
+                </div>
+                <div class="edit-field-item">
+                  <label>作者名稱（留空預設 MEYA 選品團隊）</label>
+                  <input type="text" id="art-inp-author" class="input-ctrl" value="MEYA 選品團隊">
+                </div>
+                <div class="edit-field-item">
+                  <label>搜尋引擎索引設定 (robots)</label>
+                  <select id="art-inp-robots" class="input-ctrl">
+                    <option value="index,follow">index,follow（預設開放收錄）</option>
+                    <option value="noindex,follow">noindex,follow（不收錄但追蹤連結）</option>
+                    <option value="noindex,nofollow">noindex,nofollow（完全不收錄）</option>
+                  </select>
+                </div>
+                <div class="edit-field-item full-span">
+                  <label>SEO 標題（留空自動帶入「{文章標題}｜MEYA」）</label>
+                  <input type="text" id="art-inp-seo-title" class="input-ctrl" placeholder="建議 30–60 字元，留空自動帶入">
+                </div>
+                <div class="edit-field-item full-span">
+                  <label>Meta 描述（留空自動取內文前 80 字）</label>
+                  <input type="text" id="art-inp-seo-desc" class="input-ctrl" placeholder="建議 70–155 字元，留空自動擷取">
+                </div>
+                <div class="edit-field-item full-span">
+                  <label>圖片說明 alt（留空自動帶入文章標題）</label>
+                  <input type="text" id="art-inp-img-alt" class="input-ctrl" placeholder="描述封面圖內容，留空自動帶入文章標題">
+                </div>
+              </div>
+            </details>
           </div>
         </div>
       </div>
       <div class="modal-foot">
-        <span style="font-size:12px; color:#64748b;">儲存後會自動寫入形象網站資料庫並即時刷新前台</span>
+        <span style="font-size:12px; color:#64748b;">儲存後將自動寫入試算表並觸發 GitHub 重編靜態 SEO 網頁</span>
         <div class="toolbar-group">
           <button id="btn-cancel-article" class="btn btn-outline">取消</button>
           <button id="btn-save-article" class="btn btn-success">💾 儲存文章</button>
@@ -830,7 +899,7 @@
     </div>
   </div>
 
-  <!-- 彈窗 4：常見問題 Q&A 編輯視窗 -->
+  <!-- 彈窗 4：常見問題 Q&A 編輯視窗（共用 #關鍵字複選 ＋ 相關文章連結） -->
   <div id="faq-edit-modal" class="modal-overlay">
     <div class="modal-box edit-modal-box">
       <div class="modal-head">
@@ -841,8 +910,12 @@
         <input type="hidden" id="faq-inp-id">
         <div class="edit-fields-grid">
           <div class="edit-field-item">
-            <label>問題分類</label>
-            <input type="text" id="faq-inp-category" class="input-ctrl" placeholder="例如：批發合作、商品與材質、出貨與門市">
+            <label>問題分類 *</label>
+            <select id="faq-inp-category" class="input-ctrl">
+              <option value="批發合作">批發合作</option>
+              <option value="商品與材質">商品與材質</option>
+              <option value="出貨與門市">出貨與門市</option>
+            </select>
           </div>
           <div class="edit-field-item">
             <label>排序權重（數字越小排越前面）</label>
@@ -851,22 +924,50 @@
           <div class="edit-field-item">
             <label>上架狀態</label>
             <select id="faq-inp-status" class="input-ctrl">
-              <option value="上架">上架（公開顯示）</option>
-              <option value="下架">下架（暫時隱藏）</option>
+              <option value="上架">上架（同步輸出至 /faq/ 與 FAQPage Schema）</option>
+              <option value="下架">下架（前台與結構化資料皆不輸出）</option>
             </select>
           </div>
           <div class="edit-field-item full-span">
             <label>常見問題 (Q) *</label>
-            <input type="text" id="faq-inp-question" class="input-ctrl" placeholder="例如：請問飾品批發有最低起批門檻嗎？">
+            <input type="text" id="faq-inp-question" class="input-ctrl" placeholder="例如：請問飾品批發有最低起批門檻或件數限制嗎？">
           </div>
           <div class="edit-field-item full-span">
-            <label>詳細回答 (A) *（支援 Enter 換行分段）</label>
+            <label>詳細回答 (A) *（第一句直接回答，支援 Enter 換行分段）</label>
             <textarea id="faq-inp-answer" class="input-ctrl" rows="6" style="resize:vertical; line-height:1.7;" placeholder="請輸入清晰完整的解答內容..."></textarea>
+          </div>
+
+          <div class="edit-field-item full-span">
+            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; margin-bottom:6px;">
+              <label style="margin:0;">#關鍵字標籤（建議選 1–3 個，與知識文共用，自動連往 /tag/ 彙整頁）</label>
+              <div class="toolbar-group" style="gap:6px;">
+                <span id="faq-tags-count" class="pill pill-new">已選 0 個</span>
+                <button type="button" id="btn-faq-tags-preset" class="btn btn-outline btn-xs">全選 10 個預設</button>
+                <button type="button" id="btn-faq-tags-clear" class="btn btn-outline btn-xs">清空</button>
+              </div>
+            </div>
+            <div id="faq-tags-box" style="display:flex; flex-wrap:wrap; gap:6px; padding:10px; border:1px solid #cbd5e1; border-radius:6px; background:#f8fafc;"></div>
+            <div class="toolbar-group" style="gap:8px; margin-top:8px;">
+              <input type="text" id="faq-tag-custom-inp" class="input-ctrl flex-1" placeholder="輸入自訂標籤（2–20字，免打 #，按 Enter 立即加入）">
+              <button type="button" id="btn-faq-tag-add" class="btn btn-outline btn-xs">＋ 加入自訂標籤</button>
+            </div>
+          </div>
+
+          <div class="edit-field-item full-span">
+            <details id="faq-seo-details" style="border:1px solid #e2e8f0; border-radius:8px; padding:10px 14px; background:#f8fafc;">
+              <summary style="cursor:pointer; font-weight:600; font-size:13px; color:#334155;">▸ 進階站內導流設定（選填・可連結相關知識文或商品頁）</summary>
+              <div class="edit-fields-grid" style="margin-top:12px;">
+                <div class="edit-field-item full-span">
+                  <label>相關連結（選填：填入站內路徑如 <code>/journal/taichung-showroom-visit/</code> 或 <code>https://</code> 網址）</label>
+                  <input type="text" id="faq-inp-related-url" class="input-ctrl" placeholder="例如：/journal/accessories-distributor-vs-wholesale/">
+                </div>
+              </div>
+            </details>
           </div>
         </div>
       </div>
       <div class="modal-foot">
-        <span style="font-size:12px; color:#64748b;">儲存後會自動寫入形象網站資料庫並即時刷新前台</span>
+        <span style="font-size:12px; color:#64748b;">儲存後將自動同步寫入並觸發 GitHub 重編 /faq/ 靜態頁</span>
         <div class="toolbar-group">
           <button id="btn-cancel-faq" class="btn btn-outline">取消</button>
           <button id="btn-save-faq" class="btn btn-success">💾 儲存 Q&amp;A</button>
@@ -939,13 +1040,13 @@
     </div>
   </div>
 
-  <script src="./js/config.js?v=20261204c"></script>
-  <script src="./js/admin/admin-core.js?v=20261204c"></script>
-  <script src="./js/admin/admin-products.js?v=20261204c"></script>
-  <script src="./js/admin/admin-media-upload.js?v=20261204c"></script>
-  <script src="./js/admin/admin-excel.js?v=20261204c"></script>
-  <script src="./js/admin/admin-content.js?v=20261204c"></script>
-  <script src="./js/admin/admin-labels.js?v=20261204c"></script>
-  <script src="./js/admin/admin-site.js?v=20261204c"></script>
+  <script src="./js/config.js?v=20261206"></script>
+  <script src="./js/admin/admin-core.js?v=20261206"></script>
+  <script src="./js/admin/admin-products.js?v=20261206"></script>
+  <script src="./js/admin/admin-media-upload.js?v=20261206"></script>
+  <script src="./js/admin/admin-excel.js?v=20261206"></script>
+  <script src="./js/admin/admin-content.js?v=20261206"></script>
+  <script src="./js/admin/admin-labels.js?v=20261206"></script>
+  <script src="./js/admin/admin-site.js?v=20261206"></script>
 </body>
 </html>
