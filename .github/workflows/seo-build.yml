@@ -1,0 +1,62 @@
+name: MEYA Auto SEO Static Build
+
+on:
+  # 1. 由 GAS 後台儲存文章 / Q&A 時自動即時觸發
+  repository_dispatch:
+    types: [meya_seo_rebuild]
+  # 2. 支援於 GitHub Actions 頁面一鍵手動執行
+  workflow_dispatch:
+  # 3. 每日台灣時間凌晨 04:00 自動安全同步（UTC 20:00）
+  schedule:
+    - cron: '0 20 * * *'
+
+# 防併發衝突：同一時間僅跑最新一次建置
+concurrency:
+  group: meya-seo-static-build
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  pages: write
+
+jobs:
+  build-and-publish-seo:
+    runs-on: ubuntu-latest
+    steps:
+      - name: 1. 檢出網站儲存庫
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: 2. 設定 Node.js 20（零外部相依）
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: 3. 執行全自動靜態 SEO 頁面編轉
+        env:
+          # 未來切換正式獨立網域時，只需在 GitHub Settings -> Variables 新增 SITE_URL 即可免改程式
+          SITE_URL: ${{ vars.SITE_URL || 'https://meyaepos.github.io/website' }}
+        run: node scripts/build-seo.mjs
+
+      - name: 4. 檢查異動並自動提交靜態 SEO 檔案
+        id: git-commit
+        run: |
+          git config user.name "MEYA SEO Bot"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add journal faq tag sitemap.xml robots.txt
+          if git diff --cached --quiet; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "目前靜態 SEO 頁面已為最新狀態，無需重複提交。"
+          else
+            git commit -m "chore(seo): auto-rebuild static journal, faq, tags and sitemap"
+            git push
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: 5. 通知 GitHub Pages 立即重新發布（確保 30-60 秒上線）
+        if: steps.git-commit.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api -X POST "repos/${{ github.repository }}/pages/builds" || true
