@@ -1,5 +1,5 @@
 /**
- * 模組 1：管理員專區核心中樞（極速單趟登入 ＋ 非阻塞背景掃描 ＋ 共用 SEO 標籤同步 ＋ 第一階段基礎資安加固版）
+ * 模組 1：管理員專區核心中樞（極速單趟登入 ＋ 非阻塞背景掃描 ＋ 全域大小寫通用對標 ＋ 第一階段基礎資安加固版）
  * 防護：
  * 1. 所有受保護 API 全面走 POST JSON Body，杜絕 Session Token 暴露於 URL Query String
  * 2. 登入時由後端單趟驗證並核發 Session 與儀表板資料，登出時主動向後端撤銷憑證並清空前端記憶體
@@ -259,21 +259,66 @@ window.AdminCore = {
     tbody.appendChild(tr);
   },
 
+  _normalizeMatchKey: function(str) {
+    let s = String(str === null || str === undefined ? '' : str);
+    if (typeof s.normalize === 'function') s = s.normalize('NFKC');
+    return s.trim().toLowerCase();
+  },
+
+  _compactMatchKey: function(str) {
+    return this._normalizeMatchKey(str).replace(/[\s_\-／/]+/g, '');
+  },
+
+  /**
+   * 與後端 DriveMedia._scoreFolderMatch 完全同步：不分大小寫、全半形通用、精準優先排序
+   */
   recomputeProductFolderMatches: function() {
     const folderPairs = (AdminState.rawFolderNames || []).map(name => ({
-      raw: name,
-      lower: String(name).trim().toLowerCase()
-    }));
+      raw: String(name || '').trim(),
+      norm: this._normalizeMatchKey(name),
+      compact: this._compactMatchKey(name)
+    })).filter(f => f.norm);
+
+    const exactMap = new Map();
+    const compactMap = new Map();
+    folderPairs.forEach(f => {
+      if (!exactMap.has(f.norm)) exactMap.set(f.norm, f.raw);
+      if (f.compact && !compactMap.has(f.compact)) compactMap.set(f.compact, f.raw);
+    });
 
     AdminState.products = (AdminState.products || []).map(p => {
-      const prodId = String(p.id || '').trim();
-      const prodLower = prodId.toLowerCase();
+      const prodNorm = this._normalizeMatchKey(p.id);
+      const prodCompact = this._compactMatchKey(p.id);
       const isPublishedOnWeb = p['狀態'] === '上架';
       let matchedFolder = '';
 
-      if (prodLower && folderPairs.length > 0) {
-        const hit = folderPairs.find(f => f.lower === prodLower || f.lower.includes(prodLower));
-        if (hit) matchedFolder = hit.raw;
+      if (prodNorm && folderPairs.length > 0) {
+        if (exactMap.has(prodNorm)) {
+          matchedFolder = exactMap.get(prodNorm);
+        } else if (prodCompact && compactMap.has(prodCompact)) {
+          matchedFolder = compactMap.get(prodCompact);
+        } else {
+          let bestRaw = '';
+          let bestScore = Infinity;
+          for (let i = 0; i < folderPairs.length; i++) {
+            const f = folderPairs[i];
+            let score = Infinity;
+            const idx = f.norm.indexOf(prodNorm);
+            if (idx !== -1) {
+              const before = idx > 0 ? f.norm.charAt(idx - 1) : '';
+              const after = (idx + prodNorm.length < f.norm.length) ? f.norm.charAt(idx + prodNorm.length) : '';
+              const isBoundary = (!before || !/[a-z0-9]/.test(before)) && (!after || !/[a-z0-9\-]/.test(after));
+              score = (isBoundary ? 100 : 500) + f.norm.length;
+            } else if (prodCompact.length >= 4 && f.compact.indexOf(prodCompact) !== -1) {
+              score = 800 + f.compact.length;
+            }
+            if (score < bestScore) {
+              bestScore = score;
+              bestRaw = f.raw;
+            }
+          }
+          matchedFolder = bestRaw;
+        }
       }
 
       return {
