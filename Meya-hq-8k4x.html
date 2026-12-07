@@ -1,3 +1,4 @@
+<!-- 檔案路徑：/Meya-hq-8k4x.html -->
 <!DOCTYPE html>
 <html lang="zh-TW">
 <head>
@@ -6,10 +7,10 @@
   <meta name="robots" content="noindex, nofollow">
   <title>MEYA 內部管理專區</title>
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="./css/admin.css?v=20261207">
-  <link rel="stylesheet" href="./css/labels.css?v=20261207">
+  <link rel="stylesheet" href="./css/admin.css?v=20261207b">
+  <link rel="stylesheet" href="./css/labels.css?v=20261207b">
   <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/jsbarcode@3.11.6/dist/JsBarcode.all.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.min.js"></script>
   <style>
     /* 第二階段：五大主分類折疊側邊欄與新模組骨架樣式（相容既有 admin.css 配色） */
     .sidebar { overflow-y: auto; }
@@ -88,7 +89,7 @@
     <aside class="sidebar" aria-label="後台模組導覽">
       <div class="brand-box">MEYA 管理專區</div>
 
-      <!-- 主分類 1：形象網站（既有網頁功能全面收納於此） -->
+      <!-- 主分類 1：形象網站 -->
       <div class="nav-accordion-group open" data-nav-group="website">
         <button type="button" class="nav-accordion-btn" aria-expanded="true">
           <span>🌐 形象網站</span>
@@ -221,7 +222,6 @@
       <main class="content-scroll">
         <!-- ==================== 形象網站群組 ==================== -->
 
-        <!-- 分頁 1：商品主檔與官網上架 -->
         <section id="tab-products" class="tab-panel active">
           <div class="kpi-grid">
             <div class="kpi-card kpi-highlight" id="kpi-card-ready" title="點擊立即只看有原圖待上架商品">
@@ -295,7 +295,6 @@
           </div>
         </section>
 
-        <!-- 分頁 2：批發知識文章管理 -->
         <section id="tab-articles" class="tab-panel">
           <div class="card">
             <div class="card-head">
@@ -330,7 +329,6 @@
           </div>
         </section>
 
-        <!-- 分頁 3：常見問題 Q&A 管理 -->
         <section id="tab-faq" class="tab-panel">
           <div class="card">
             <div class="card-head">
@@ -340,7 +338,7 @@
               </div>
               <div class="toolbar-group" style="gap:8px;">
                 <input type="text" id="faq-search" class="input-ctrl" placeholder="搜尋問題、回答、分類或 #標籤...">
-                <button type="button" id="btn-trigger-seo-rebuild-faq" class="btn btn-outline" title="平時儲存 Q&amp;A 時系統即自動重編；若曾直接手動編輯試算表，可按此立即更新公開靜態頁">🚀 手動重編 SEO 頁</button>
+                <button type="button" id="btn-trigger-seo-rebuild-faq" class="btn btn-outline" title="平時儲存 Q&A 時系統即自動重編；若曾直接手動編輯試算表，可按此立即更新公開靜態頁">🚀 手動重編 SEO 頁</button>
                 <button type="button" id="btn-create-faq" class="btn btn-success">＋ 新增 Q&amp;A</button>
               </div>
             </div>
@@ -364,7 +362,6 @@
           </div>
         </section>
 
-        <!-- 分頁 4：跑馬燈與網站設定 -->
         <section id="tab-site-settings" class="tab-panel">
           <div class="card">
             <div class="card-head">
@@ -404,7 +401,6 @@
           </div>
         </section>
 
-        <!-- 分頁 5：系統異常報錯中心 -->
         <section id="tab-errors" class="tab-panel">
           <div class="card">
             <div class="card-head">
@@ -548,7 +544,7 @@
             <div class="card-head">
               <div>
                 <h3>手機掃碼作業專區與權限擴充</h3>
-                <p class="card-desc">獨立單手介面，將於階段 2-2 升級為純二維碼（QR Code）高速掃描並自動轉換純英數編碼。</p>
+                <p class="card-desc">獨立單手介面，支援純二維碼（QR Code）高速掃描並自動轉換為大寫純英數編碼。</p>
               </div>
             </div>
             <div class="portal-cards-grid">
@@ -608,7 +604,6 @@
           </div>
         </section>
 
-        <!-- 既有進銷存工具 1：Excel / CSV / BAS 智慧建庫、對標合併與跨庫匯出 -->
         <section id="tab-excel-builder" class="tab-panel">
           <div class="card">
             <div class="card-head">
@@ -744,84 +739,19 @@
           </div>
         </section>
 
-        <!-- 既有進銷存工具 2：條碼／二維碼標籤機對標列印（階段 2-2 將升級為純 QR 彈性排版） -->
+        <!-- 純二維碼彈性標籤機列印（階段 2-2A 升級版） -->
         <section id="tab-labels" class="tab-panel">
           <div class="card">
             <div class="card-head">
               <div>
-                <h3>1. 標籤機校準與上下切割排版設定</h3>
-                <p class="card-desc">毫米級向量對位邏輯。微調貼紙尺寸、中線安全區與偏移後按儲存即可永久留存（階段 2-2 升級為上半空白＋下半 40×45mm 純二維碼）。</p>
+                <h3>1. 二維碼 (QR Code) 彈性貼紙校準與版型設定</h3>
+                <p class="card-desc">預設「上半部空白 ＋ 下半部 40×45mm 純向量 QR 與人眼辨識編碼」；未來更換其他規格貼紙可一鍵切換版型並自由微調尺寸與偏移。</p>
               </div>
               <button id="btn-save-label-cfg" class="btn btn-success">💾 儲存標籤機校準設定</button>
             </div>
 
             <div class="label-layout-grid">
-              <div>
-                <div class="label-form-grid">
-                  <div>
-                    <label class="field-label">印表機類型</label>
-                    <select id="lbl-printer-type" class="input-ctrl full-width">
-                      <option value="roll">捲筒條碼標籤機</option>
-                      <option value="a4">A4 雷射預切貼紙</option>
-                    </select>
-                  </div>
-                  <div>
-                    <label class="field-label">單張寬度 (mm)</label>
-                    <input type="number" step="0.5" id="lbl-width" class="input-ctrl full-width">
-                  </div>
-                  <div>
-                    <label class="field-label">單張高度 (mm)</label>
-                    <input type="number" step="0.5" id="lbl-height" class="input-ctrl full-width">
-                  </div>
-                  <div>
-                    <label class="field-label">中線切割安全留白 (mm)</label>
-                    <input type="number" step="0.5" id="lbl-cut-gap" class="input-ctrl full-width">
-                  </div>
-                  <div>
-                    <label class="field-label">每列欄數</label>
-                    <input type="number" min="1" max="10" id="lbl-cols" class="input-ctrl full-width">
-                  </div>
-                  <div>
-                    <label class="field-label">欄間距 (mm)</label>
-                    <input type="number" step="0.5" id="lbl-col-gap" class="input-ctrl full-width">
-                  </div>
-                  <div>
-                    <label class="field-label">列間距 (mm)</label>
-                    <input type="number" step="0.5" id="lbl-row-gap" class="input-ctrl full-width">
-                  </div>
-                  <div>
-                    <label class="field-label">左偏移 X (mm)</label>
-                    <input type="number" step="0.5" id="lbl-offset-x" class="input-ctrl full-width">
-                  </div>
-                  <div>
-                    <label class="field-label">上偏移 Y (mm)</label>
-                    <input type="number" step="0.5" id="lbl-offset-y" class="input-ctrl full-width">
-                  </div>
-                  <div>
-                    <label class="field-label">上半區顯示內容</label>
-                    <select id="lbl-top-content" class="input-ctrl full-width">
-                      <option value="barcode">條碼 (Code 128) ＋ 編號</option>
-                      <option value="name_price">品名 ＋ 售價</option>
-                      <option value="id_price">編號 ＋ 售價</option>
-                      <option value="id_only">僅顯示編號</option>
-                    </select>
-                  </div>
-                  <div>
-                    <label class="field-label">下半區顯示內容</label>
-                    <select id="lbl-bottom-content" class="input-ctrl full-width">
-                      <option value="name_price">品名 ＋ 售價</option>
-                      <option value="barcode">條碼 (Code 128) ＋ 編號</option>
-                      <option value="id_price">編號 ＋ 售價</option>
-                      <option value="id_only">僅顯示編號</option>
-                    </select>
-                  </div>
-                  <div>
-                    <label class="field-label">文字大小 (pt)</label>
-                    <input type="number" min="5" max="14" id="lbl-font-size" class="input-ctrl full-width">
-                  </div>
-                </div>
-              </div>
-
+              <div id="label-calibration-panel"></div>
               <div id="label-live-preview" class="label-preview-stage"></div>
             </div>
           </div>
@@ -829,8 +759,8 @@
           <div class="card">
             <div class="card-head">
               <div>
-                <h3>2. 搜尋商品並加入「待印資料庫」</h3>
-                <p class="card-desc">輸入編號、條碼或關鍵字即時篩選；可點「＋直接入庫」，或勾選多筆後一次批次寫入雲端資料庫。</p>
+                <h3>2. 搜尋或掃碼挑選商品並加入「待印資料庫」</h3>
+                <p class="card-desc">支援輸入編號／品名／類別或直接使用 2D 掃描器刷入；可點「＋直接入庫」，或勾選多筆後一次寫入雲端資料庫。</p>
               </div>
               <div class="toolbar-group">
                 <button type="button" id="btn-batch-add-picked" class="btn btn-success" disabled>✅ 將已勾選 (0) 筆寫入待印資料庫</button>
@@ -838,7 +768,7 @@
             </div>
 
             <div class="lbl-search-bar">
-              <input type="text" id="lbl-search-input" class="input-ctrl flex-1" placeholder="輸入商品編號、條碼或關鍵字快速搜尋...">
+              <input type="text" id="lbl-search-input" class="input-ctrl flex-1" placeholder="輸入商品編號、品名、類別或直接刷 QR Code（自動轉大寫英數）...">
               <span id="lbl-search-count" class="pill pill-off">顯示前 25 筆</span>
             </div>
 
@@ -847,11 +777,11 @@
                 <thead>
                   <tr>
                     <th style="width:42px;"><input type="checkbox" id="chk-search-all" class="lbl-checkbox" title="全選目前搜尋結果"></th>
-                    <th>商品編號 (id)</th>
+                    <th>商品編號 / 類別</th>
                     <th>商品名稱</th>
                     <th>售價</th>
                     <th style="width:88px;">張數</th>
-                    <th style="width:140px;">操作</th>
+                    <th style="width:155px;">操作</th>
                   </tr>
                 </thead>
                 <tbody id="lbl-search-tbody">
@@ -890,7 +820,7 @@
                 <thead>
                   <tr>
                     <th style="width:42px;"><input type="checkbox" id="chk-queue-all" class="lbl-checkbox" title="全選待印清單"></th>
-                    <th>商品編號</th>
+                    <th>商品編號 / 類別</th>
                     <th>商品名稱</th>
                     <th>售價</th>
                     <th style="width:92px;">列印張數</th>
@@ -951,7 +881,7 @@
   <!-- 實際列印專用容器 -->
   <div id="label-print-sheet"></div>
 
-  <!-- 彈窗 1：零拷貝圖庫選圖、排序與分類設定 -->
+  <!-- 彈窗 1：零拷貝圖庫選圖、排序與單一主分類設定 -->
   <div id="match-modal" class="modal-overlay">
     <div class="modal-box gallery-modal-box">
       <div class="modal-head">
@@ -1292,11 +1222,11 @@
     </div>
   </div>
 
-  <!-- 彈窗 5：官網前台主分類與排序快速定位視窗 -->
+  <!-- 彈窗 5：官網前台單一主分類與排序快速定位視窗 -->
   <div id="quick-cat-modal" class="modal-overlay">
     <div class="modal-box" style="max-width:580px;">
       <div class="modal-head">
-        <span id="quick-cat-title">🏷️ 設定官網主分類與排序定位</span>
+        <span id="quick-cat-title">🏷️ 設定官網單一主分類與排序定位</span>
         <button id="btn-close-qcat-x" class="btn btn-icon-close">✕</button>
       </div>
       <div class="edit-modal-body" style="padding:20px;">
@@ -1356,13 +1286,13 @@
     </div>
   </div>
 
-  <script src="./js/config.js?v=20261207"></script>
-  <script src="./js/admin/admin-core.js?v=20261207"></script>
-  <script src="./js/admin/admin-products.js?v=20261207"></script>
-  <script src="./js/admin/admin-media-upload.js?v=20261207"></script>
-  <script src="./js/admin/admin-excel.js?v=20261207"></script>
-  <script src="./js/admin/admin-content.js?v=20261207"></script>
-  <script src="./js/admin/admin-labels.js?v=20261207"></script>
-  <script src="./js/admin/admin-site.js?v=20261207"></script>
+  <script src="./js/config.js?v=20261207b"></script>
+  <script src="./js/admin/admin-core.js?v=20261207b"></script>
+  <script src="./js/admin/admin-products.js?v=20261207b"></script>
+  <script src="./js/admin/admin-media-upload.js?v=20261207b"></script>
+  <script src="./js/admin/admin-excel.js?v=20261207b"></script>
+  <script src="./js/admin/admin-content.js?v=20261207b"></script>
+  <script src="./js/admin/inventory/admin-labels.js?v=20261207b"></script>
+  <script src="./js/admin/admin-site.js?v=20261207b"></script>
 </body>
 </html>
