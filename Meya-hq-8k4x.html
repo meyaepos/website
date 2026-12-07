@@ -6,10 +6,61 @@
   <meta name="robots" content="noindex, nofollow">
   <title>MEYA 內部管理專區</title>
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="./css/admin.css?v=20261206">
-  <link rel="stylesheet" href="./css/labels.css?v=20261206">
+  <link rel="stylesheet" href="./css/admin.css?v=20261207">
+  <link rel="stylesheet" href="./css/labels.css?v=20261207">
   <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/jsbarcode@3.11.6/dist/JsBarcode.all.min.js"></script>
+  <style>
+    /* 第二階段：五大主分類折疊側邊欄與新模組骨架樣式（相容既有 admin.css 配色） */
+    .sidebar { overflow-y: auto; }
+    .nav-accordion-group { margin: 4px 0; border-bottom: 1px solid rgba(148, 163, 184, 0.14); padding-bottom: 4px; }
+    .nav-accordion-btn {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 10px 14px;
+      background: transparent;
+      border: none;
+      color: inherit;
+      font-size: 13px;
+      font-weight: 700;
+      letter-spacing: 0.03em;
+      cursor: pointer;
+      text-align: left;
+      opacity: 0.88;
+      border-radius: 6px;
+      transition: background 0.15s ease, opacity 0.15s ease;
+    }
+    .nav-accordion-btn:hover { background: rgba(148, 163, 184, 0.12); opacity: 1; }
+    .nav-accordion-chevron { font-size: 11px; transition: transform 0.2s ease; opacity: 0.7; }
+    .nav-accordion-group.open .nav-accordion-chevron { transform: rotate(90deg); opacity: 1; }
+    .nav-accordion-panel { display: none; padding: 2px 0 4px 8px; }
+    .nav-accordion-group.open .nav-accordion-panel { display: block; }
+    .nav-accordion-panel .nav-item { font-size: 13px; padding: 8px 12px; }
+    .nav-tag-soon {
+      font-size: 10px;
+      padding: 1px 6px;
+      border-radius: 999px;
+      background: rgba(148, 163, 184, 0.22);
+      color: inherit;
+      opacity: 0.78;
+      margin-left: auto;
+    }
+    .phase2-placeholder {
+      padding: 28px 24px;
+      background: #f8fafc;
+      border: 1px dashed #cbd5e1;
+      border-radius: 8px;
+      color: #475569;
+      line-height: 1.8;
+      font-size: 13.5px;
+    }
+    .phase2-placeholder strong { color: #0f172a; }
+    .phase2-spec-list { margin: 10px 0 0 18px; padding: 0; }
+    .phase2-spec-list li { margin-bottom: 4px; }
+  </style>
 </head>
 <body>
 
@@ -34,44 +85,130 @@
 
   <!-- 後台主程式容器 -->
   <div id="admin-app" class="admin-app">
-    <aside class="sidebar">
+    <aside class="sidebar" aria-label="後台模組導覽">
       <div class="brand-box">MEYA 管理專區</div>
 
-      <div class="nav-group-label">進銷存與形象網站核心</div>
-      <div class="nav-item active" data-tab="tab-products">
-        <span>商品主檔與官網上架</span>
-        <span id="nav-ready-badge" class="badge badge-ready" style="display:none;">0</span>
-      </div>
-      <div class="nav-item" data-tab="tab-excel-builder">
-        <span>Excel 智慧建庫與對標合併</span>
-      </div>
-      <div class="nav-item" data-tab="tab-articles">
-        <span>批發知識文章管理</span>
-      </div>
-      <div class="nav-item" data-tab="tab-faq">
-        <span>常見問題 Q&amp;A 管理</span>
-      </div>
-      <div class="nav-item" data-tab="tab-site-settings">
-        <span>跑馬燈與網站設定</span>
-      </div>
-      <div class="nav-item" data-tab="tab-errors">
-        <span>系統異常報錯中心</span>
-        <span id="nav-error-badge" class="badge" style="display:none;">0</span>
+      <!-- 主分類 1：形象網站（既有網頁功能全面收納於此） -->
+      <div class="nav-accordion-group open" data-nav-group="website">
+        <button type="button" class="nav-accordion-btn" aria-expanded="true">
+          <span>🌐 形象網站</span>
+          <span class="nav-accordion-chevron" aria-hidden="true">▸</span>
+        </button>
+        <div class="nav-accordion-panel">
+          <div class="nav-item active" data-tab="tab-products" data-group-label="形象網站">
+            <span>商品主檔與官網上架</span>
+            <span id="nav-ready-badge" class="badge badge-ready" style="display:none;">0</span>
+          </div>
+          <div class="nav-item" data-tab="tab-articles" data-group-label="形象網站">
+            <span>批發知識文章管理</span>
+          </div>
+          <div class="nav-item" data-tab="tab-faq" data-group-label="形象網站">
+            <span>常見問題 Q&amp;A 管理</span>
+          </div>
+          <div class="nav-item" data-tab="tab-site-settings" data-group-label="形象網站">
+            <span>跑馬燈與網站設定</span>
+          </div>
+          <div class="nav-item" data-tab="tab-errors" data-group-label="形象網站">
+            <span>系統異常報錯中心</span>
+            <span id="nav-error-badge" class="badge" style="display:none;">0</span>
+          </div>
+        </div>
       </div>
 
-      <div class="nav-group-label">門市 POS 與標籤作業</div>
-      <div class="nav-item" data-tab="tab-labels">
-        <span>條碼標籤機列印</span>
-        <span id="nav-label-badge" class="badge badge-ready" style="display:none;">0</span>
+      <!-- 主分類 2：會員系統 -->
+      <div class="nav-accordion-group" data-nav-group="crm">
+        <button type="button" class="nav-accordion-btn" aria-expanded="false">
+          <span>👥 會員系統</span>
+          <span class="nav-accordion-chevron" aria-hidden="true">▸</span>
+        </button>
+        <div class="nav-accordion-panel">
+          <div class="nav-item" data-tab="tab-crm-members" data-group-label="會員系統">
+            <span>會員資料與分級管理</span>
+            <span class="nav-tag-soon">2-4</span>
+          </div>
+          <div class="nav-item" data-tab="tab-crm-apps" data-group-label="會員系統">
+            <span>會員申請審核區</span>
+            <span id="nav-crm-app-badge" class="badge" style="display:none;">0</span>
+          </div>
+          <div class="nav-item" data-tab="tab-crm-cart" data-group-label="會員系統">
+            <span>公司購物車與歷史復購</span>
+            <span class="nav-tag-soon">2-4</span>
+          </div>
+        </div>
       </div>
-      <div class="nav-item" data-tab="tab-pos-hub">
-        <span>手機作業與 POS 專區</span>
+
+      <!-- 主分類 3：POS 系統 -->
+      <div class="nav-accordion-group" data-nav-group="pos">
+        <button type="button" class="nav-accordion-btn" aria-expanded="false">
+          <span>🧾 POS 系統</span>
+          <span class="nav-accordion-chevron" aria-hidden="true">▸</span>
+        </button>
+        <div class="nav-accordion-panel">
+          <div class="nav-item" data-tab="tab-pos-retail" data-group-label="POS 系統">
+            <span>現場散客 POS 收銀</span>
+            <span class="nav-tag-soon">2-5</span>
+          </div>
+          <div class="nav-item" data-tab="tab-pos-orders" data-group-label="POS 系統">
+            <span>倉庫訂單與警戒確認</span>
+            <span id="nav-pos-alert-badge" class="badge" style="display:none;">0</span>
+          </div>
+          <div class="nav-item" data-tab="tab-pos-direct" data-group-label="POS 系統">
+            <span>倉庫直接銷售出貨</span>
+            <span class="nav-tag-soon">2-5</span>
+          </div>
+          <div class="nav-item" data-tab="tab-pos-hub" data-group-label="POS 系統">
+            <span>手機掃碼作業專區</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- 主分類 4：進銷存系統 -->
+      <div class="nav-accordion-group" data-nav-group="inventory">
+        <button type="button" class="nav-accordion-btn" aria-expanded="false">
+          <span>📦 進銷存系統</span>
+          <span class="nav-accordion-chevron" aria-hidden="true">▸</span>
+        </button>
+        <div class="nav-accordion-panel">
+          <div class="nav-item" data-tab="tab-inv-stock" data-group-label="進銷存系統">
+            <span>多維庫存總覽與流水帳</span>
+            <span class="nav-tag-soon">2-3</span>
+          </div>
+          <div class="nav-item" data-tab="tab-inv-ops" data-group-label="進銷存系統">
+            <span>進貨入庫與盤點作業</span>
+            <span class="nav-tag-soon">2-3</span>
+          </div>
+          <div class="nav-item" data-tab="tab-excel-builder" data-group-label="進銷存系統">
+            <span>Excel 智慧建庫與對標</span>
+          </div>
+          <div class="nav-item" data-tab="tab-labels" data-group-label="進銷存系統">
+            <span>二維碼標籤機列印</span>
+            <span id="nav-label-badge" class="badge badge-ready" style="display:none;">0</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- 主分類 5：報表系統 -->
+      <div class="nav-accordion-group" data-nav-group="reports">
+        <button type="button" class="nav-accordion-btn" aria-expanded="false">
+          <span>📊 報表系統</span>
+          <span class="nav-accordion-chevron" aria-hidden="true">▸</span>
+        </button>
+        <div class="nav-accordion-panel">
+          <div class="nav-item" data-tab="tab-rpt-boss" data-group-label="報表系統">
+            <span>老闆業績戰情室</span>
+            <span class="nav-tag-soon">2-6</span>
+          </div>
+          <div class="nav-item" data-tab="tab-rpt-archive" data-group-label="報表系統">
+            <span>6 個月歸檔與會計查帳</span>
+            <span class="nav-tag-soon">2-6</span>
+          </div>
+        </div>
       </div>
     </aside>
 
     <div class="main-wrap">
       <header class="topbar">
-        <div class="topbar-title" id="topbar-title">商品主檔與官網上架</div>
+        <div class="topbar-title" id="topbar-title">形象網站 ／ 商品主檔與官網上架</div>
         <div class="topbar-tools">
           <span id="admin-identity-badge" class="pill pill-ok" style="display:none;"></span>
           <a href="./index.html" target="_blank" rel="noopener noreferrer" class="btn btn-outline">預覽形象網站</a>
@@ -82,6 +219,8 @@
       </header>
 
       <main class="content-scroll">
+        <!-- ==================== 形象網站群組 ==================== -->
+
         <!-- 分頁 1：商品主檔與官網上架 -->
         <section id="tab-products" class="tab-panel active">
           <div class="kpi-grid">
@@ -107,7 +246,7 @@
             <div id="ready-priority-text"></div>
             <div class="toolbar-group" style="gap:8px;">
               <button id="btn-filter-ready" class="btn btn-success">⚡ 只看有原圖待上架</button>
-              <button id="btn-auto-bind-unpublished" class="btn btn-warning" style="display:none;" title="僅針對從未上架且未綁圖之商品自動抓圖上架並雙判定分類">🤖 一鍵自動歸檔上架</button>
+              <button id="btn-auto-bind-unpublished" class="btn btn-warning" style="display:none;" title="僅針對從未上架且未綁圖之商品自動抓圖上架並鎖定單一最相關分類">🤖 一鍵自動歸檔上架</button>
             </div>
           </div>
 
@@ -122,13 +261,13 @@
                   <option value="下架">官網已下架</option>
                   <option value="未上架">尚未上架官網</option>
                 </select>
-                <select id="prod-cat-filter" class="input-ctrl" title="依形象網站前台多屬性分類篩選">
+                <select id="prod-cat-filter" class="input-ctrl" title="依形象網站前台主分類篩選">
                   <option value="ALL">全部分類定位</option>
                   <option value="UNSET">尚未設定前台分類</option>
                 </select>
               </div>
               <div class="toolbar-group" style="gap:8px;">
-                <button id="btn-auto-classify-unset" class="btn btn-outline" title="僅針對網站呈現庫中尚未分類之商品依品名自動雙判定補齊（絕不覆蓋已設分類）">✨ 自動補齊未分類</button>
+                <button id="btn-auto-classify-unset" class="btn btn-outline" title="僅針對網站呈現庫中尚未分類之商品依品名自動判定單一主分類（絕不覆蓋已設分類）">✨ 自動補齊未分類</button>
                 <button id="btn-create-product" class="btn btn-success">＋ 新增商品至主檔</button>
               </div>
             </div>
@@ -141,7 +280,7 @@
                     <th>商品編號 (id)</th>
                     <th>商品名稱（主檔 / 前台）</th>
                     <th>售價（主檔 / 前台）</th>
-                    <th>官網多屬性分類與圖數</th>
+                    <th>官網主分類與圖數</th>
                     <th>官網狀態</th>
                     <th>操作</th>
                   </tr>
@@ -156,7 +295,320 @@
           </div>
         </section>
 
-        <!-- 分頁 2：Excel / CSV / BAS 智慧建庫、對標合併與跨庫匯出 -->
+        <!-- 分頁 2：批發知識文章管理 -->
+        <section id="tab-articles" class="tab-panel">
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <h3>批發知識文章管理</h3>
+                <p class="card-desc">只需填寫「標題、分類與內文」即可一鍵上架；進階 SEO 與獨立網址頁（<code>/journal/{slug}/</code>）於儲存後自動編轉上線，無需手動維護程式碼。</p>
+              </div>
+              <div class="toolbar-group" style="gap:8px;">
+                <input type="text" id="article-search" class="input-ctrl" placeholder="搜尋標題、分類、網址或 #標籤...">
+                <button type="button" id="btn-trigger-seo-rebuild" class="btn btn-outline" title="平時儲存文章時系統即自動重編；若曾直接手動編輯試算表，可按此立即更新公開靜態頁">🚀 手動重編 SEO 頁</button>
+                <button type="button" id="btn-create-article" class="btn btn-success">＋ 新增知識文章</button>
+              </div>
+            </div>
+
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th style="width:76px;">版型/封面</th>
+                    <th style="width:120px;">分類與排序</th>
+                    <th>文章標題、獨立網址與 #標籤</th>
+                    <th style="width:86px;">狀態</th>
+                    <th style="width:140px;">最後更新</th>
+                    <th style="width:170px;">操作</th>
+                  </tr>
+                </thead>
+                <tbody id="articles-admin-tbody">
+                  <tr><td colspan="6" class="empty-cell">載入資料中...</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- 分頁 3：常見問題 Q&A 管理 -->
+        <section id="tab-faq" class="tab-panel">
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <h3>常見問題 Q&amp;A 管理</h3>
+                <p class="card-desc">管理官網 <code>/faq/</code> 問答清單與 <code>FAQPage</code> 結構化資料；儲存後系統自動重新編轉靜態頁與標籤彙整頁。</p>
+              </div>
+              <div class="toolbar-group" style="gap:8px;">
+                <input type="text" id="faq-search" class="input-ctrl" placeholder="搜尋問題、回答、分類或 #標籤...">
+                <button type="button" id="btn-trigger-seo-rebuild-faq" class="btn btn-outline" title="平時儲存 Q&amp;A 時系統即自動重編；若曾直接手動編輯試算表，可按此立即更新公開靜態頁">🚀 手動重編 SEO 頁</button>
+                <button type="button" id="btn-create-faq" class="btn btn-success">＋ 新增 Q&amp;A</button>
+              </div>
+            </div>
+
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th style="width:120px;">分類與排序</th>
+                    <th>問題、回答摘要與 #標籤</th>
+                    <th style="width:86px;">狀態</th>
+                    <th style="width:140px;">最後更新</th>
+                    <th style="width:170px;">操作</th>
+                  </tr>
+                </thead>
+                <tbody id="faq-admin-tbody">
+                  <tr><td colspan="5" class="empty-cell">載入資料中...</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- 分頁 4：跑馬燈與網站設定 -->
+        <section id="tab-site-settings" class="tab-panel">
+          <div class="card">
+            <div class="card-head">
+              <h3>頂部多則無縫跑馬燈管理</h3>
+            </div>
+            <div class="add-news-bar">
+              <input type="text" id="new-news-input" class="input-ctrl flex-1" placeholder="輸入新的跑馬燈最新消息文字，例如：✨ 全館滿 NT$2,000 享免運 ✨">
+              <button id="btn-add-news" class="btn btn-primary">＋ 新增上架公告</button>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr><th>編號</th><th>跑馬燈內容</th><th>狀態</th><th>操作</th></tr>
+                </thead>
+                <tbody id="news-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <h3>形象網站全域開關與頁尾設定</h3>
+            </div>
+            <div class="config-form">
+              <div>
+                <label for="cfg-free-shipping" class="field-label">頁尾免運／客服提示文案（free_shipping）</label>
+                <input type="text" id="cfg-free-shipping" class="input-ctrl full-width">
+              </div>
+              <label class="checkbox-label">
+                <input type="checkbox" id="cfg-cart-enabled">
+                啟用購物車圖示（待會員系統完成後開啟）
+              </label>
+              <div>
+                <button id="btn-save-config" class="btn btn-success">💾 儲存前台設定</button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 分頁 5：系統異常報錯中心 -->
+        <section id="tab-errors" class="tab-panel">
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <h3>系統異常與報錯監控中心</h3>
+                <p class="card-desc">自動記錄匯入缺少編號、未授權登入嘗試、備份異常或 API 錯誤狀況。</p>
+              </div>
+              <button id="btn-resolve-errors" class="btn btn-outline">✅ 全部標記為已處理</button>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>發生時間</th>
+                    <th>模組</th>
+                    <th>層級</th>
+                    <th>關聯編號</th>
+                    <th>異常訊息</th>
+                    <th>建議處理方式</th>
+                    <th>狀態</th>
+                  </tr>
+                </thead>
+                <tbody id="error-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- ==================== 會員系統群組（階段 2-4 接入） ==================== -->
+
+        <section id="tab-crm-members" class="tab-panel">
+          <div class="card" id="crm-members-root">
+            <div class="card-head">
+              <div>
+                <h3>會員資料與分級管理（MEYA000001 起編）</h3>
+                <p class="card-desc">以公司（統編）或個人（電話）為帳戶主體，支援同一公司綁定多位聯絡人、自動與手動等級鎖定、特定批價欄位與自由折扣。</p>
+              </div>
+            </div>
+            <div class="phase2-placeholder">
+              <strong>模組工作區已就緒（預計階段 2-4 掛載 <code>/js/admin/crm/</code> 與 <code>CRM_DB.gs</code>）：</strong>
+              <ul class="phase2-spec-list">
+                <li>支援公司經銷（統編對標・多聯絡人與官方 LINE ID）與個人經銷（電話對標）。</li>
+                <li>內建四級預設經銷階梯與對應批價欄位，保留管理員手動調整等級與鎖定不降級功能。</li>
+                <li>展開任一會員即可檢視近 6 個月與 6 個月前歷史歸檔消費明細，並一鍵加入公司專屬購物車。</li>
+              </ul>
+            </div>
+          </div>
+        </section>
+
+        <section id="tab-crm-apps" class="tab-panel">
+          <div class="card" id="crm-apps-root">
+            <div class="card-head">
+              <div>
+                <h3>會員申請審核區（獨立申請分頁）</h3>
+                <p class="card-desc">集中審核外部顧客與經銷商提交之申請資料（含統編、聯絡人、Email 與官方 LINE ID），核准後自動配發 <code>MEYAxxxxxx</code> 編號轉正。</p>
+              </div>
+            </div>
+            <div class="phase2-placeholder">
+              <strong>模組工作區已就緒（預計階段 2-4 掛載 <code>/js/admin/crm/</code>）：</strong>
+              <ul class="phase2-spec-list">
+                <li>將未審核名單與正式 <code>會員主檔</code> 隔離存放，核准時可當場指定經銷等級與批價別。</li>
+              </ul>
+            </div>
+          </div>
+        </section>
+
+        <section id="tab-crm-cart" class="tab-panel">
+          <div class="card" id="crm-cart-root">
+            <div class="card-head">
+              <div>
+                <h3>公司專屬購物車與歷史一鍵復購</h3>
+                <p class="card-desc">以公司為單位共用購物車，送出訂單即轉入 <code>DB_POS</code> 並清空購物車；庫存不足自動觸發警戒確認與雙向 Gmail 回報。</p>
+              </div>
+            </div>
+            <div class="phase2-placeholder">
+              <strong>模組工作區已就緒（預計階段 2-4 掛載 <code>/js/admin/crm/</code>）：</strong>
+              <ul class="phase2-spec-list">
+                <li>管理員代加商品與經銷商自助復購皆即時重算最新可用庫存與等級批價。</li>
+                <li>下單轉入 POS 後自動清零購物車，維持資料分層不混亂。</li>
+              </ul>
+            </div>
+          </div>
+        </section>
+
+        <!-- ==================== POS 系統群組（階段 2-5 接入） ==================== -->
+
+        <section id="tab-pos-retail" class="tab-panel">
+          <div class="card" id="pos-retail-root">
+            <div class="card-head">
+              <div>
+                <h3>現場散客 POS 快速收銀</h3>
+                <p class="card-desc">不限會員身分，支援 QR Code 連刷入籃、自動轉大寫英數、銷售人員指派、單品／整單折讓，以及現金找零／匯款／刷卡收款。</p>
+              </div>
+            </div>
+            <div class="phase2-placeholder">
+              <strong>模組工作區已就緒（預計階段 2-5 掛載 <code>/js/admin/pos/</code> 與 <code>POS_DB.gs</code>）：</strong>
+              <ul class="phase2-spec-list">
+                <li>下單即時鎖定檢核可用庫存（不可為負數），結帳完成自動扣減實體庫存並寫入銷售單與異動流水帳。</li>
+              </ul>
+            </div>
+          </div>
+        </section>
+
+        <section id="tab-pos-orders" class="tab-panel">
+          <div class="card" id="pos-orders-root">
+            <div class="card-head">
+              <div>
+                <h3>倉庫訂單管理、庫存警戒區與訂單轉銷售</h3>
+                <p class="card-desc">集中處理經銷商送出之訂單與「🚨 庫存不足警戒待確認」單據，確認核銷後一鍵轉正式銷售單並同步整合預扣與實體庫存。</p>
+              </div>
+            </div>
+            <div class="phase2-placeholder">
+              <strong>模組工作區已就緒（預計階段 2-5 掛載 <code>/js/admin/pos/</code>）：</strong>
+              <ul class="phase2-spec-list">
+                <li>頂部置頂顯示庫存不足警戒訂單，方便聯繫官方 LINE 確認數量調整後轉單出貨。</li>
+                <li>訂單轉銷時自動同步核銷預扣數量與實體庫存，絕不重複扣帳或負庫存。</li>
+              </ul>
+            </div>
+          </div>
+        </section>
+
+        <section id="tab-pos-direct" class="tab-panel">
+          <div class="card" id="pos-direct-root">
+            <div class="card-head">
+              <div>
+                <h3>倉庫直接銷售（下單即出貨）</h3>
+                <p class="card-desc">適用現場看貨批發或經銷商直接提貨，依公司統編／個人電話帶入等級批價，結帳即直接扣減實體庫存並開立銷售單。</p>
+              </div>
+            </div>
+            <div class="phase2-placeholder">
+              <strong>模組工作區已就緒（預計階段 2-5 掛載 <code>/js/admin/pos/</code>）：</strong>
+              <ul class="phase2-spec-list">
+                <li>支援銷售人員業績歸屬、現金／匯款／刷卡收款與自由折讓調整。</li>
+              </ul>
+            </div>
+          </div>
+        </section>
+
+        <section id="tab-pos-hub" class="tab-panel">
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <h3>手機掃碼作業專區與權限擴充</h3>
+                <p class="card-desc">獨立單手介面，將於階段 2-2 升級為純二維碼（QR Code）高速掃描並自動轉換純英數編碼。</p>
+              </div>
+            </div>
+            <div class="portal-cards-grid">
+              <div class="portal-card">
+                <div>
+                  <h4>📱 手機掃碼撿貨與盤點專區</h4>
+                  <p>整合手機鏡頭與 2D 掃描器，支援<strong>出貨掃碼撿貨核對</strong>、<strong>即時查貨盤點</strong>與<strong>快速收銀草稿</strong>。</p>
+                </div>
+                <a href="./Meya-m-7p2v.html" target="_blank" rel="noopener noreferrer" class="btn btn-primary">開啟手機作業專區 ↗</a>
+              </div>
+              <div class="portal-card">
+                <div>
+                  <h4>🛡️ 官方 LINE 多分組權限鎖定（待接入）</h4>
+                  <p>已於 <code>DB_CRM</code> 預建「<code>權限管理</code>」多分組表，待官方 LINE LIFF 資訊齊備後即可開啟人員驗證鎖定。</p>
+                </div>
+                <button type="button" class="btn btn-outline" disabled>認證插槽已就緒</button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ==================== 進銷存系統群組 ==================== -->
+
+        <section id="tab-inv-stock" class="tab-panel">
+          <div class="card" id="inv-stock-root">
+            <div class="card-head">
+              <div>
+                <h3>多維庫存總覽、預扣追蹤與不可竄改流水帳</h3>
+                <p class="card-desc">即時呈現每件商品的「實體庫存 − 預扣數量 ＝ 可用庫存」，完整追蹤低庫存預警與每一筆進出異動軌跡。</p>
+              </div>
+            </div>
+            <div class="phase2-placeholder">
+              <strong>模組工作區已就緒（預計階段 2-3 掛載 <code>/js/admin/inventory/</code> 與 <code>InventoryEngine.gs</code>）：</strong>
+              <ul class="phase2-spec-list">
+                <li>所有庫存變更強制採後端原子鎖定，嚴格禁止任何負庫存出貨或預扣。</li>
+                <li>每一筆進貨、預扣、釋放、轉銷、散客銷售、盤點調整皆留下不可修改之流水帳。</li>
+              </ul>
+            </div>
+          </div>
+        </section>
+
+        <section id="tab-inv-ops" class="tab-panel">
+          <div class="card" id="inv-ops-root">
+            <div class="card-head">
+              <div>
+                <h3>進貨入庫單與實地盤點盈虧校準</h3>
+                <p class="card-desc">支援供應商進貨入庫（入庫完成一鍵送印二維碼貼紙）與 QR 掃碼實地盤點、差異自動校準。</p>
+              </div>
+            </div>
+            <div class="phase2-placeholder">
+              <strong>模組工作區已就緒（預計階段 2-3 掛載 <code>/js/admin/inventory/</code>）：</strong>
+              <ul class="phase2-spec-list">
+                <li>進貨明細自動累加實體庫存並同步帶入標籤待印清單。</li>
+                <li>盤點時自動比對系統庫存算出盤盈／盤虧，確認後安全寫入調整流水。</li>
+              </ul>
+            </div>
+          </div>
+        </section>
+
+        <!-- 既有進銷存工具 1：Excel / CSV / BAS 智慧建庫、對標合併與跨庫匯出 -->
         <section id="tab-excel-builder" class="tab-panel">
           <div class="card">
             <div class="card-head">
@@ -220,7 +672,6 @@
                 </div>
               </div>
 
-              <!-- 模式 A / B 專用：原始資料預覽表 -->
               <div id="excel-preview-block" class="sub-block">
                 <strong class="sub-title">資料內容預覽（前 10 筆）：</strong>
                 <div class="table-wrap scroll-box-sm">
@@ -228,7 +679,6 @@
                 </div>
               </div>
 
-              <!-- 模式 C 專用：人工確認覆蓋差異審查表 -->
               <div id="diff-review-panel" class="sub-block" style="display:none;">
                 <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
                   <strong class="sub-title" style="margin:0;">🔍 人工差異審查與覆蓋勾選表（未勾選項目絕不寫入）：</strong>
@@ -294,151 +744,13 @@
           </div>
         </section>
 
-        <!-- 分頁 3：批發知識文章管理 -->
-        <section id="tab-articles" class="tab-panel">
-          <div class="card">
-            <div class="card-head">
-              <div>
-                <h3>批發知識文章管理</h3>
-                <p class="card-desc">只需填寫「標題、分類與內文」即可一鍵上架；進階 SEO 與獨立網址頁（<code>/journal/{slug}/</code>）於儲存後自動編轉上線，無需手動維護程式碼。</p>
-              </div>
-              <div class="toolbar-group" style="gap:8px;">
-                <input type="text" id="article-search" class="input-ctrl" placeholder="搜尋標題、分類、網址或 #標籤...">
-                <button type="button" id="btn-trigger-seo-rebuild" class="btn btn-outline" title="平時儲存文章時系統即自動重編；若曾直接手動編輯試算表，可按此立即更新公開靜態頁">🚀 手動重編 SEO 頁</button>
-                <button type="button" id="btn-create-article" class="btn btn-success">＋ 新增知識文章</button>
-              </div>
-            </div>
-
-            <div class="table-wrap">
-              <table>
-                <thead>
-                  <tr>
-                    <th style="width:76px;">版型/封面</th>
-                    <th style="width:120px;">分類與排序</th>
-                    <th>文章標題、獨立網址與 #標籤</th>
-                    <th style="width:86px;">狀態</th>
-                    <th style="width:140px;">最後更新</th>
-                    <th style="width:170px;">操作</th>
-                  </tr>
-                </thead>
-                <tbody id="articles-admin-tbody">
-                  <tr><td colspan="6" class="empty-cell">載入資料中...</td></tr>
-                </tbody>
-              </table>
-            </div>
-          </div>
-        </section>
-
-        <!-- 分頁 4：常見問題 Q&A 管理 -->
-        <section id="tab-faq" class="tab-panel">
-          <div class="card">
-            <div class="card-head">
-              <div>
-                <h3>常見問題 Q&amp;A 管理</h3>
-                <p class="card-desc">管理官網 <code>/faq/</code> 問答清單與 <code>FAQPage</code> 結構化資料；儲存後系統自動重新編轉靜態頁與標籤彙整頁。</p>
-              </div>
-              <div class="toolbar-group" style="gap:8px;">
-                <input type="text" id="faq-search" class="input-ctrl" placeholder="搜尋問題、回答、分類或 #標籤...">
-                <button type="button" id="btn-trigger-seo-rebuild-faq" class="btn btn-outline" title="平時儲存 Q&amp;A 時系統即自動重編；若曾直接手動編輯試算表，可按此立即更新公開靜態頁">🚀 手動重編 SEO 頁</button>
-                <button type="button" id="btn-create-faq" class="btn btn-success">＋ 新增 Q&amp;A</button>
-              </div>
-            </div>
-
-            <div class="table-wrap">
-              <table>
-                <thead>
-                  <tr>
-                    <th style="width:120px;">分類與排序</th>
-                    <th>問題、回答摘要與 #標籤</th>
-                    <th style="width:86px;">狀態</th>
-                    <th style="width:140px;">最後更新</th>
-                    <th style="width:170px;">操作</th>
-                  </tr>
-                </thead>
-                <tbody id="faq-admin-tbody">
-                  <tr><td colspan="5" class="empty-cell">載入資料中...</td></tr>
-                </tbody>
-              </table>
-            </div>
-          </div>
-        </section>
-
-        <!-- 分頁 5：跑馬燈與網站設定 -->
-        <section id="tab-site-settings" class="tab-panel">
-          <div class="card">
-            <div class="card-head">
-              <h3>頂部多則無縫跑馬燈管理</h3>
-            </div>
-            <div class="add-news-bar">
-              <input type="text" id="new-news-input" class="input-ctrl flex-1" placeholder="輸入新的跑馬燈最新消息文字，例如：✨ 全館滿 NT$2,000 享免運 ✨">
-              <button id="btn-add-news" class="btn btn-primary">＋ 新增上架公告</button>
-            </div>
-            <div class="table-wrap">
-              <table>
-                <thead>
-                  <tr><th>編號</th><th>跑馬燈內容</th><th>狀態</th><th>操作</th></tr>
-                </thead>
-                <tbody id="news-tbody"></tbody>
-              </table>
-            </div>
-          </div>
-
-          <div class="card">
-            <div class="card-head">
-              <h3>形象網站全域開關與頁尾設定</h3>
-            </div>
-            <div class="config-form">
-              <div>
-                <label for="cfg-free-shipping" class="field-label">頁尾免運／客服提示文案（free_shipping）</label>
-                <input type="text" id="cfg-free-shipping" class="input-ctrl full-width">
-              </div>
-              <label class="checkbox-label">
-                <input type="checkbox" id="cfg-cart-enabled">
-                啟用購物車圖示（第一階段形象網站建議保持取消勾選）
-              </label>
-              <div>
-                <button id="btn-save-config" class="btn btn-success">💾 儲存前台設定</button>
-              </div>
-            </div>
-          </div>
-        </section>
-
-        <!-- 分頁 6：系統異常報錯中心 -->
-        <section id="tab-errors" class="tab-panel">
-          <div class="card">
-            <div class="card-head">
-              <div>
-                <h3>系統異常與報錯監控中心</h3>
-                <p class="card-desc">自動記錄匯入缺少編號、未授權登入嘗試、操作異常或 API 錯誤狀況。</p>
-              </div>
-              <button id="btn-resolve-errors" class="btn btn-outline">✅ 全部標記為已處理</button>
-            </div>
-            <div class="table-wrap">
-              <table>
-                <thead>
-                  <tr>
-                    <th>發生時間</th>
-                    <th>模組</th>
-                    <th>層級</th>
-                    <th>關聯編號</th>
-                    <th>異常訊息</th>
-                    <th>建議處理方式</th>
-                    <th>狀態</th>
-                  </tr>
-                </thead>
-                <tbody id="error-tbody"></tbody>
-              </table>
-            </div>
-          </div>
-        </section>
-
-        <!-- 分頁 7：條碼標籤機對標列印 -->
+        <!-- 既有進銷存工具 2：條碼／二維碼標籤機對標列印（階段 2-2 將升級為純 QR 彈性排版） -->
         <section id="tab-labels" class="tab-panel">
           <div class="card">
             <div class="card-head">
               <div>
-                <h3>1. 條碼標籤機校準與上下切割排版設定</h3>
-                <p class="card-desc">毫米級向量對位邏輯（Code 128）。微調貼紙尺寸、中線安全區與偏移後按儲存即可永久留存。</p>
+                <h3>1. 標籤機校準與上下切割排版設定</h3>
+                <p class="card-desc">毫米級向量對位邏輯。微調貼紙尺寸、中線安全區與偏移後按儲存即可永久留存（階段 2-2 升級為上半空白＋下半 40×45mm 純二維碼）。</p>
               </div>
               <button id="btn-save-label-cfg" class="btn btn-success">💾 儲存標籤機校準設定</button>
             </div>
@@ -594,37 +906,41 @@
           </div>
         </section>
 
-        <!-- 分頁 8：手機作業與 POS 專區 -->
-        <section id="tab-pos-hub" class="tab-panel">
-          <div class="card">
+        <!-- ==================== 報表系統群組（階段 2-6 接入） ==================== -->
+
+        <section id="tab-rpt-boss" class="tab-panel">
+          <div class="card" id="rpt-boss-root">
             <div class="card-head">
               <div>
-                <h3>門市作業專區與 POS 模組擴充架構</h3>
-                <p class="card-desc">各作業端點採獨立頁面與模組化 JS，互不干擾形象網站與後台穩定度。</p>
+                <h3>老闆業績戰情室（支援高解析圖片報表自動下載）</h3>
+                <p class="card-desc">涵蓋當日／當週／當月／自訂區間之業績金額圓餅圖、5 價位帶銷售數量柱狀圖、即時類別庫存總數與一鍵 PNG 圖片報表輸出。</p>
               </div>
             </div>
-            <div class="portal-cards-grid">
-              <div class="portal-card">
-                <div>
-                  <h4>📱 手機掃碼作業專區（已上線基礎邏輯）</h4>
-                  <p>專屬單手介面：整合手機鏡頭與藍牙條碼槍，支援<strong>出貨掃碼撿貨核對</strong>、<strong>即時查貨盤點</strong>與<strong>快速收銀草稿</strong>。</p>
-                </div>
-                <a href="./Meya-m-7p2v.html" target="_blank" rel="noopener noreferrer" class="btn btn-primary">開啟手機作業專區 ↗</a>
+            <div class="phase2-placeholder">
+              <strong>模組工作區已就緒（預計階段 2-6 掛載 <code>/js/admin/reports/</code> 與 <code>ReportEngine.gs</code>）：</strong>
+              <ul class="phase2-spec-list">
+                <li>業績金額圓餅圖（依單一主類別呈現，完全不重複計算）。</li>
+                <li>項目銷售數量堆疊柱狀圖（1,000 以下／1,001–1,499／1,500–1,999／2,000–2,999／3,000 以上）。</li>
+                <li>即時各類別商品總數與補貨水位總覽 ＋ 一鍵輸出高解析 PNG 圖片報表下載。</li>
+              </ul>
+            </div>
+          </div>
+        </section>
+
+        <section id="tab-rpt-archive" class="tab-panel">
+          <div class="card" id="rpt-archive-root">
+            <div class="card-head">
+              <div>
+                <h3>6 個月歷史冷資料歸檔與會計查帳中心</h3>
+                <p class="card-desc">每月自動將超過 6 個月之已結案訂單、銷售單與庫存流水搬移至獨立隔離歸檔資料夾，保持活躍庫常年秒開並提供跨月會計查詢。</p>
               </div>
-              <div class="portal-card">
-                <div>
-                  <h4>🧾 門市收銀 POS 主系統（第二階段接入）</h4>
-                  <p>對接 <code>DB_POS</code>、<code>DB_CRM</code> 與 <code>DB_INVENTORY</code>，支援藍牙槍連刷結帳、會員集點折扣與日結報表。</p>
-                </div>
-                <button type="button" class="btn btn-outline" disabled>架構已預留・待第二階段啟用</button>
-              </div>
-              <div class="portal-card">
-                <div>
-                  <h4>🛡️ 官方 LINE 多分組權限鎖定（待接入）</h4>
-                  <p>已於 CRM 資料庫預建「<code>權限管理</code>」多分組表，待官方 LINE LIFF 資訊齊備後即可開啟人員鎖定。</p>
-                </div>
-                <button type="button" class="btn btn-outline" disabled>認證插槽已就緒</button>
-              </div>
+            </div>
+            <div class="phase2-placeholder">
+              <strong>模組工作區已就緒（預計階段 2-6 掛載 <code>/js/admin/reports/</code> 與 <code>ArchiveEngine.gs</code>）：</strong>
+              <ul class="phase2-spec-list">
+                <li>支援依年份／月份跨檔檢索超過 6 個月之歷史銷售與對帳資料並匯出 CSV。</li>
+                <li>提供主管／項目負責人角色權限白名單擴充插槽。</li>
+              </ul>
             </div>
           </div>
         </section>
@@ -635,7 +951,7 @@
   <!-- 實際列印專用容器 -->
   <div id="label-print-sheet"></div>
 
-  <!-- 彈窗 1：零拷貝圖庫選圖、排序與多屬性分類設定 -->
+  <!-- 彈窗 1：零拷貝圖庫選圖、排序與分類設定 -->
   <div id="match-modal" class="modal-overlay">
     <div class="modal-box gallery-modal-box">
       <div class="modal-head">
@@ -688,7 +1004,7 @@
             </div>
             <div style="grid-column: 1 / -1;">
               <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; margin-bottom:4px;">
-                <label class="field-label" style="font-size:11px; margin:0;">前台多屬性分類定位（支援複選，如「項鍊」＋「輕奢銀耀系列」）</label>
+                <label class="field-label" style="font-size:11px; margin:0;">前台主分類定位（鎖定單一最相關主分類，定價 ≥ 2,000 自動入輕奢銀耀館）</label>
                 <button type="button" id="btn-web-suggest-cat" class="btn btn-outline btn-xs" style="padding:2px 8px; font-size:11px;">✨ 依品名自動建議</button>
               </div>
               <div id="web-cat-suggest-hint" style="display:none; font-size:11px; color:#2563eb; margin-bottom:4px;"></div>
@@ -710,7 +1026,7 @@
         </div>
       </div>
       <div class="modal-foot">
-        <span style="font-size:12px; color:#64748b;">⚡ 零拷貝架構：直接寫入原檔 File ID 與多屬性分類至形象網站庫</span>
+        <span style="font-size:12px; color:#64748b;">⚡ 零拷貝架構：直接寫入原檔 File ID 與主分類至形象網站庫</span>
         <div class="toolbar-group">
           <button id="btn-cancel-modal" class="btn btn-outline">取消</button>
           <button id="btn-upload-bind" class="btn btn-success" disabled>✅ 確認寫入形象網站呈現庫</button>
@@ -769,7 +1085,7 @@
     </div>
   </div>
 
-  <!-- 彈窗 3：批發知識文章編輯視窗（極簡發文 ＋ 共用 #關鍵字複選 ＋ 折疊進階 SEO） -->
+  <!-- 彈窗 3：批發知識文章編輯視窗 -->
   <div id="article-edit-modal" class="modal-overlay">
     <div class="modal-box edit-modal-box">
       <div class="modal-head">
@@ -899,7 +1215,7 @@
     </div>
   </div>
 
-  <!-- 彈窗 4：常見問題 Q&A 編輯視窗（共用 #關鍵字複選 ＋ 相關文章連結） -->
+  <!-- 彈窗 4：常見問題 Q&A 編輯視窗 -->
   <div id="faq-edit-modal" class="modal-overlay">
     <div class="modal-box edit-modal-box">
       <div class="modal-head">
@@ -976,18 +1292,18 @@
     </div>
   </div>
 
-  <!-- 彈窗 5：官網前台多屬性雙層分類與排序快速定位視窗 -->
+  <!-- 彈窗 5：官網前台主分類與排序快速定位視窗 -->
   <div id="quick-cat-modal" class="modal-overlay">
     <div class="modal-box" style="max-width:580px;">
       <div class="modal-head">
-        <span id="quick-cat-title">🏷️ 設定官網多屬性分類與排序定位</span>
+        <span id="quick-cat-title">🏷️ 設定官網主分類與排序定位</span>
         <button id="btn-close-qcat-x" class="btn btn-icon-close">✕</button>
       </div>
       <div class="edit-modal-body" style="padding:20px;">
         <div class="edit-fields-grid">
           <div class="edit-field-item full-span">
             <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:6px;">
-              <label style="margin:0;">官網多屬性雙層分類（可複選多個分類，如同時勾選「項鍊」＋「輕奢銀耀系列」）</label>
+              <label style="margin:0;">官網主分類（鎖定單一最相關類別，避免報表業績重複計算）</label>
               <button type="button" id="btn-qcat-suggest" class="btn btn-outline btn-xs">✨ 依品名自動建議</button>
             </div>
             <div id="quick-cat-suggest-hint" style="display:none; font-size:12px; color:#2563eb; margin-bottom:6px;"></div>
@@ -998,7 +1314,7 @@
             <input type="number" id="quick-cat-sort" class="input-ctrl" value="100">
           </div>
           <div class="edit-field-item full-span" style="font-size:12px; color:#64748b; background:#f8fafc; padding:10px 12px; border-radius:6px; border:1px solid #e2e8f0;">
-            💡 <strong>新品專區 NEW IN</strong> 由系統自動抓取當月新品並補滿最新 48 項；若要微調分類名稱或自動辨識關鍵字，直接編輯 <code>DB_WEBSITE</code> 的「<code>商品分類</code>」分頁即可全站同步。
+            💡 <strong>新品專區 NEW IN</strong> 自動補滿最新 48 項；<strong>輕奢銀耀系列</strong> 自動呈現定價 <strong>NT$ 2,000 以上</strong>商品，無需額外勾選重複分類。
           </div>
         </div>
       </div>
@@ -1006,7 +1322,7 @@
         <span style="font-size:12px; color:#64748b;">同步寫入「大分類」「小分類」「前台分類」，不影響進銷存主檔</span>
         <div class="toolbar-group">
           <button id="btn-cancel-qcat" class="btn btn-outline">取消</button>
-          <button id="btn-save-qcat" class="btn btn-success">💾 儲存多屬性分類定位</button>
+          <button id="btn-save-qcat" class="btn btn-success">💾 儲存主分類定位</button>
         </div>
       </div>
     </div>
@@ -1024,7 +1340,7 @@
           <strong>⚠️ 安全警示與嚴格範圍鎖定：</strong><br>
           1. 本功能<strong>僅會抓取「從未上架官網（未上架）」且「尚無任何已綁定圖片」</strong>之商品。<br>
           2. 凡曾經處理過的 <strong>「下架／已下架」</strong>、<strong>「已上架」</strong> 或 <strong>「已有圖片」</strong> 商品，前後端雙重鎖定一律排除，絕不誤上架。<br>
-          3. 系統將依檔名順序自動設第 1 張為主圖，並<strong>依主檔品名自動雙判定多分類屬性</strong>後上架；<strong>完成後請務必人工複核主圖順序與分類結果</strong>。
+          3. 系統將依檔名順序自動設第 1 張為主圖，並<strong>依主檔品名鎖定單一最相關主分類</strong>後上架；<strong>完成後請務必人工複核主圖順序與分類結果</strong>。
         </div>
         <div id="auto-bind-summary" style="font-size:13px; color:#334155; margin-bottom:10px;"></div>
         <div id="auto-bind-preview-list" style="max-height:220px; overflow-y:auto; border:1px solid #e2e8f0; border-radius:6px; padding:10px; background:#f8fafc; font-size:12.5px;"></div>
@@ -1040,13 +1356,13 @@
     </div>
   </div>
 
-  <script src="./js/config.js?v=20261206"></script>
-  <script src="./js/admin/admin-core.js?v=20261206"></script>
-  <script src="./js/admin/admin-products.js?v=20261206"></script>
-  <script src="./js/admin/admin-media-upload.js?v=20261206"></script>
-  <script src="./js/admin/admin-excel.js?v=20261206"></script>
-  <script src="./js/admin/admin-content.js?v=20261206"></script>
-  <script src="./js/admin/admin-labels.js?v=20261206"></script>
-  <script src="./js/admin/admin-site.js?v=20261206"></script>
+  <script src="./js/config.js?v=20261207"></script>
+  <script src="./js/admin/admin-core.js?v=20261207"></script>
+  <script src="./js/admin/admin-products.js?v=20261207"></script>
+  <script src="./js/admin/admin-media-upload.js?v=20261207"></script>
+  <script src="./js/admin/admin-excel.js?v=20261207"></script>
+  <script src="./js/admin/admin-content.js?v=20261207"></script>
+  <script src="./js/admin/admin-labels.js?v=20261207"></script>
+  <script src="./js/admin/admin-site.js?v=20261207"></script>
 </body>
 </html>
