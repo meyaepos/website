@@ -7,8 +7,8 @@
   <meta name="robots" content="noindex, nofollow">
   <title>MEYA 內部管理專區</title>
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="./css/admin.css?v=20261207e">
-  <link rel="stylesheet" href="./css/labels.css?v=20261207e">
+  <link rel="stylesheet" href="./css/admin.css?v=20261207f">
+  <link rel="stylesheet" href="./css/labels.css?v=20261207f">
   <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.min.js"></script>
   <style>
@@ -116,7 +116,7 @@
         </div>
       </div>
 
-      <!-- 主分類 2：會員系統（階段 2-4 正式上線） -->
+      <!-- 主分類 2：會員系統 -->
       <div class="nav-accordion-group" data-nav-group="crm">
         <button type="button" class="nav-accordion-btn" aria-expanded="false">
           <span>👥 會員系統</span>
@@ -136,7 +136,7 @@
         </div>
       </div>
 
-      <!-- 主分類 3：POS 系統 -->
+      <!-- 主分類 3：POS 系統（階段 2-5 正式上線） -->
       <div class="nav-accordion-group" data-nav-group="pos">
         <button type="button" class="nav-accordion-btn" aria-expanded="false">
           <span>🧾 POS 系統</span>
@@ -145,7 +145,6 @@
         <div class="nav-accordion-panel">
           <div class="nav-item" data-tab="tab-pos-retail" data-group-label="POS 系統">
             <span>現場散客 POS 收銀</span>
-            <span class="nav-tag-soon">2-5</span>
           </div>
           <div class="nav-item" data-tab="tab-pos-orders" data-group-label="POS 系統">
             <span>倉庫訂單與警戒確認</span>
@@ -153,7 +152,6 @@
           </div>
           <div class="nav-item" data-tab="tab-pos-direct" data-group-label="POS 系統">
             <span>倉庫直接銷售出貨</span>
-            <span class="nav-tag-soon">2-5</span>
           </div>
           <div class="nav-item" data-tab="tab-pos-hub" data-group-label="POS 系統">
             <span>手機掃碼作業專區</span>
@@ -425,7 +423,7 @@
           </div>
         </section>
 
-        <!-- ==================== 會員系統群組（階段 2-4 正式上線） ==================== -->
+        <!-- ==================== 會員系統群組 ==================== -->
 
         <section id="tab-crm-members" class="tab-panel">
           <div class="card" id="crm-members-root">
@@ -445,57 +443,23 @@
           </div>
         </section>
 
-        <!-- ==================== POS 系統群組（階段 2-5 接入） ==================== -->
+        <!-- ==================== POS 系統群組（階段 2-5 正式上線） ==================== -->
 
         <section id="tab-pos-retail" class="tab-panel">
           <div class="card" id="pos-retail-root">
-            <div class="card-head">
-              <div>
-                <h3>現場散客 POS 快速收銀</h3>
-                <p class="card-desc">不限會員身分，支援 QR Code 連刷入籃、自動轉大寫英數、銷售人員指派、單品／整單折讓，以及現金找零／匯款／刷卡收款。</p>
-              </div>
-            </div>
-            <div class="phase2-placeholder">
-              <strong>模組工作區已就緒（預計階段 2-5 掛載 <code>/js/admin/pos/</code> 與 <code>POS_DB.gs</code>）：</strong>
-              <ul class="phase2-spec-list">
-                <li>下單即時鎖定檢核可用庫存（不可為負數），結帳完成自動扣減實體庫存並寫入銷售單與異動流水帳。</li>
-              </ul>
-            </div>
+            <div class="empty-cell">現場散客 POS 收銀模組初始化中...</div>
           </div>
         </section>
 
         <section id="tab-pos-orders" class="tab-panel">
           <div class="card" id="pos-orders-root">
-            <div class="card-head">
-              <div>
-                <h3>倉庫訂單管理、庫存警戒區與訂單轉銷售</h3>
-                <p class="card-desc">集中處理經銷商送出之訂單與「🚨 庫存不足警戒待確認」單據，確認核銷後一鍵轉正式銷售單並同步整合預扣與實體庫存。</p>
-              </div>
-            </div>
-            <div class="phase2-placeholder">
-              <strong>模組工作區已就緒（預計階段 2-5 掛載 <code>/js/admin/pos/</code>）：</strong>
-              <ul class="phase2-spec-list">
-                <li>頂部置頂顯示庫存不足警戒訂單，方便聯繫官方 LINE 確認數量調整後轉單出貨。</li>
-                <li>訂單轉銷時自動同步核銷預扣數量與實體庫存，絕不重複扣帳或負庫存。</li>
-              </ul>
-            </div>
+            <div class="empty-cell">倉庫訂單與警戒確認模組初始化中...</div>
           </div>
         </section>
 
         <section id="tab-pos-direct" class="tab-panel">
           <div class="card" id="pos-direct-root">
-            <div class="card-head">
-              <div>
-                <h3>倉庫直接銷售（下單即出貨）</h3>
-                <p class="card-desc">適用現場看貨批發或經銷商直接提貨，依公司統編／個人電話帶入等級批價，結帳即直接扣減實體庫存並開立銷售單。</p>
-              </div>
-            </div>
-            <div class="phase2-placeholder">
-              <strong>模組工作區已就緒（預計階段 2-5 掛載 <code>/js/admin/pos/</code>）：</strong>
-              <ul class="phase2-spec-list">
-                <li>支援銷售人員業績歸屬、現金／匯款／刷卡收款與自由折讓調整。</li>
-              </ul>
-            </div>
+            <div class="empty-cell">倉庫直接銷售出貨模組初始化中...</div>
           </div>
         </section>
 
@@ -1222,16 +1186,17 @@
     </div>
   </div>
 
-  <script src="./js/config.js?v=20261207e"></script>
-  <script src="./js/scanner-engine.js?v=20261207e"></script>
-  <script src="./js/admin/admin-core.js?v=20261207e"></script>
-  <script src="./js/admin/admin-products.js?v=20261207e"></script>
-  <script src="./js/admin/admin-media-upload.js?v=20261207e"></script>
-  <script src="./js/admin/admin-excel.js?v=20261207e"></script>
-  <script src="./js/admin/admin-content.js?v=20261207e"></script>
-  <script src="./js/admin/inventory/admin-inventory.js?v=20261207e"></script>
-  <script src="./js/admin/inventory/admin-labels.js?v=20261207e"></script>
-  <script src="./js/admin/crm/admin-crm.js?v=20261207e"></script>
-  <script src="./js/admin/admin-site.js?v=20261207e"></script>
+  <script src="./js/config.js?v=20261207f"></script>
+  <script src="./js/scanner-engine.js?v=20261207f"></script>
+  <script src="./js/admin/admin-core.js?v=20261207f"></script>
+  <script src="./js/admin/admin-products.js?v=20261207f"></script>
+  <script src="./js/admin/admin-media-upload.js?v=20261207f"></script>
+  <script src="./js/admin/admin-excel.js?v=20261207f"></script>
+  <script src="./js/admin/admin-content.js?v=20261207f"></script>
+  <script src="./js/admin/inventory/admin-inventory.js?v=20261207f"></script>
+  <script src="./js/admin/inventory/admin-labels.js?v=20261207f"></script>
+  <script src="./js/admin/crm/admin-crm.js?v=20261207f"></script>
+  <script src="./js/admin/pos/admin-pos.js?v=20261207f"></script>
+  <script src="./js/admin/admin-site.js?v=20261207f"></script>
 </body>
 </html>
