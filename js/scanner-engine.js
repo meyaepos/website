@@ -1,30 +1,82 @@
 /**
- * 共用模組：雙軌掃碼引擎（藍牙 HID 條碼槍背景攔截 ＋ 手機鏡頭 1D/QR 解碼 ＋ 音效震動回饋）
+ * 檔案路徑：/js/scanner-engine.js
+ * 共用模組：純二維碼 (QR Code) 雙軌高速掃碼引擎（2D 掃描器免疫中文輸入法背景攔截 ＋ 手機鏡頭純 QR 加速 ＋ 音效震動回饋）
+ *
+ * 內建第一階段基礎資安防護：
+ * 1. 嚴格輸入消毒：所有掃碼來源（鏡頭 / 2D 掃描器 / 手動輸入）皆經 NFKC 正規化、強制轉大寫純英數與長度上限截斷（64 字元），防範非法字元與腳本注入
+ * 2. 零硬編碼機密與純 DOM 輸出：狀態訊息一律透過 textContent 呈現防 XSS，不含任何 Token、密碼或外部未授權連線
+ * 3. 相機資源安全釋放：頁面關閉或切離時自動釋放鏡頭串流，避免裝置長期佔用
  */
 window.ScannerEngine = {
   html5Scanner: null,
   isCameraRunning: false,
   onScanCallback: null,
 
-  // 藍牙條碼槍高速輸入緩衝區
+  // 2D 藍牙 / USB 固定式掃描器高速輸入緩衝區
   hidBuffer: '',
   hidLastKeyTime: 0,
   hidBound: false,
+  HID_MAX_INTERVAL_MS: 110,
 
-  // 防止同一張條碼在 1.5 秒內被鏡頭重複連掃
+  // 防止同一張 QR Code 在 1.5 秒內被鏡頭重複連掃
   lastScannedCode: '',
   lastScannedTime: 0,
   COOLDOWN_MS: 1500,
+  MAX_CODE_LEN: 64,
+
+  // 單例音效核心（避免連續撿貨超過 6 次後被瀏覽器靜音）
+  audioCtx: null,
 
   /**
-   * 綁定掃碼回呼函式，並啟動藍牙條碼槍背景監聽
+   * 綁定掃碼回呼函式，並啟動 2D 掃描器背景監聽（自動免疫中文輸入法）
    */
   init: function(callback) {
     this.onScanCallback = callback;
     if (!this.hidBound) {
       this._bindBluetoothHidListener();
+      this._bindPageLifecycleCleanup();
       this.hidBound = true;
     }
+  },
+
+  /**
+   * 統一掃碼正規化：全形轉半形 (NFKC) ➔ 強制大寫 ➔ 僅保留英文 A-Z、數字 0-9 與連字號 -
+   */
+  normalizeCode: function(rawText) {
+    let s = String(rawText === null || rawText === undefined ? '' : rawText);
+    if (typeof s.normalize === 'function') s = s.normalize('NFKC');
+    const clean = s.toUpperCase().replace(/[^A-Z0-9\-]/g, '').trim();
+    return clean.slice(0, this.MAX_CODE_LEN);
+  },
+
+  /**
+   * 實體鍵位解譯：直接從 KeyboardEvent.code 還原英數字元，無視作業系統是否停在注音／中文輸入法
+   */
+  extractPhysicalKeyChar: function(e) {
+    if (!e) return '';
+    const code = String(e.code || '');
+
+    const keyMatch = code.match(/^Key([A-Z])$/);
+    if (keyMatch) return keyMatch[1];
+
+    const digitMatch = code.match(/^Digit([0-9])$/);
+    if (digitMatch) return digitMatch[1];
+
+    const numpadMatch = code.match(/^Numpad([0-9])$/);
+    if (numpadMatch) return numpadMatch[1];
+
+    if (code === 'Minus' || code === 'NumpadSubtract') return '-';
+
+    // 行動裝置部分虛擬鍵盤或舊式藍牙槍可能未填 e.code，回退至 e.key 並消毒
+    if (e.key && e.key.length === 1 && !e.isComposing) {
+      return this.normalizeCode(e.key);
+    }
+    return '';
+  },
+
+  _isEnterEvent: function(e) {
+    if (!e) return false;
+    return e.key === 'Enter' || e.code === 'Enter' || e.code === 'NumpadEnter';
   },
 
   /**
@@ -36,44 +88,118 @@ window.ScannerEngine = {
   },
 
   /**
-   * 藍牙條碼槍監聽：偵測極短間隔連續輸入 + Enter，店員免點輸入框即可連續刷條碼
+   * 2D 掃描器背景監聽（店員免點輸入框即可連續刷 QR Code，且不受中文輸入法干擾）
    */
   _bindBluetoothHidListener: function() {
     document.addEventListener('keydown', e => {
       const tag = (e.target && e.target.tagName) ? e.target.tagName.toUpperCase() : '';
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
 
       const now = Date.now();
-      if (now - this.hidLastKeyTime > 80) {
+      if (now - this.hidLastKeyTime > this.HID_MAX_INTERVAL_MS) {
         this.hidBuffer = '';
       }
       this.hidLastKeyTime = now;
 
-      if (e.key === 'Enter') {
-        const code = this.hidBuffer.trim();
+      if (this._isEnterEvent(e)) {
+        const code = this.normalizeCode(this.hidBuffer);
         this.hidBuffer = '';
-        if (code.length >= 3) {
+        if (code.length >= 2) {
           e.preventDefault();
           this._emitCode(code, 'bluetooth');
         }
         return;
       }
 
-      if (e.key && e.key.length === 1) {
-        this.hidBuffer += e.key;
+      const ch = this.extractPhysicalKeyChar(e);
+      if (ch) {
+        this.hidBuffer = (this.hidBuffer + ch).slice(0, this.MAX_CODE_LEN);
       }
     });
   },
 
   /**
-   * 啟動手機後鏡頭掃碼（同時支援 Code 128、Code 39、EAN-13 一維條碼與 QR Code）
+   * 為指定的掃碼輸入框掛載「自動轉大寫英數 ＋ 2D 掃描器防中文輸入法干擾」能力
+   * 適用：手機作業區手動／刷槍輸入框、POS 收銀掃碼欄、盤點掃碼欄
+   */
+  attachScannerInput: function(inputEl, onSubmitCallback) {
+    if (!inputEl || inputEl.dataset.scannerInputBound === '1') return;
+    inputEl.dataset.scannerInputBound = '1';
+
+    let burstBuffer = '';
+    let lastTime = 0;
+    let fastStreak = 0;
+
+    inputEl.addEventListener('keydown', e => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      const now = Date.now();
+      const delta = now - lastTime;
+      lastTime = now;
+
+      if (this._isEnterEvent(e)) {
+        // 若偵測為高速掃描器連發（即便停在中文輸入法組字中），優先採用實體鍵位解譯的純英數碼
+        const candidate = (fastStreak >= 2 && burstBuffer.length >= 2)
+          ? this.normalizeCode(burstBuffer)
+          : this.normalizeCode(inputEl.value);
+
+        burstBuffer = '';
+        fastStreak = 0;
+
+        if (candidate) {
+          e.preventDefault();
+          inputEl.value = candidate;
+          if (typeof onSubmitCallback === 'function') {
+            onSubmitCallback(candidate, 'manual');
+          } else {
+            this.submitManualCode(candidate);
+          }
+        }
+        return;
+      }
+
+      if (delta > this.HID_MAX_INTERVAL_MS) {
+        burstBuffer = '';
+        fastStreak = 0;
+      }
+
+      const ch = this.extractPhysicalKeyChar(e);
+      if (ch) {
+        if (delta <= this.HID_MAX_INTERVAL_MS) fastStreak++;
+        burstBuffer = (burstBuffer + ch).slice(0, this.MAX_CODE_LEN);
+      }
+    });
+
+    // 非組字狀態下即時自動轉大寫純英數，人員手打也不會打進空白或小寫
+    inputEl.addEventListener('input', e => {
+      if (e.isComposing) return;
+      const normalized = this.normalizeCode(inputEl.value);
+      if (inputEl.value !== normalized) {
+        inputEl.value = normalized;
+      }
+    });
+
+    inputEl.addEventListener('compositionend', () => {
+      const normalized = this.normalizeCode(inputEl.value);
+      inputEl.value = normalized;
+    });
+  },
+
+  _bindPageLifecycleCleanup: function() {
+    window.addEventListener('pagehide', () => {
+      if (this.isCameraRunning) this.stopCamera();
+    });
+  },
+
+  /**
+   * 啟動手機後置鏡頭（專注純 QR Code 高速對焦 ＋ 原生硬體加速）
    */
   startCamera: async function(containerId, statusElId) {
     if (this.isCameraRunning) return true;
     const statusEl = statusElId ? document.getElementById(statusElId) : null;
 
     if (typeof Html5Qrcode === 'undefined') {
-      if (statusEl) statusEl.textContent = '❌ 掃碼套件尚未載入，請確認網路連線。';
+      if (statusEl) statusEl.textContent = '❌ QR 掃碼套件尚未載入，請確認網路連線。';
       return false;
     }
 
@@ -85,35 +211,43 @@ window.ScannerEngine = {
     }
 
     try {
-      if (statusEl) statusEl.textContent = '⏳ 正在開啟後置鏡頭...';
-      this.html5Scanner = new Html5Qrcode(containerId);
+      if (statusEl) statusEl.textContent = '⏳ 正在啟動純 QR 高速鏡頭...';
 
-      const formats = (typeof Html5QrcodeSupportedFormats !== 'undefined')
-        ? [
-            Html5QrcodeSupportedFormats.CODE_128,
-            Html5QrcodeSupportedFormats.CODE_39,
-            Html5QrcodeSupportedFormats.EAN_13,
-            Html5QrcodeSupportedFormats.EAN_8,
-            Html5QrcodeSupportedFormats.QR_CODE
-          ]
-        : undefined;
+      // 在建構子鎖定純 QR_CODE 與原生 BarcodeDetector，掃描幀率與準確率遠高於多格式混掃
+      const ctorConfig = {
+        verbose: false,
+        experimentalFeatures: { useBarCodeDetectorIfSupported: true }
+      };
+      if (typeof Html5QrcodeSupportedFormats !== 'undefined') {
+        ctorConfig.formatsToSupport = [Html5QrcodeSupportedFormats.QR_CODE];
+      }
+
+      this.html5Scanner = new Html5Qrcode(containerId, ctorConfig);
+
+      const scanConfig = {
+        fps: 15,
+        aspectRatio: 1.0,
+        qrbox: (viewfinderWidth, viewfinderHeight) => {
+          const minEdge = Math.min(viewfinderWidth, viewfinderHeight);
+          const boxSize = Math.max(170, Math.min(280, Math.floor(minEdge * 0.72)));
+          return { width: boxSize, height: boxSize };
+        }
+      };
 
       await this.html5Scanner.start(
         { facingMode: 'environment' },
-        {
-          fps: 12,
-          qrbox: { width: 260, height: 110 },
-          aspectRatio: 1.5,
-          formatsToSupport: formats
-        },
+        scanConfig,
         decodedText => {
-          this._emitCode(String(decodedText || '').trim(), 'camera');
+          const clean = this.normalizeCode(decodedText);
+          if (clean) this._emitCode(clean, 'camera');
         },
         () => {}
       );
 
       this.isCameraRunning = true;
-      if (statusEl) statusEl.textContent = '🟢 鏡頭已就緒（請將條碼對準框線，亦可直接刷藍牙條碼槍）';
+      if (statusEl) {
+        statusEl.textContent = '🟢 純 QR 鏡頭已就緒（自動轉大寫英數・對準貼紙二維碼即可秒讀）';
+      }
       return true;
     } catch (err) {
       this.isCameraRunning = false;
@@ -139,7 +273,7 @@ window.ScannerEngine = {
     }
 
     if (/NotFoundError|DevicesNotFound/i.test(raw)) {
-      return '❌ 偵測不到可用相機鏡頭，請改用藍牙條碼槍或手動輸入。';
+      return '❌ 偵測不到可用相機鏡頭，請改用 2D 掃描器或手動輸入。';
     }
 
     if (/NotReadableError|TrackStartError/i.test(raw)) {
@@ -161,33 +295,48 @@ window.ScannerEngine = {
     this.isCameraRunning = false;
     this.html5Scanner = null;
     const statusEl = statusElId ? document.getElementById(statusElId) : null;
-    if (statusEl) statusEl.textContent = '📷 鏡頭已關閉（藍牙條碼槍仍持續待命中）';
+    if (statusEl) statusEl.textContent = '🔵 鏡頭已關閉（2D 掃描器仍持續待命・自動轉大寫英數）';
   },
 
   /**
-   * 手動輸入送出條碼
+   * 手動輸入送出商品編號（同步自動轉大寫英數）
    */
   submitManualCode: function(code) {
-    const clean = String(code || '').trim();
+    const clean = this.normalizeCode(code);
     if (!clean) return;
     this._emitCode(clean, 'manual');
   },
 
   _emitCode: function(code, source) {
+    const clean = this.normalizeCode(code);
+    if (!clean) return;
+
     const now = Date.now();
-    if (source === 'camera' && code === this.lastScannedCode && (now - this.lastScannedTime) < this.COOLDOWN_MS) {
+    if (source === 'camera' && clean === this.lastScannedCode && (now - this.lastScannedTime) < this.COOLDOWN_MS) {
       return;
     }
-    this.lastScannedCode = code;
+    this.lastScannedCode = clean;
     this.lastScannedTime = now;
 
     if (typeof this.onScanCallback === 'function') {
-      this.onScanCallback(code, source);
+      this.onScanCallback(clean, source);
     }
   },
 
+  _getAudioContext: function() {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return null;
+    if (!this.audioCtx || this.audioCtx.state === 'closed') {
+      this.audioCtx = new AudioCtx();
+    }
+    if (this.audioCtx.state === 'suspended') {
+      this.audioCtx.resume().catch(() => {});
+    }
+    return this.audioCtx;
+  },
+
   /**
-   * 現場作業音效與震動回饋（無需外部音檔，純 WebAudio 合成）
+   * 現場作業音效與震動回饋（無需外部音檔，純 WebAudio 單例合成）
    * @param {'ok'|'error'|'complete'} type
    */
   feedback: function(type) {
@@ -200,9 +349,8 @@ window.ScannerEngine = {
     } catch (_) {}
 
     try {
-      const AudioCtx = window.AudioContext || window.webkitAudioContext;
-      if (!AudioCtx) return;
-      const ctx = new AudioCtx();
+      const ctx = this._getAudioContext();
+      if (!ctx) return;
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
       osc.connect(gain);
