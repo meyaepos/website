@@ -1,5 +1,5 @@
 /**
- * is Meya 獨立「所有商品」目錄引擎（模組化瘦身版 ＋ 舊快取自癒補載）
+ * is Meya 獨立「所有商品」目錄引擎（單一主分類對標 ＋ 輕奢銀耀 ≥2,000 動態虛擬館 ＋ 品牌授權IP商品 ＋ 舊快取自癒補載）
  * 相依模組：./js/site-common.js (window.MeyaSite)
  * 內建第一階段基礎資安防護：
  * 1. 全程採用純 DOM (createElement + textContent) 渲染動態商品、分類與錯誤提示，杜絕 XSS
@@ -9,16 +9,21 @@
 (function() {
   const PAGE_SIZE = 48;
   const AUTO_NEW_MIN_COUNT = 48;
-  const COMMON_SCRIPT_SRC = './js/site-common.js?v=20261206d';
+  const COMMON_SCRIPT_SRC = './js/site-common.js?v=20261207';
+
+  const IP_CATEGORY_NAME = '品牌授權IP商品';
+  const LEGACY_IP_CATEGORY_NAME = 'Wiggle Wiggle';
+  const LUXURY_VIRTUAL_NAME = '輕奢銀耀系列';
+  const LUXURY_MIN_PRICE = 2000;
 
   const DEFAULT_CATEGORY_TREE = [
     { name: '新品專區 NEW IN', type: 'AUTO_NEW', sortOrder: 10, children: [] },
-    { name: 'Wiggle Wiggle', type: 'NORMAL', sortOrder: 20, children: [] },
+    { name: IP_CATEGORY_NAME, type: 'NORMAL', sortOrder: 20, children: [] },
     {
       name: '飾品 JEWELRY',
       type: 'NORMAL',
       sortOrder: 30,
-      children: ['日常配飾／戒指', '日常配飾／耳環', '日常配飾／項鍊', '日常配飾／手環 手鍊', '輕奢銀耀系列']
+      children: ['日常配飾／戒指', '日常配飾／耳環', '日常配飾／項鍊', '日常配飾／手環 手鍊', LUXURY_VIRTUAL_NAME]
     },
     {
       name: '髮飾 HAIR ACCESSORIES',
@@ -98,7 +103,7 @@
     }
   }
 
-  // ================= 1. 時間解析與多屬性分類正規化 =================
+  // ================= 1. 時間解析、分類正規化與動態虛擬館規則 =================
 
   function parseDateTimeMs(rawStr) {
     const s = String(rawStr || '').trim();
@@ -131,14 +136,59 @@
     return now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0');
   }
 
+  function normalizeMainName(rawName) {
+    const name = String(rawName || '').trim();
+    if (name.toLowerCase() === LEGACY_IP_CATEGORY_NAME.toLowerCase()) {
+      return IP_CATEGORY_NAME;
+    }
+    return name;
+  }
+
+  /**
+   * 統一整理左側分類樹：自動把舊名 Wiggle Wiggle 轉為「品牌授權IP商品」，
+   * 並確保「輕奢銀耀系列」以動態定價 ≥ 2,000 虛擬館呈現（不佔用商品主分類）
+   */
+  function normalizeCategoryTree(rawTree) {
+    const source = (Array.isArray(rawTree) && rawTree.length > 0) ? rawTree : DEFAULT_CATEGORY_TREE;
+    const normalized = [];
+    const seenGroups = new Set();
+
+    source.forEach(g => {
+      if (!g || !g.name) return;
+      const cleanName = normalizeMainName(g.name);
+      if (seenGroups.has(cleanName)) return;
+      seenGroups.add(cleanName);
+
+      const children = Array.isArray(g.children)
+        ? g.children.map(c => String(c || '').trim()).filter(Boolean)
+        : [];
+
+      // 確保「飾品 JEWELRY」下保留「輕奢銀耀系列」動態入口（即使底層已移除靜態分類寫入）
+      if (cleanName === '飾品 JEWELRY' && !children.includes(LUXURY_VIRTUAL_NAME)) {
+        children.push(LUXURY_VIRTUAL_NAME);
+      }
+
+      normalized.push({
+        name: cleanName,
+        type: cleanName === LUXURY_VIRTUAL_NAME ? 'AUTO_PRICE_2000' : (g.type || 'NORMAL'),
+        sortOrder: Number(g.sortOrder) || 100,
+        children: children
+      });
+    });
+
+    return normalized;
+  }
+
   function extractProductCategoryPairs(p) {
     const list = [];
     const seen = new Set();
 
     const pushPair = (mRaw, sRaw) => {
-      const main = String(mRaw || '').trim();
+      const main = normalizeMainName(mRaw);
       const sub = String(sRaw || '').trim();
       if (!main && !sub) return;
+      // 忽略舊資料曾手動寫入的「輕奢銀耀系列」，統一改由定價 >= 2,000 動態判定
+      if (sub === LUXURY_VIRTUAL_NAME) return;
       const key = main + '||' + sub;
       if (!seen.has(key)) {
         seen.add(key);
@@ -195,15 +245,24 @@
     };
   }
 
+  function isLuxuryPriceProduct(product) {
+    return getSite().parseValidPrice(product.price) >= LUXURY_MIN_PRICE;
+  }
+
   function productMatchesMainCategory(product, mainName) {
-    return Array.isArray(product._categories) && product._categories.some(c => c.main === mainName);
+    const target = normalizeMainName(mainName);
+    return Array.isArray(product._categories) && product._categories.some(c => c.main === target);
   }
 
   function productMatchesSubCategory(product, mainName, subName) {
-    return Array.isArray(product._categories) && product._categories.some(c => c.main === mainName && c.sub === subName);
+    if (subName === LUXURY_VIRTUAL_NAME) {
+      return isLuxuryPriceProduct(product);
+    }
+    const target = normalizeMainName(mainName);
+    return Array.isArray(product._categories) && product._categories.some(c => c.main === target && c.sub === subName);
   }
 
-  // ================= 2. 排序與自動新品專區（當月新品 ＋ 補滿 48 件） =================
+  // ================= 2. 排序與自動專區（新品滿 48 件 ＋ 輕奢銀耀 ≥ 2,000） =================
 
   function compareByNewest(a, b) {
     if (b._pubMs !== a._pubMs) return b._pubMs - a._pubMs;
@@ -228,10 +287,16 @@
 
   function countProductsInGroup(group) {
     if (group.type === 'AUTO_NEW') return getAutoNewProducts().length;
+    if (group.type === 'AUTO_PRICE_2000' || group.name === LUXURY_VIRTUAL_NAME) {
+      return allPublishedProducts.filter(isLuxuryPriceProduct).length;
+    }
     return allPublishedProducts.filter(p => productMatchesMainCategory(p, group.name)).length;
   }
 
   function countProductsInChild(parentName, childName) {
+    if (childName === LUXURY_VIRTUAL_NAME) {
+      return allPublishedProducts.filter(isLuxuryPriceProduct).length;
+    }
     return allPublishedProducts.filter(p => productMatchesSubCategory(p, parentName, childName)).length;
   }
 
@@ -321,7 +386,7 @@
           );
           cBtn.addEventListener('click', () => {
             activeParentCat = group.name;
-            activeParentType = group.type || 'NORMAL';
+            activeParentType = childName === LUXURY_VIRTUAL_NAME ? 'AUTO_PRICE_2000' : (group.type || 'NORMAL');
             activeChildCat = childName;
             expandedParentSet.add(group.name);
             onCategorySelected();
@@ -370,6 +435,8 @@
       pool = allPublishedProducts.slice();
     } else if (activeParentType === 'AUTO_NEW') {
       pool = getAutoNewProducts();
+    } else if (activeParentType === 'AUTO_PRICE_2000' || activeChildCat === LUXURY_VIRTUAL_NAME) {
+      pool = allPublishedProducts.filter(isLuxuryPriceProduct);
     } else {
       pool = allPublishedProducts.filter(p => {
         if (activeChildCat) return productMatchesSubCategory(p, activeParentCat, activeChildCat);
@@ -416,7 +483,12 @@
         summaryEl.textContent = '共 0 件商品';
       } else {
         const endNo = Math.min(totalItems, startIdx + PAGE_SIZE);
-        const extraNote = activeParentType === 'AUTO_NEW' ? '（優先當月新品・自動補滿最新 48 項）' : '';
+        let extraNote = '';
+        if (activeParentType === 'AUTO_NEW') {
+          extraNote = '（優先當月新品・自動補滿最新 48 項）';
+        } else if (activeParentType === 'AUTO_PRICE_2000' || activeChildCat === LUXURY_VIRTUAL_NAME) {
+          extraNote = `（自動精選 NT$ ${LUXURY_MIN_PRICE.toLocaleString()} 以上款式）`;
+        }
         summaryEl.textContent = `顯示第 ${startIdx + 1}–${endNo} 件，共 ${totalItems} 件商品${extraNote}`;
       }
     }
@@ -551,9 +623,7 @@
       Site.MarqueeRunner.startFromList(announcements);
     }
 
-    const incomingCats = (Array.isArray(data.categories) && data.categories.length > 0)
-      ? data.categories
-      : DEFAULT_CATEGORY_TREE;
+    const incomingCats = normalizeCategoryTree(data.categories);
     const products = Array.isArray(data.products) ? data.products : [];
     const catalogKey = JSON.stringify({ c: incomingCats, p: products });
 
