@@ -1,14 +1,15 @@
 /**
- * 模組 1：管理員專區核心中樞（極速單趟登入 ＋ 非阻塞背景掃描 ＋ 全域大小寫通用對標 ＋ 第一階段基礎資安加固版）
+ * 模組 1：管理員專區核心中樞（五大折疊選單路由 ＋ 模組事件掛載 ＋ 極速單趟登入 ＋ 第一階段基礎資安加固版）
  * 防護：
  * 1. 所有受保護 API 全面走 POST JSON Body，杜絕 Session Token 暴露於 URL Query String
  * 2. 登入時由後端單趟驗證並核發 Session 與儀表板資料，登出時主動向後端撤銷憑證並清空前端記憶體
- * 3. 強化 escapeHtml（含單雙引號）與圖片 https:// 協定白名單檢查，所有異常提示皆用 textContent 安全輸出
+ * 3. 強化 escapeHtml（含單雙引號）與圖片 https:// 協定白名單檢查，所有動態文字採 textContent 安全輸出
  */
 window.CORE_PRODUCT_KEYS = ['id', 'name', 'price', '條碼', '庫存數量', '商品狀態', '更新時間'];
 
 window.AdminState = {
   authPolicy: { mode: 'STRICT_SESSION', requirePin: true },
+  activeTabId: 'tab-products',
   categories: [],
   categoryRules: [],
   seoTags: [],
@@ -24,6 +25,8 @@ window.AdminState = {
 };
 
 window.AdminCore = {
+  _tabListeners: {},
+
   init: async function() {
     this.bindCoreEvents();
 
@@ -37,19 +40,74 @@ window.AdminCore = {
     await this.initAuth();
   },
 
+  /**
+   * 提供第二階段各子資料夾模組（crm / pos / inventory / reports）註冊分頁切換監聽器
+   */
+  onTabActivated: function(tabId, callback) {
+    if (!tabId || typeof callback !== 'function') return;
+    if (!this._tabListeners[tabId]) this._tabListeners[tabId] = [];
+    this._tabListeners[tabId].push(callback);
+  },
+
+  _emitTabActivated: function(tabId) {
+    const list = this._tabListeners[tabId] || [];
+    list.forEach(fn => {
+      try { fn(tabId); } catch (err) { console.error('[AdminCore] 分頁模組回呼錯誤:', err); }
+    });
+  },
+
+  activateTab: function(tabId) {
+    const targetItem = document.querySelector(`.nav-item[data-tab="${tabId}"]`);
+    const targetPanel = document.getElementById(tabId);
+    if (!targetItem || !targetPanel) return;
+
+    document.querySelectorAll('.nav-item').forEach(n => n.classList.remove('active'));
+    document.querySelectorAll('.tab-panel').forEach(p => p.classList.remove('active'));
+
+    targetItem.classList.add('active');
+    targetPanel.classList.add('active');
+    AdminState.activeTabId = tabId;
+
+    // 確保所屬主分類群組自動展開
+    const parentGroup = targetItem.closest('.nav-accordion-group');
+    if (parentGroup) {
+      parentGroup.classList.add('open');
+      const gBtn = parentGroup.querySelector('.nav-accordion-btn');
+      if (gBtn) gBtn.setAttribute('aria-expanded', 'true');
+    }
+
+    const groupLabel = (targetItem.getAttribute('data-group-label') || '').trim();
+    const spanEl = targetItem.querySelector('span');
+    const itemLabel = spanEl ? spanEl.textContent.trim() : '';
+    const titleEl = document.getElementById('topbar-title');
+    if (titleEl) {
+      titleEl.textContent = groupLabel ? `${groupLabel} ／ ${itemLabel}` : itemLabel;
+    }
+
+    this._emitTabActivated(tabId);
+  },
+
   bindCoreEvents: function() {
     document.getElementById('login-form').addEventListener('submit', e => {
       e.preventDefault();
       this.executeLogin();
     });
 
-    document.querySelectorAll('.nav-item').forEach(item => {
+    // 五大主分類折疊開合控制
+    document.querySelectorAll('.nav-accordion-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const group = btn.closest('.nav-accordion-group');
+        if (!group) return;
+        const isOpen = group.classList.toggle('open');
+        btn.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
+      });
+    });
+
+    // 子分頁切換
+    document.querySelectorAll('.nav-item[data-tab]').forEach(item => {
       item.addEventListener('click', () => {
-        document.querySelectorAll('.nav-item').forEach(n => n.classList.remove('active'));
-        document.querySelectorAll('.tab-panel').forEach(p => p.classList.remove('active'));
-        item.classList.add('active');
-        document.getElementById(item.getAttribute('data-tab')).classList.add('active');
-        document.getElementById('topbar-title').textContent = item.querySelector('span').textContent;
+        const tabId = item.getAttribute('data-tab');
+        if (tabId) this.activateTab(tabId);
       });
     });
 
@@ -364,9 +422,6 @@ window.AdminCore = {
     }
   },
 
-  /**
-   * 非阻塞背景掃描雲端原檔資料夾（受後端 Auth.assertAuthorized 保護）
-   */
   triggerBackgroundRawFolderScan: async function(forceRefresh) {
     if (AdminState.rawFoldersScanning || !this.getSessionToken()) return;
 
