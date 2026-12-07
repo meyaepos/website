@@ -7,12 +7,12 @@
   <meta name="robots" content="noindex, nofollow">
   <title>MEYA 內部管理專區</title>
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="./css/admin.css?v=20261207f">
-  <link rel="stylesheet" href="./css/labels.css?v=20261207f">
+  <link rel="stylesheet" href="./css/admin.css?v=20261208">
+  <link rel="stylesheet" href="./css/labels.css?v=20261208">
   <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.min.js"></script>
   <style>
-    /* 第二階段：五大主分類折疊側邊欄與新模組骨架樣式（相容既有 admin.css 配色） */
+    /* 第二階段：五大主分類折疊側邊欄與新模組骨架樣式 */
     .sidebar { overflow-y: auto; }
     .nav-accordion-group { margin: 4px 0; border-bottom: 1px solid rgba(148, 163, 184, 0.14); padding-bottom: 4px; }
     .nav-accordion-btn {
@@ -136,7 +136,7 @@
         </div>
       </div>
 
-      <!-- 主分類 3：POS 系統（階段 2-5 正式上線） -->
+      <!-- 主分類 3：POS 系統 -->
       <div class="nav-accordion-group" data-nav-group="pos">
         <button type="button" class="nav-accordion-btn" aria-expanded="false">
           <span>🧾 POS 系統</span>
@@ -202,13 +202,11 @@
     </aside>
 
     <div class="main-wrap">
+      <!-- 極簡頂部列：僅保留當前路徑標題、登入人員身份與登出按鍵 -->
       <header class="topbar">
         <div class="topbar-title" id="topbar-title">形象網站 ／ 商品主檔與官網上架</div>
         <div class="topbar-tools">
           <span id="admin-identity-badge" class="pill pill-ok" style="display:none;"></span>
-          <a href="./index.html" target="_blank" rel="noopener noreferrer" class="btn btn-outline">預覽形象網站</a>
-          <button id="btn-rescan-drive" class="btn btn-outline" title="於背景強制重掃雲端原檔資料夾，更新有原圖待上架清單">🔄 重掃雲端原圖</button>
-          <button id="btn-reload" class="btn btn-primary">重新同步資料</button>
           <button id="btn-logout" class="btn btn-outline">🚪 登出鎖定</button>
         </div>
       </header>
@@ -260,7 +258,10 @@
                   <option value="UNSET">尚未設定前台分類</option>
                 </select>
               </div>
-              <div class="toolbar-group" style="gap:8px;">
+              <div class="toolbar-group" style="gap:8px; flex-wrap:wrap;">
+                <a href="./index.html" target="_blank" rel="noopener noreferrer" class="btn btn-outline">預覽形象網站</a>
+                <button id="btn-rescan-drive" class="btn btn-outline" title="於背景強制重掃雲端原檔資料夾，更新有原圖待上架清單">🔄 重掃雲端原圖</button>
+                <button id="btn-reload" class="btn btn-outline">🔄 重新同步資料</button>
                 <button id="btn-auto-classify-unset" class="btn btn-outline" title="僅針對網站呈現庫中尚未分類之商品依品名自動判定單一主分類（絕不覆蓋已設分類）">✨ 自動補齊未分類</button>
                 <button id="btn-create-product" class="btn btn-success">＋ 新增商品至主檔</button>
               </div>
@@ -298,7 +299,7 @@
               </div>
               <div class="toolbar-group" style="gap:8px;">
                 <input type="text" id="article-search" class="input-ctrl" placeholder="搜尋標題、分類、網址或 #標籤...">
-                <button type="button" id="btn-trigger-seo-rebuild" class="btn btn-outline" title="平時儲存文章時系統即自動重編；若曾直接手動編輯試算表，可按此立即更新公開靜態頁">🚀 手動重編 SEO 頁</button>
+                <button type="button" id="btn-trigger-seo-rebuild" class="btn btn-outline">🚀 手動重編 SEO 頁</button>
                 <button type="button" id="btn-create-article" class="btn btn-success">＋ 新增知識文章</button>
               </div>
             </div>
@@ -332,7 +333,7 @@
               </div>
               <div class="toolbar-group" style="gap:8px;">
                 <input type="text" id="faq-search" class="input-ctrl" placeholder="搜尋問題、回答、分類或 #標籤...">
-                <button type="button" id="btn-trigger-seo-rebuild-faq" class="btn btn-outline" title="平時儲存 Q&A 時系統即自動重編；若曾直接手動編輯試算表，可按此立即更新公開靜態頁">🚀 手動重編 SEO 頁</button>
+                <button type="button" id="btn-trigger-seo-rebuild-faq" class="btn btn-outline">🚀 手動重編 SEO 頁</button>
                 <button type="button" id="btn-create-faq" class="btn btn-success">＋ 新增 Q&amp;A</button>
               </div>
             </div>
@@ -443,7 +444,7 @@
           </div>
         </section>
 
-        <!-- ==================== POS 系統群組（階段 2-5 正式上線） ==================== -->
+        <!-- ==================== POS 系統群組 ==================== -->
 
         <section id="tab-pos-retail" class="tab-panel">
           <div class="card" id="pos-retail-root">
@@ -481,10 +482,10 @@
               </div>
               <div class="portal-card">
                 <div>
-                  <h4>🛡️ 官方 LINE 多分組權限鎖定（待接入）</h4>
-                  <p>已於 <code>DB_CRM</code> 預建「<code>權限管理</code>」多分組表，待官方 LINE LIFF 資訊齊備後即可開啟人員驗證鎖定。</p>
+                  <h4>🛡️ 官方 LINE LIFF 自動驗證綁定（已預留 LIFF_UID 欄位）</h4>
+                  <p>顧客開啟 LIFF 時自動抓取 <code>LIFF_UID</code>，以<strong>統一編號</strong>或<strong>電話</strong>對標原經銷會員底檔或轉入新申請。</p>
                 </div>
-                <button type="button" class="btn btn-outline" disabled>認證插槽已就緒</button>
+                <button type="button" class="btn btn-outline" disabled>LIFF_UID 欄位已就緒</button>
               </div>
             </div>
           </div>
@@ -736,42 +737,17 @@
           </div>
         </section>
 
-        <!-- ==================== 報表系統群組（階段 2-6 接入） ==================== -->
+        <!-- ==================== 報表系統群組（階段 2-6B 接入） ==================== -->
 
         <section id="tab-rpt-boss" class="tab-panel">
           <div class="card" id="rpt-boss-root">
-            <div class="card-head">
-              <div>
-                <h3>老闆業績戰情室（支援高解析圖片報表自動下載）</h3>
-                <p class="card-desc">涵蓋當日／當週／當月／自訂區間之業績金額圓餅圖、5 價位帶銷售數量柱狀圖、即時類別庫存總數與一鍵 PNG 圖片報表輸出。</p>
-              </div>
-            </div>
-            <div class="phase2-placeholder">
-              <strong>模組工作區已就緒（預計階段 2-6 掛載 <code>/js/admin/reports/</code> 與 <code>ReportEngine.gs</code>）：</strong>
-              <ul class="phase2-spec-list">
-                <li>業績金額圓餅圖（依單一主類別呈現，完全不重複計算）。</li>
-                <li>項目銷售數量堆疊柱狀圖（1,000 以下／1,001–1,499／1,500–1,999／2,000–2,999／3,000 以上）。</li>
-                <li>即時各類別商品總數與補貨水位總覽 ＋ 一鍵輸出高解析 PNG 圖片報表下載。</li>
-              </ul>
-            </div>
+            <div class="empty-cell">老闆業績戰情室模組載入中...</div>
           </div>
         </section>
 
         <section id="tab-rpt-archive" class="tab-panel">
           <div class="card" id="rpt-archive-root">
-            <div class="card-head">
-              <div>
-                <h3>6 個月歷史冷資料歸檔與會計查帳中心</h3>
-                <p class="card-desc">每月自動將超過 6 個月之已結案訂單、銷售單與庫存流水搬移至獨立隔離歸檔資料夾，保持活躍庫常年秒開並提供跨月會計查詢。</p>
-              </div>
-            </div>
-            <div class="phase2-placeholder">
-              <strong>模組工作區已就緒（預計階段 2-6 掛載 <code>/js/admin/reports/</code> 與 <code>ArchiveEngine.gs</code>）：</strong>
-              <ul class="phase2-spec-list">
-                <li>支援依年份／月份跨檔檢索超過 6 個月之歷史銷售與對帳資料並匯出 CSV。</li>
-                <li>提供主管／項目負責人角色權限白名單擴充插槽。</li>
-              </ul>
-            </div>
+            <div class="empty-cell">6 個月歷史歸檔與會計查帳模組載入中...</div>
           </div>
         </section>
       </main>
@@ -1186,17 +1162,18 @@
     </div>
   </div>
 
-  <script src="./js/config.js?v=20261207f"></script>
-  <script src="./js/scanner-engine.js?v=20261207f"></script>
-  <script src="./js/admin/admin-core.js?v=20261207f"></script>
-  <script src="./js/admin/admin-products.js?v=20261207f"></script>
-  <script src="./js/admin/admin-media-upload.js?v=20261207f"></script>
-  <script src="./js/admin/admin-excel.js?v=20261207f"></script>
-  <script src="./js/admin/admin-content.js?v=20261207f"></script>
-  <script src="./js/admin/inventory/admin-inventory.js?v=20261207f"></script>
-  <script src="./js/admin/inventory/admin-labels.js?v=20261207f"></script>
-  <script src="./js/admin/crm/admin-crm.js?v=20261207f"></script>
-  <script src="./js/admin/pos/admin-pos.js?v=20261207f"></script>
-  <script src="./js/admin/admin-site.js?v=20261207f"></script>
+  <script src="./js/config.js?v=20261208"></script>
+  <script src="./js/scanner-engine.js?v=20261208"></script>
+  <script src="./js/admin/admin-core.js?v=20261208"></script>
+  <script src="./js/admin/admin-products.js?v=20261208"></script>
+  <script src="./js/admin/admin-media-upload.js?v=20261208"></script>
+  <script src="./js/admin/admin-excel.js?v=20261208"></script>
+  <script src="./js/admin/admin-content.js?v=20261208"></script>
+  <script src="./js/admin/inventory/admin-inventory.js?v=20261208"></script>
+  <script src="./js/admin/inventory/admin-labels.js?v=20261208"></script>
+  <script src="./js/admin/crm/admin-crm.js?v=20261208"></script>
+  <script src="./js/admin/crm/admin-crm-modals.js?v=20261208"></script>
+  <script src="./js/admin/pos/admin-pos.js?v=20261208"></script>
+  <script src="./js/admin/admin-site.js?v=20261208"></script>
 </body>
 </html>
