@@ -1,23 +1,29 @@
 /**
- * 模組 2：進銷存商品主檔管理、官網多屬性分類定位、零拷貝圖庫選圖排序、安全一鍵自動歸檔上架引擎
- * 安全防護：
+ * 模組 2：進銷存商品主檔管理、官網單一主分類定位、零拷貝圖庫選圖排序、安全一鍵自動歸檔上架引擎
+ * 內建第一階段基礎資安防護：
  * 1. 所有動態字串皆經 AdminCore.escapeHtml 或 textContent 處理，圖片網址經 AdminCore.sanitizeImageUrl 驗證
- * 2. 零硬編碼私有網域或密鑰，所有寫入皆經 AdminCore.apiPost 安全通道傳送
+ * 2. 零硬編碼私有網域或密鑰，所有讀取與寫入皆經 AdminCore.apiPost 安全通道傳送
  * 3. 一鍵自動歸檔上架採前後端雙重鎖定，僅允許「從未上架且無已綁定圖片」商品，杜絕已下架商品誤上架
+ * 4. 單一主分類鎖定：「輕奢銀耀系列」改由前台定價 ≥ 2,000 動態歸屬，不寫入資料庫分類以防報表重複計數
  */
 window.AdminProducts = {
   PAGE_SIZE: 50,
   AUTO_BIND_CHUNK_SIZE: 5,
 
-  // 備援預設雙層分類（正常情況由後端 CategoryDB 即時提供）
+  IP_CATEGORY_NAME: '品牌授權IP商品',
+  LEGACY_IP_CATEGORY_NAME: 'Wiggle Wiggle',
+  LUXURY_VIRTUAL_NAME: '輕奢銀耀系列',
+  LUXURY_MIN_PRICE: 2000,
+
+  // 備援預設雙層分類（正常情況由後端 CategoryDB 即時提供；輕奢銀耀為前台動態館不列於此）
   FALLBACK_CATEGORIES: [
     { name: '新品專區 NEW IN', type: 'AUTO_NEW', sortOrder: 10, children: [] },
-    { name: 'Wiggle Wiggle', type: 'NORMAL', sortOrder: 20, children: [] },
+    { name: '品牌授權IP商品', type: 'NORMAL', sortOrder: 20, children: [] },
     {
       name: '飾品 JEWELRY',
       type: 'NORMAL',
       sortOrder: 30,
-      children: ['日常配飾／戒指', '日常配飾／耳環', '日常配飾／項鍊', '日常配飾／手環 手鍊', '輕奢銀耀系列']
+      children: ['日常配飾／戒指', '日常配飾／耳環', '日常配飾／項鍊', '日常配飾／手環 手鍊']
     },
     {
       name: '髮飾 HAIR ACCESSORIES',
@@ -27,14 +33,17 @@ window.AdminProducts = {
     }
   ],
 
-  // 備援關鍵字規則（與後端 CategoryDB 同步；載入 AdminState.categoryRules 後優先吃雲端試算表規則）
+  // 備援單一最相關分類關鍵字規則（與後端 CategoryDB 同步；優先順序：品牌授權IP商品 > 飾品/髮飾精準品項）
   FALLBACK_CATEGORY_RULES: [
-    { main: 'Wiggle Wiggle', sub: '', keywords: ['wiggle'] },
+    {
+      main: '品牌授權IP商品',
+      sub: '',
+      keywords: ['wiggle', '品牌授權', '授權ip', '聯名ip', '三麗鷗', '庫洛米', '美樂蒂', '凱蒂貓', 'hello kitty', '史努比', 'snoopy', '蠟筆小新', '吉伊卡哇', 'chiikawa', '迪士尼', 'care bears', '線條小狗']
+    },
     { main: '飾品 JEWELRY', sub: '日常配飾／戒指', keywords: ['戒指', '對戒', '尾戒', '指環', '線戒', '開口戒', '活口戒', '鑽戒', '銀戒', '素戒'] },
     { main: '飾品 JEWELRY', sub: '日常配飾／耳環', keywords: ['耳環', '耳針', '耳夾', '耳扣', '耳骨', '耳釘', '耳線', '耳墜', '耳勾', '耳掛'] },
     { main: '飾品 JEWELRY', sub: '日常配飾／項鍊', keywords: ['項鍊', '項鏈', '鎖骨鍊', '鎖骨鏈', '頸鍊', '頸鏈', '墜飾', '吊墜', '毛衣鍊'] },
     { main: '飾品 JEWELRY', sub: '日常配飾／手環 手鍊', keywords: ['手鍊', '手鏈', '手環', '手鐲', '腳鍊', '腳鏈', '手繩'] },
-    { main: '飾品 JEWELRY', sub: '輕奢銀耀系列', keywords: ['莫桑石', '輕奢', '銀耀', '高碳鑽', '培育鑽', '滿鑽', '排鑽'] },
     { main: '髮飾 HAIR ACCESSORIES', sub: 'Hairpin 髮夾／鯊魚夾', keywords: ['髮夾', '發夾', '鯊魚夾', '鴨嘴夾', '抓夾', '邊夾', '一字夾', '香蕉夾', '彈簧夾', '瀏海夾', '水滴夾', 'bb夾', 'hairpin'] },
     { main: '髮飾 HAIR ACCESSORIES', sub: 'Scrunchie 髮圈／大腸髮圈', keywords: ['髮圈', '發圈', '大腸', '髮束', '髮繩', '髮帶', '馬尾扣', 'scrunchie'] }
   ],
@@ -100,7 +109,7 @@ window.AdminProducts = {
       btnWebSuggest.addEventListener('click', () => this.applyAutoSuggestionToMatchModal(true));
     }
 
-    // 快速定位多屬性分類彈窗
+    // 快速定位單一主分類彈窗
     const btnCloseQcatX = document.getElementById('btn-close-qcat-x');
     const btnCancelQcat = document.getElementById('btn-cancel-qcat');
     const btnSaveQcat = document.getElementById('btn-save-qcat');
@@ -128,92 +137,181 @@ window.AdminProducts = {
     this.setupHdLightbox();
   },
 
-  // ================= 0. 多屬性分類樹、關鍵字自動雙判定與複選介面引擎 =================
+  // ================= 0. 單一主分類樹、最相關單項自動判定與單選介面引擎 =================
+
+  normalizeMainCategoryName: function(rawName) {
+    const clean = String(rawName || '').trim();
+    if (clean.toLowerCase() === this.LEGACY_IP_CATEGORY_NAME.toLowerCase()) {
+      return this.IP_CATEGORY_NAME;
+    }
+    return clean;
+  },
+
+  getEffectivePriceNum: function(product) {
+    const web = (product && product._web) ? product._web : {};
+    const raw = (web.price !== '' && web.price !== undefined && web.price !== null) ? web.price : (product ? product.price : 0);
+    const num = Number(String(raw || '').replace(/[^0-9.-]/g, ''));
+    return Number.isFinite(num) && num > 0 ? num : 0;
+  },
 
   getCategoryTree: function() {
-    if (Array.isArray(AdminState.categories) && AdminState.categories.length > 0) {
-      return AdminState.categories;
-    }
-    return this.FALLBACK_CATEGORIES;
+    const source = (Array.isArray(AdminState.categories) && AdminState.categories.length > 0)
+      ? AdminState.categories
+      : this.FALLBACK_CATEGORIES;
+
+    const normalized = [];
+    const seen = new Set();
+
+    source.forEach(g => {
+      if (!g || !g.name) return;
+      const cleanName = this.normalizeMainCategoryName(g.name);
+      if (cleanName === this.LUXURY_VIRTUAL_NAME || seen.has(cleanName)) return;
+      seen.add(cleanName);
+
+      const children = Array.isArray(g.children)
+        ? g.children
+            .map(c => String(c || '').trim())
+            .filter(c => c && c !== this.LUXURY_VIRTUAL_NAME)
+        : [];
+
+      normalized.push({
+        name: cleanName,
+        type: g.type || 'NORMAL',
+        sortOrder: Number(g.sortOrder) || 100,
+        children: children
+      });
+    });
+
+    return normalized;
   },
 
   getAssignableCategories: function() {
-    return this.getCategoryTree().filter(g => g.type !== 'AUTO_NEW');
+    return this.getCategoryTree().filter(g => g.type !== 'AUTO_NEW' && g.type !== 'AUTO_PRICE_2000');
   },
 
   getActiveCategoryRules: function() {
-    if (Array.isArray(AdminState.categoryRules) && AdminState.categoryRules.length > 0) {
-      return AdminState.categoryRules;
-    }
-    return this.FALLBACK_CATEGORY_RULES;
+    const rawRules = (Array.isArray(AdminState.categoryRules) && AdminState.categoryRules.length > 0)
+      ? AdminState.categoryRules
+      : this.FALLBACK_CATEGORY_RULES;
+
+    const cleaned = [];
+    rawRules.forEach(rule => {
+      if (!rule) return;
+      const main = this.normalizeMainCategoryName(rule.main);
+      const sub = String(rule.sub || '').trim();
+      // 嚴格排除輕奢銀耀靜態規則（改由定價 >= 2,000 自動虛擬呈現）
+      if (!main || main === this.LUXURY_VIRTUAL_NAME || sub === this.LUXURY_VIRTUAL_NAME) return;
+      const kws = Array.isArray(rule.keywords)
+        ? rule.keywords.map(k => String(k || '').trim()).filter(Boolean)
+        : [];
+      if (kws.length === 0) return;
+      cleaned.push({ main, sub, keywords: kws });
+    });
+
+    return cleaned.length > 0 ? cleaned : this.FALLBACK_CATEGORY_RULES;
   },
 
   /**
-   * 統一取得單一商品的多屬性分類陣列 [{ main, sub }, ...]（向下相容舊資料格式）
+   * 取得商品的單一主分類（陣列長度固定為 0 或 1；自動將 Wiggle Wiggle 轉為「品牌授權IP商品」並濾除舊「輕奢銀耀系列」）
    */
   getProductCategoriesList: function(product) {
     const web = (product && product._web) ? product._web : {};
+    const candidates = [];
+
     if (Array.isArray(web.categories) && web.categories.length > 0) {
-      return web.categories
-        .filter(c => c && (c.main || c.sub))
-        .map(c => ({ main: String(c.main || '').trim(), sub: String(c.sub || '').trim() }));
+      web.categories.forEach(c => {
+        if (!c || (!c.main && !c.sub)) return;
+        const main = this.normalizeMainCategoryName(c.main);
+        const sub = String(c.sub || '').trim();
+        if (main === this.LUXURY_VIRTUAL_NAME || sub === this.LUXURY_VIRTUAL_NAME) return;
+        if (main || sub) candidates.push({ main, sub });
+      });
+    } else {
+      const m = this.normalizeMainCategoryName(web.mainCategory);
+      const s = String(web.subCategory || '').trim();
+      if ((m || s) && m !== this.LUXURY_VIRTUAL_NAME && s !== this.LUXURY_VIRTUAL_NAME) {
+        candidates.push({ main: m, sub: s });
+      }
     }
-    const m = String(web.mainCategory || '').trim();
-    const s = String(web.subCategory || '').trim();
-    if (m || s) return [{ main: m, sub: s }];
-    return [];
+
+    if (candidates.length === 0) return [];
+    // 若舊資料仍殘留多重分類，優先保留「品牌授權IP商品」，否則取第 1 個主分類
+    const ipHit = candidates.find(c => c.main === this.IP_CATEGORY_NAME);
+    return [ipHit || candidates[0]];
   },
 
   formatCategoriesDisplay: function(catList) {
-    return (catList || [])
-      .map(c => c.sub ? (c.main ? `${c.main} > ${c.sub}` : c.sub) : c.main)
-      .filter(Boolean)
-      .join(' | ');
+    const first = Array.isArray(catList) && catList.length > 0 ? catList[0] : null;
+    if (!first) return '';
+    return first.sub ? (first.main ? `${first.main} > ${first.sub}` : first.sub) : first.main;
   },
 
   /**
-   * 本地即時多屬性雙判定（與後端 CategoryDB.classifyProduct 邏輯一致）
+   * 本地即時單一最相關分類判定（與後端 CategoryDB 單一分類評分規則一致，僅回傳 0 或 1 筆）
    */
   suggestCategoriesLocally: function(productName, folderPath) {
+    const nameText = String(productName || '').toLowerCase().trim();
     const parts = String(folderPath || '').split('/').map(s => s.trim()).filter(Boolean);
-    const parentPath = parts.length > 1 ? parts.slice(0, -1).join(' ') : '';
-    const haystack = (String(productName || '') + ' ' + parentPath).toLowerCase().trim();
-    if (!haystack) return [];
+    const parentPath = (parts.length > 1 ? parts.slice(0, -1).join(' ') : '').toLowerCase().trim();
+    if (!nameText && !parentPath) return [];
 
     const rules = this.getActiveCategoryRules();
-    const matched = [];
-    const seen = new Set();
+    let bestRule = null;
+    let bestScore = -1;
 
-    rules.forEach(rule => {
-      const kws = Array.isArray(rule.keywords) ? rule.keywords : [];
-      if (kws.length === 0) return;
-      const hit = kws.some(kw => kw && haystack.indexOf(String(kw).toLowerCase()) !== -1);
-      if (hit) {
-        const key = (rule.main || '') + '||' + (rule.sub || '');
-        if (!seen.has(key)) {
-          seen.add(key);
-          matched.push({ main: rule.main || '', sub: rule.sub || '' });
+    rules.forEach((rule, idx) => {
+      let ruleBestScore = -1;
+      rule.keywords.forEach(kw => {
+        const kwLower = String(kw || '').toLowerCase().trim();
+        if (!kwLower) return;
+
+        let score = -1;
+        if (nameText && nameText.indexOf(kwLower) !== -1) {
+          score = 100 + kwLower.length * 5;
+        } else if (parentPath && parentPath.indexOf(kwLower) !== -1) {
+          score = 30 + kwLower.length * 2;
         }
+
+        if (score > 0) {
+          // 品牌授權IP商品具備最高業務優先權，避免授權IP品項被歸到一般飾品／髮飾
+          if (rule.main === this.IP_CATEGORY_NAME) score += 200;
+          // 規則順序越前在同分時微幅優先
+          score -= idx * 0.01;
+          if (score > ruleBestScore) ruleBestScore = score;
+        }
+      });
+
+      if (ruleBestScore > bestScore) {
+        bestScore = ruleBestScore;
+        bestRule = { main: rule.main, sub: rule.sub };
       }
     });
 
-    return matched;
+    return bestRule ? [bestRule] : [];
   },
 
   /**
-   * 純 DOM 安全渲染多屬性分類複選區（防 XSS）
+   * 純 DOM 安全渲染「單一主分類」單選膠囊介面（防 XSS；點選新分類自動取消舊勾選，重覆點可清空）
    */
   renderMultiCategoryCheckboxes: function(containerId, selectedList, onToggleCallback) {
     const box = document.getElementById(containerId);
     if (!box) return;
     box.textContent = '';
 
+    const normalizedSelected = Array.isArray(selectedList) && selectedList.length > 0 ? [selectedList[0]] : [];
     const selectedKeys = new Set(
-      (selectedList || []).map(c => `${String(c.main || '').trim()}||${String(c.sub || '').trim()}`)
+      normalizedSelected.map(c => `${this.normalizeMainCategoryName(c.main)}||${String(c.sub || '').trim()}`)
     );
     const renderedKeys = new Set();
 
-    const makeChipCheckbox = (mainVal, subVal, labelText) => {
+    const styleChip = (label, isOn) => {
+      label.style.borderColor = isOn ? '#2563eb' : '#cbd5e1';
+      label.style.background = isOn ? '#eff6ff' : '#ffffff';
+      label.style.color = isOn ? '#1d4ed8' : '#334155';
+      label.style.fontWeight = isOn ? '600' : '400';
+    };
+
+    const makeChipSingleSelect = (mainVal, subVal, labelText) => {
       const pairKey = `${mainVal}||${subVal}`;
       renderedKeys.add(pairKey);
       const isChecked = selectedKeys.has(pairKey);
@@ -227,11 +325,10 @@ window.AdminProducts = {
         'border-radius:16px',
         'cursor:pointer',
         'user-select:none',
-        'border:1px solid ' + (isChecked ? '#2563eb' : '#cbd5e1'),
-        'background:' + (isChecked ? '#eff6ff' : '#ffffff'),
-        'color:' + (isChecked ? '#1d4ed8' : '#334155'),
-        'font-weight:' + (isChecked ? '500' : '400')
+        'border:1px solid #cbd5e1',
+        'transition:all 0.15s ease'
       ].join(';');
+      styleChip(label, isChecked);
 
       const chk = document.createElement('input');
       chk.type = 'checkbox';
@@ -241,11 +338,17 @@ window.AdminProducts = {
       chk.style.margin = '0';
 
       chk.addEventListener('change', () => {
-        const on = chk.checked;
-        label.style.borderColor = on ? '#2563eb' : '#cbd5e1';
-        label.style.background = on ? '#eff6ff' : '#ffffff';
-        label.style.color = on ? '#1d4ed8' : '#334155';
-        label.style.fontWeight = on ? '500' : '400';
+        if (chk.checked) {
+          // 強制單選：勾選新類別時自動取消同一容器內其他類別
+          box.querySelectorAll('input[type="checkbox"][data-cat-main]').forEach(other => {
+            if (other !== chk && other.checked) {
+              other.checked = false;
+              const otherLabel = other.closest('label');
+              if (otherLabel) styleChip(otherLabel, false);
+            }
+          });
+        }
+        styleChip(label, chk.checked);
         if (typeof onToggleCallback === 'function') onToggleCallback();
       });
 
@@ -266,7 +369,7 @@ window.AdminProducts = {
       if (children.length === 0) {
         const row = document.createElement('div');
         row.style.cssText = 'display:flex; flex-wrap:wrap; gap:6px;';
-        row.appendChild(makeChipCheckbox(group.name, '', group.name));
+        row.appendChild(makeChipSingleSelect(group.name, '', group.name));
         groupWrap.appendChild(row);
       } else {
         const head = document.createElement('div');
@@ -277,11 +380,10 @@ window.AdminProducts = {
         const row = document.createElement('div');
         row.style.cssText = 'display:flex; flex-wrap:wrap; gap:6px;';
         children.forEach(subName => {
-          row.appendChild(makeChipCheckbox(group.name, subName, subName));
+          row.appendChild(makeChipSingleSelect(group.name, subName, subName));
         });
-        // 若商品有「僅歸屬此大類」的既有紀錄也保留顯示避免遺失
         if (selectedKeys.has(`${group.name}||`)) {
-          row.appendChild(makeChipCheckbox(group.name, '', '（僅歸屬大類）'));
+          row.appendChild(makeChipSingleSelect(group.name, '', '（僅歸屬大類）'));
         }
         groupWrap.appendChild(row);
       }
@@ -289,8 +391,11 @@ window.AdminProducts = {
       box.appendChild(groupWrap);
     });
 
-    // 保留非標準表列之既有自訂分類（避免舊資料被默默清除）
-    const extraSelected = (selectedList || []).filter(c => !renderedKeys.has(`${c.main}||${c.sub}`));
+    const extraSelected = normalizedSelected.filter(c => {
+      const cleanMain = this.normalizeMainCategoryName(c.main);
+      const cleanSub = String(c.sub || '').trim();
+      return !renderedKeys.has(`${cleanMain}||${cleanSub}`);
+    });
     if (extraSelected.length > 0) {
       const extraWrap = document.createElement('div');
       extraWrap.style.cssText = 'margin-top:8px; padding-top:8px; border-top:1px dashed #e2e8f0;';
@@ -302,8 +407,10 @@ window.AdminProducts = {
       const row = document.createElement('div');
       row.style.cssText = 'display:flex; flex-wrap:wrap; gap:6px;';
       extraSelected.forEach(c => {
-        const text = c.sub ? `${c.main} > ${c.sub}` : c.main;
-        row.appendChild(makeChipCheckbox(c.main, c.sub, text));
+        const cleanMain = this.normalizeMainCategoryName(c.main);
+        const cleanSub = String(c.sub || '').trim();
+        const text = cleanSub ? `${cleanMain} > ${cleanSub}` : cleanMain;
+        row.appendChild(makeChipSingleSelect(cleanMain, cleanSub, text));
       });
       extraWrap.appendChild(row);
       box.appendChild(extraWrap);
@@ -313,14 +420,12 @@ window.AdminProducts = {
   readSelectedCategoriesFromBox: function(containerId) {
     const box = document.getElementById(containerId);
     if (!box) return [];
-    const list = [];
-    box.querySelectorAll('input[type="checkbox"][data-cat-main]:checked').forEach(chk => {
-      list.push({
-        main: String(chk.dataset.catMain || '').trim(),
-        sub: String(chk.dataset.catSub || '').trim()
-      });
-    });
-    return list;
+    const checked = box.querySelector('input[type="checkbox"][data-cat-main]:checked');
+    if (!checked) return [];
+    return [{
+      main: this.normalizeMainCategoryName(checked.dataset.catMain),
+      sub: String(checked.dataset.catSub || '').trim()
+    }];
   },
 
   syncCategoryFilterDropdown: function() {
@@ -332,7 +437,8 @@ window.AdminProducts = {
 
     const baseOpts = [
       { value: 'ALL', label: '全部分類定位' },
-      { value: 'UNSET', label: '尚未設定前台分類' }
+      { value: 'UNSET', label: '尚未設定前台分類' },
+      { value: 'VIRTUAL::LUXURY_2000', label: `💎 輕奢銀耀（定價 ≥ NT$ ${this.LUXURY_MIN_PRICE.toLocaleString()} 自動館）` }
     ];
     baseOpts.forEach(o => {
       const opt = document.createElement('option');
@@ -371,13 +477,14 @@ window.AdminProducts = {
     }).length;
 
     if (unsetShowcaseCount === 0) {
-      alert('✅ 目前所有已建入網站呈現庫的商品都已經設定好分類，無需補齊！');
+      alert('✅ 目前所有已建入網站呈現庫的商品都已經設定好單一主分類，無需補齊！');
       return;
     }
 
     const msg = [
-      `✨ 偵測到網站呈現庫中有 ${unsetShowcaseCount} 件商品尚未設定前台分類。`,
-      '• 系統將依「商品編號 ➔ 主檔品名關鍵字」自動進行多屬性雙判定並寫入分類。',
+      `✨ 偵測到網站呈現庫中有 ${unsetShowcaseCount} 件商品尚未設定前台主分類。`,
+      '• 系統將依「商品編號 ➔ 主檔品名關鍵字」自動判定並鎖定 1 個最相關主分類。',
+      '• 輕奢銀耀系列由前台自動依定價 ≥ 2,000 呈現，不額外寫入重複分類。',
       '• 安全保護：僅補齊完全未設分類的項目，絕不覆蓋人工已設定過的分類。',
       '',
       '確定要立即自動補齊嗎？'
@@ -400,9 +507,9 @@ window.AdminProducts = {
       }
       const d = json.data || {};
       const lines = [
-        '✅ 空白分類自動雙判定完成！',
+        '✅ 空白主分類自動判定完成！',
         `• 本次掃描未分類商品：${d.scannedCount || 0} 件`,
-        `• 成功自動補齊分類：${d.updatedCount || 0} 件`,
+        `• 成功自動補齊單一主分類：${d.updatedCount || 0} 件`,
         `• 尚無命中關鍵字（待手動指派）：${d.stillUnsetCount || 0} 件`
       ];
       alert(lines.join('\n'));
@@ -482,15 +589,18 @@ window.AdminProducts = {
     }
 
     summaryEl.innerHTML = `
-      <div>• 本次符合安全條件、預計自動抓圖上架：<strong>${eligible.length} 件</strong>（皆為從未上架且無圖之新商品，並自動依品名雙判定分類）</div>
+      <div>• 本次符合安全條件、預計自動抓圖上架：<strong>${eligible.length} 件</strong>（僅鎖定 <strong>1 個最相關主分類</strong>，定價 ≥ 2,000 前台自動入輕奢銀耀館）</div>
       <div style="font-size:12px; color:#15803d; margin-top:2px;">• 🛡️ 安全鎖已自動排除「已下架／已上架／已有圖片」商品共 <strong>${excludedCount} 件</strong>，絕不誤上架。</div>
     `;
 
     const rowsHtml = eligible.map((p, idx) => {
       const guessed = this.suggestCategoriesLocally(p.name, p._matchedFolder);
       const guessTag = guessed.length > 0
-        ? guessed.map(c => `<span class="pill pill-new" style="font-size:10.5px;">✨ ${esc(c.sub || c.main)}</span>`).join(' ')
+        ? `<span class="pill pill-new" style="font-size:10.5px;">✨ ${esc(guessed[0].sub || guessed[0].main)}</span>`
         : '<span class="pill pill-wait" style="font-size:10.5px;">待手動分類</span>';
+      const luxTag = this.getEffectivePriceNum(p) >= this.LUXURY_MIN_PRICE
+        ? '<span class="pill pill-ok" style="font-size:10.5px;">💎 自動入輕奢</span>'
+        : '';
 
       return `
         <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; padding:6px 4px; border-bottom:1px solid #e2e8f0; flex-wrap:wrap;">
@@ -500,6 +610,7 @@ window.AdminProducts = {
           </div>
           <div style="display:flex; align-items:center; gap:4px; flex-wrap:wrap;">
             ${guessTag}
+            ${luxTag}
             <span class="pill pill-ready" style="flex-shrink:0;">📁 ${esc(p._matchedFolder)}</span>
           </div>
         </div>
@@ -524,7 +635,7 @@ window.AdminProducts = {
       '⚠️ 最後安全確認：即將執行「一鍵自動抓圖歸檔上架」',
       `• 預計處理商品：${targets.length} 件（僅限未上架且未綁圖）`,
       '• 嚴格保護：後端將再次驗證，已下架 / 已上架 / 已有圖商品一律拒絕處理',
-      '• 自動規則：依雲端檔名自然排序，第 1 張為主圖，並自動依主檔品名雙判定多分類後上架',
+      '• 自動規則：依雲端檔名自然排序，第 1 張為主圖，並鎖定 1 個最相關主分類後上架',
       '• 後續動作：完成後請務必人工複核主圖順序與分類結果',
       '',
       '確認要立即開始分批執行嗎？'
@@ -566,7 +677,7 @@ window.AdminProducts = {
         const chunkIds = targets.slice(i, i + this.AUTO_BIND_CHUNK_SIZE).map(p => String(p.id));
 
         confirmBtn.textContent = `⏳ 正在執行第 ${chunkNo} / ${totalChunks} 批...`;
-        progEl.textContent = `⏳ 正在全域抓圖並自動雙判定分類寫入網站庫：第 ${chunkNo} / ${totalChunks} 批（已完成 ${processedCount} / ${targets.length} 件）...`;
+        progEl.textContent = `⏳ 正在全域抓圖並自動鎖定單一主分類寫入網站庫：第 ${chunkNo} / ${totalChunks} 批（已完成 ${processedCount} / ${targets.length} 件）...`;
 
         const json = await AdminCore.apiPost('autoBindUnpublishedProducts', {
           productIds: chunkIds
@@ -601,7 +712,7 @@ window.AdminProducts = {
       const unsetAfterBind = allSucceeded.filter(x => !Array.isArray(x.categories) || x.categories.length === 0).length;
       const summaryParts = [
         `<div style="font-weight:700; margin-bottom:4px;">✅ 批量自動歸檔上架完成！（共成功上架 ${allSucceeded.length} 件，已自動分類 ${allSucceeded.length - unsetAfterBind} 件）</div>`,
-        `<div>👉 <strong>後續複核建議：</strong>請檢視下方清單的主圖順序；${unsetAfterBind > 0 ? `有 ${unsetAfterBind} 件未命中關鍵字，可篩選「尚未設定前台分類」快速補齊。` : '全數已自動配對分類，如有例外可點「🏷️ 定位分類」微調。'}</div>`
+        `<div>👉 <strong>後續複核建議：</strong>請檢視下方清單的主圖順序；${unsetAfterBind > 0 ? `有 ${unsetAfterBind} 件未命中關鍵字，可篩選「尚未設定前台分類」快速補齊。` : '全數已自動配對單一主分類，如有例外可點「🏷️ 定位分類」微調。'}</div>`
       ];
       if (allSkippedNoImages.length > 0) {
         summaryParts.push(`<div style="margin-top:4px;">• ⚠️ 雲端資料夾內無圖片已略過（${allSkippedNoImages.length} 件）：<code>${esc(allSkippedNoImages.join('、'))}</code></div>`);
@@ -619,8 +730,9 @@ window.AdminProducts = {
       if (allSucceeded.length > 0) {
         listEl.innerHTML = allSucceeded.map((item, idx) => {
           const cats = Array.isArray(item.categories) ? item.categories : [];
-          const catHtml = cats.length > 0
-            ? cats.map(c => `<span class="pill pill-new" style="font-size:10.5px;">🏷️ ${esc(c.sub || c.main)}</span>`).join(' ')
+          const firstCat = cats.length > 0 ? cats[0] : null;
+          const catHtml = firstCat
+            ? `<span class="pill pill-new" style="font-size:10.5px;">🏷️ ${esc(firstCat.sub || this.normalizeMainCategoryName(firstCat.main))}</span>`
             : '<span class="pill pill-wait" style="font-size:10.5px;">未分類</span>';
 
           return `
@@ -754,7 +866,7 @@ window.AdminProducts = {
     if (box) box.classList.remove('open');
   },
 
-  // ================= 1. 商品主檔與官網多屬性狀態列表 =================
+  // ================= 1. 商品主檔與官網單一主分類狀態列表 =================
 
   renderTable: function(resetPage = false) {
     const tbody = document.getElementById('product-tbody');
@@ -776,6 +888,7 @@ window.AdminProducts = {
         const catList = this.getProductCategoriesList(p);
 
         if (catFilter === 'UNSET' && catList.length > 0) return false;
+        if (catFilter === 'VIRTUAL::LUXURY_2000' && this.getEffectivePriceNum(p) < this.LUXURY_MIN_PRICE) return false;
         if (catFilter.startsWith('MAIN::')) {
           const tMain = catFilter.slice(6);
           if (!catList.some(c => c.main === tMain)) return false;
@@ -846,24 +959,21 @@ window.AdminProducts = {
           : `<div>${esc(p.name)}</div>`;
 
         const masterPriceNum = Number(p.price || 0);
+        const effPriceNum = this.getEffectivePriceNum(p);
         const priceHtml = web.price !== '' && web.price !== undefined
           ? `<div>NT$ ${masterPriceNum.toLocaleString()}</div><div style="font-size:11px; color:#15803d;">官網：NT$ ${Number(web.price).toLocaleString()}</div>`
           : `<div>NT$ ${masterPriceNum.toLocaleString()}</div>`;
 
         const webTags = [];
         if (catList.length > 0) {
-          const shownMains = new Set();
-          catList.forEach(c => {
-            if (c.main && !shownMains.has(c.main)) {
-              shownMains.add(c.main);
-              webTags.push(`<span class="pill pill-ok" style="margin:2px;">🏷️ ${esc(c.main)}</span>`);
-            }
-            if (c.sub) {
-              webTags.push(`<span class="pill pill-new" style="margin:2px;">↳ ${esc(c.sub)}</span>`);
-            }
-          });
+          const c = catList[0];
+          if (c.main) webTags.push(`<span class="pill pill-ok" style="margin:2px;">🏷️ ${esc(c.main)}</span>`);
+          if (c.sub) webTags.push(`<span class="pill pill-new" style="margin:2px;">↳ ${esc(c.sub)}</span>`);
         } else {
           webTags.push(`<span class="pill pill-wait" style="margin:2px;">未設分類</span>`);
+        }
+        if (effPriceNum >= this.LUXURY_MIN_PRICE) {
+          webTags.push(`<span class="pill pill-ready" style="margin:2px;" title="前台自動於輕奢銀耀系列顯示，不佔用主分類與業績統計">💎 ≥2,000 輕奢館</span>`);
         }
         if (photoCount > 0) webTags.push(`<span class="pill pill-off" style="margin:2px;">🖼️ ${photoCount} 張</span>`);
         if (web.exists) webTags.push(`<span class="pill pill-off" style="margin:2px;">排序 #${web.sortOrder}</span>`);
@@ -883,7 +993,7 @@ window.AdminProducts = {
           <td><span class="pill ${statusClass}">${esc(webStatus)}</span></td>
           <td style="white-space:nowrap;">
             <button class="btn ${p._readyToMatch ? 'btn-success' : 'btn-primary'} btn-open-match">圖庫與上架</button>
-            <button class="btn btn-outline btn-quick-cat" title="快速設定官網多屬性分類與排序">🏷️ 定位分類</button>
+            <button class="btn btn-outline btn-quick-cat" title="快速設定官網單一主分類與排序">🏷️ 定位分類</button>
             <button class="btn btn-info btn-edit-prod">編修主檔</button>
             ${web.exists ? `<button class="btn btn-outline btn-toggle-status">官網${nextStatus}</button>` : ''}
           </td>
@@ -949,7 +1059,7 @@ window.AdminProducts = {
     }
   },
 
-  // ================= 1B. 官網多屬性分類與排序快速定位彈窗 =================
+  // ================= 1B. 官網單一主分類與排序快速定位彈窗 =================
 
   openQuickCatModal: function(product) {
     this.quickCatProduct = product;
@@ -958,7 +1068,7 @@ window.AdminProducts = {
     const hintEl = document.getElementById('quick-cat-suggest-hint');
 
     document.getElementById('quick-cat-title').textContent =
-      `🏷️ 設定官網多屬性分類與排序：[${product.id}] ${product.name}`;
+      `🏷️ 設定官網單一主分類與排序：[${product.id}] ${product.name}`;
 
     if (existingCats.length > 0) {
       this.renderMultiCategoryCheckboxes('quick-multi-cat-box', existingCats);
@@ -968,7 +1078,7 @@ window.AdminProducts = {
       this.renderMultiCategoryCheckboxes('quick-multi-cat-box', suggested);
       if (hintEl) {
         if (suggested.length > 0) {
-          hintEl.textContent = `✨ 此商品原未分類，系統已依品名自動建議勾選 ${suggested.length} 個屬性（可自由增減後儲存）`;
+          hintEl.textContent = `✨ 此商品原未分類，系統已依品名建議最相關主分類：${this.formatCategoriesDisplay(suggested)}`;
           hintEl.style.display = 'block';
         } else {
           hintEl.style.display = 'none';
@@ -988,10 +1098,10 @@ window.AdminProducts = {
     this.renderMultiCategoryCheckboxes('quick-multi-cat-box', suggested);
     if (hintEl) {
       if (suggested.length > 0) {
-        hintEl.textContent = `✨ 已依品名自動勾選 ${suggested.length} 個建議分類屬性`;
+        hintEl.textContent = `✨ 已鎖定最相關建議主分類：${this.formatCategoriesDisplay(suggested)}`;
         hintEl.style.display = 'block';
       } else if (isManualClick) {
-        hintEl.textContent = '⚠️ 商品名稱未命中預設關鍵字，請直接手動勾選分類';
+        hintEl.textContent = '⚠️ 商品名稱未命中預設關鍵字，請直接手動選擇 1 個主分類';
         hintEl.style.display = 'block';
       }
     }
@@ -1008,7 +1118,7 @@ window.AdminProducts = {
 
     const btn = document.getElementById('btn-save-qcat');
     btn.disabled = true;
-    btn.textContent = '⏳ 寫入多屬性分類中...';
+    btn.textContent = '⏳ 寫入單一主分類中...';
 
     try {
       const res = await AdminCore.apiPost('bindWebsiteShowcase', {
@@ -1037,7 +1147,7 @@ window.AdminProducts = {
       alert('❌ 儲存分類定位失敗：' + err.message);
     } finally {
       btn.disabled = false;
-      btn.textContent = '💾 儲存多屬性分類定位';
+      btn.textContent = '💾 儲存主分類定位';
     }
   },
 
@@ -1165,7 +1275,7 @@ window.AdminProducts = {
     document.getElementById('edit-product-modal').classList.remove('open');
   },
 
-  // ================= 3. 零拷貝圖庫選圖、排序與多屬性分類寫入 =================
+  // ================= 3. 零拷貝圖庫選圖、排序與單一主分類寫入 =================
 
   applyAutoSuggestionToMatchModal: function(isManualClick) {
     const p = this.activeMatchProduct;
@@ -1181,10 +1291,10 @@ window.AdminProducts = {
 
     if (hintEl) {
       if (suggested.length > 0) {
-        hintEl.textContent = `✨ 已依品名自動建議勾選 ${suggested.length} 個分類屬性（可自由複選或取消）`;
+        hintEl.textContent = `✨ 已依品名建議最相關主分類：${this.formatCategoriesDisplay(suggested)}（單選，可直接點選切換）`;
         hintEl.style.display = 'block';
       } else if (isManualClick) {
-        hintEl.textContent = '⚠️ 品名未命中預設關鍵字，請直接手動勾選分類';
+        hintEl.textContent = '⚠️ 品名未命中預設關鍵字，請直接手動選擇 1 個主分類';
         hintEl.style.display = 'block';
       } else {
         hintEl.style.display = 'none';
@@ -1239,7 +1349,7 @@ window.AdminProducts = {
     listEl.innerHTML = '讀取雲端資料夾 [' + AdminCore.escapeHtml(this.activeProductId) + '] 中...';
 
     try {
-      const data = await AdminCore.apiGet('getRawImages', { productId: this.activeProductId });
+      const data = await AdminCore.apiPost('getRawImages', { productId: this.activeProductId });
       if (data.status !== 'success') {
         if (AdminCore.handleAuthFailure(data.message)) return;
         throw new Error(data.message);
@@ -1248,7 +1358,6 @@ window.AdminProducts = {
       this.matchedFolderName = data.matchedFolderName || '';
       this.rawDriveImages = data.images || [];
 
-      // 若原未分類且尚未手動點選，結合雲端完整路徑再補充一次建議
       if (existingCats.length === 0 && !this.webCatManuallyEdited && this.matchedFolderName) {
         this.applyAutoSuggestionToMatchModal(false);
       }
@@ -1284,7 +1393,7 @@ window.AdminProducts = {
       }
 
       document.getElementById('match-status-text').textContent = this.matchedFolderName
-        ? `✅ 已定位原檔路徑《${this.matchedFolderName}》（共 ${this.rawDriveImages.length} 張）。勾選並確認多屬性分類後，按右下角即可秒存上架。`
+        ? `✅ 已定位原檔路徑《${this.matchedFolderName}》（共 ${this.rawDriveImages.length} 張）。勾選照片並確認單一主分類後，按右下角即可秒存上架。`
         : `原檔區尚無「${this.activeProductId}」資料夾 — 可直接點「📤 上傳新原圖」自動建立。`;
     } catch (err) {
       listEl.innerHTML = '<p style="color:#e74c3c; padding:12px;">讀取失敗：' + AdminCore.escapeHtml(err.message) + '</p>';
@@ -1513,7 +1622,7 @@ window.AdminProducts = {
     const btn = document.getElementById('btn-upload-bind');
     const statusEl = document.getElementById('match-status-text');
     btn.disabled = true;
-    statusEl.textContent = '⚡ 正在將原圖 File ID 與多屬性分類寫入形象網站庫...';
+    statusEl.textContent = '⚡ 正在將原圖 File ID 與單一主分類寫入形象網站庫...';
 
     try {
       const galleryIds = this.selectedQueue.map(img => img.id);
