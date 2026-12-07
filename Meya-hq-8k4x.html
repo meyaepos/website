@@ -7,8 +7,8 @@
   <meta name="robots" content="noindex, nofollow">
   <title>MEYA 內部管理專區</title>
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="./css/admin.css?v=20261207d">
-  <link rel="stylesheet" href="./css/labels.css?v=20261207d">
+  <link rel="stylesheet" href="./css/admin.css?v=20261207e">
+  <link rel="stylesheet" href="./css/labels.css?v=20261207e">
   <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.min.js"></script>
   <style>
@@ -116,7 +116,7 @@
         </div>
       </div>
 
-      <!-- 主分類 2：會員系統 -->
+      <!-- 主分類 2：會員系統（階段 2-4 正式上線） -->
       <div class="nav-accordion-group" data-nav-group="crm">
         <button type="button" class="nav-accordion-btn" aria-expanded="false">
           <span>👥 會員系統</span>
@@ -125,7 +125,6 @@
         <div class="nav-accordion-panel">
           <div class="nav-item" data-tab="tab-crm-members" data-group-label="會員系統">
             <span>會員資料與分級管理</span>
-            <span class="nav-tag-soon">2-4</span>
           </div>
           <div class="nav-item" data-tab="tab-crm-apps" data-group-label="會員系統">
             <span>會員申請審核區</span>
@@ -133,7 +132,6 @@
           </div>
           <div class="nav-item" data-tab="tab-crm-cart" data-group-label="會員系統">
             <span>公司購物車與歷史復購</span>
-            <span class="nav-tag-soon">2-4</span>
           </div>
         </div>
       </div>
@@ -163,7 +161,7 @@
         </div>
       </div>
 
-      <!-- 主分類 4：進銷存系統（已全數上線） -->
+      <!-- 主分類 4：進銷存系統 -->
       <div class="nav-accordion-group" data-nav-group="inventory">
         <button type="button" class="nav-accordion-btn" aria-expanded="false">
           <span>📦 進銷存系統</span>
@@ -427,59 +425,23 @@
           </div>
         </section>
 
-        <!-- ==================== 會員系統群組（階段 2-4 接入） ==================== -->
+        <!-- ==================== 會員系統群組（階段 2-4 正式上線） ==================== -->
 
         <section id="tab-crm-members" class="tab-panel">
           <div class="card" id="crm-members-root">
-            <div class="card-head">
-              <div>
-                <h3>會員資料與分級管理（MEYA000001 起編）</h3>
-                <p class="card-desc">以公司（統編）或個人（電話）為帳戶主體，支援同一公司綁定多位聯絡人、自動與手動等級鎖定、特定批價欄位與自由折扣。</p>
-              </div>
-            </div>
-            <div class="phase2-placeholder">
-              <strong>模組工作區已就緒（預計階段 2-4 掛載 <code>/js/admin/crm/</code> 與 <code>CRM_DB.gs</code>）：</strong>
-              <ul class="phase2-spec-list">
-                <li>支援公司經銷（統編對標・多聯絡人與官方 LINE ID）與個人經銷（電話對標）。</li>
-                <li>內建四級預設經銷階梯與對應批價欄位，保留管理員手動調整等級與鎖定不降級功能。</li>
-                <li>展開任一會員即可檢視近 6 個月與 6 個月前歷史歸檔消費明細，並一鍵加入公司專屬購物車。</li>
-              </ul>
-            </div>
+            <div class="empty-cell">會員系統初始化中...</div>
           </div>
         </section>
 
         <section id="tab-crm-apps" class="tab-panel">
           <div class="card" id="crm-apps-root">
-            <div class="card-head">
-              <div>
-                <h3>會員申請審核區（獨立申請分頁）</h3>
-                <p class="card-desc">集中審核外部顧客與經銷商提交之申請資料（含統編、聯絡人、Email 與官方 LINE ID），核准後自動配發 <code>MEYAxxxxxx</code> 編號轉正。</p>
-              </div>
-            </div>
-            <div class="phase2-placeholder">
-              <strong>模組工作區已就緒（預計階段 2-4 掛載 <code>/js/admin/crm/</code>）：</strong>
-              <ul class="phase2-spec-list">
-                <li>將未審核名單與正式 <code>會員主檔</code> 隔離存放，核准時可當場指定經銷等級與批價別。</li>
-              </ul>
-            </div>
+            <div class="empty-cell">會員申請審核區初始化中...</div>
           </div>
         </section>
 
         <section id="tab-crm-cart" class="tab-panel">
           <div class="card" id="crm-cart-root">
-            <div class="card-head">
-              <div>
-                <h3>公司專屬購物車與歷史一鍵復購</h3>
-                <p class="card-desc">以公司為單位共用購物車，送出訂單即轉入 <code>DB_POS</code> 並清空購物車；庫存不足自動觸發警戒確認與雙向 Gmail 回報。</p>
-              </div>
-            </div>
-            <div class="phase2-placeholder">
-              <strong>模組工作區已就緒（預計階段 2-4 掛載 <code>/js/admin/crm/</code>）：</strong>
-              <ul class="phase2-spec-list">
-                <li>管理員代加商品與經銷商自助復購皆即時重算最新可用庫存與等級批價。</li>
-                <li>下單轉入 POS 後自動清零購物車，維持資料分層不混亂。</li>
-              </ul>
-            </div>
+            <div class="empty-cell">公司專屬購物車初始化中...</div>
           </div>
         </section>
 
@@ -564,7 +526,7 @@
           </div>
         </section>
 
-        <!-- ==================== 進銷存系統群組（階段 2-3 正式上線） ==================== -->
+        <!-- ==================== 進銷存系統群組 ==================== -->
 
         <section id="tab-inv-stock" class="tab-panel">
           <div class="card" id="inv-stock-root">
@@ -1260,15 +1222,16 @@
     </div>
   </div>
 
-  <script src="./js/config.js?v=20261207d"></script>
-  <script src="./js/scanner-engine.js?v=20261207d"></script>
-  <script src="./js/admin/admin-core.js?v=20261207d"></script>
-  <script src="./js/admin/admin-products.js?v=20261207d"></script>
-  <script src="./js/admin/admin-media-upload.js?v=20261207d"></script>
-  <script src="./js/admin/admin-excel.js?v=20261207d"></script>
-  <script src="./js/admin/admin-content.js?v=20261207d"></script>
-  <script src="./js/admin/inventory/admin-inventory.js?v=20261207d"></script>
-  <script src="./js/admin/inventory/admin-labels.js?v=20261207d"></script>
-  <script src="./js/admin/admin-site.js?v=20261207d"></script>
+  <script src="./js/config.js?v=20261207e"></script>
+  <script src="./js/scanner-engine.js?v=20261207e"></script>
+  <script src="./js/admin/admin-core.js?v=20261207e"></script>
+  <script src="./js/admin/admin-products.js?v=20261207e"></script>
+  <script src="./js/admin/admin-media-upload.js?v=20261207e"></script>
+  <script src="./js/admin/admin-excel.js?v=20261207e"></script>
+  <script src="./js/admin/admin-content.js?v=20261207e"></script>
+  <script src="./js/admin/inventory/admin-inventory.js?v=20261207e"></script>
+  <script src="./js/admin/inventory/admin-labels.js?v=20261207e"></script>
+  <script src="./js/admin/crm/admin-crm.js?v=20261207e"></script>
+  <script src="./js/admin/admin-site.js?v=20261207e"></script>
 </body>
 </html>
