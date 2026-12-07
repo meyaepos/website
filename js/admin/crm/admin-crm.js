@@ -1,39 +1,32 @@
 /**
  * 檔案路徑：/js/admin/crm/admin-crm.js
- * 模組：會員系統與公司專屬購物車前端引擎（公司統編／個人電話雙軌 ＋ 多聯絡人與 LINE ID ＋ 申請審核 ＋ 歷史復購轉 POS 訂單）
+ * 模組：會員系統主控引擎（動態對標商品主檔批價欄位 ＋ LIFF_UID 自動綁定狀態 ＋ 公司購物車與歷史復購）
  *
  * 內建第一階段基礎資安防護：
  * 1. 全檔採用純 DOM (createElement + textContent) 安全建構，零 innerHTML 防 XSS
  * 2. 所有讀寫 API 皆經 AdminCore.apiPost 安全通道（POST JSON Body 驗證 Session），前端零硬編碼機密或資料庫 ID
- * 3. 登出時主動清空記憶體中的會員個資（統編、電話、Email、LINE ID）與購物車狀態，防止共用裝置殘留客資
- * 4. 購物車加品欄支援 2D 掃描器實體鍵位轉大寫純英數（免疫中文輸入法），送單前強制二次確認並顯示缺貨警戒與寄信回報
+ * 3. 登出時主動清空記憶體中的會員個資（統編、電話、Email、LIFF_UID）與購物車狀態，防止共用裝置殘留客資
  */
 window.AdminCrm = {
   loaded: false,
   isLoading: false,
-  isSavingMember: false,
   isSubmittingOrder: false,
 
   kpis: null,
+  priceColumns: ['price', '批價A', '批價B', '批價C'],
   members: [],
   tierRules: [],
   applications: [],
 
-  // 會員列表與規則子分頁狀態
-  memberSubTab: 'list', // 'list' | 'tiers'
+  memberSubTab: 'list',
   memberSearch: '',
   memberTypeFilter: 'ALL',
   memberTierFilter: 'ALL',
-  editingMember: null,
-  editingContacts: [],
 
-  // 申請審核狀態
   appStatusFilter: '待審核',
-  approvingApp: null,
 
-  // 公司購物車與歷史復購狀態
   selectedMemberId: '',
-  activeDetail: null, // { member, tierRules, cartItems, recentHistory, readdSummary }
+  activeDetail: null,
   archiveHistoryRecords: [],
   archiveScannedSources: [],
   hasQueriedArchive: false,
@@ -43,7 +36,10 @@ window.AdminCrm = {
     this._renderMembersScaffold();
     this._renderAppsScaffold();
     this._renderCartScaffold();
-    this._ensureModals();
+
+    if (window.AdminCrmModals && typeof AdminCrmModals.init === 'function') {
+      AdminCrmModals.init();
+    }
 
     if (window.AdminCore && typeof AdminCore.onTabActivated === 'function') {
       AdminCore.onTabActivated('tab-crm-members', () => this._onTabEnter('members'));
@@ -52,9 +48,8 @@ window.AdminCrm = {
     }
 
     const logoutBtn = document.getElementById('btn-logout');
-    if (logoutBtn) {
-      logoutBtn.addEventListener('click', () => this.resetMemoryState());
-    }
+    if (logoutBtn) logoutBtn.addEventListener('click', () => this.resetMemoryState());
+
     const reloadBtn = document.getElementById('btn-reload');
     if (reloadBtn) {
       reloadBtn.addEventListener('click', () => {
@@ -72,16 +67,15 @@ window.AdminCrm = {
     this.members = [];
     this.tierRules = [];
     this.applications = [];
-    this.editingMember = null;
-    this.editingContacts = [];
-    this.approvingApp = null;
     this.selectedMemberId = '';
     this.activeDetail = null;
     this.archiveHistoryRecords = [];
     this.archiveScannedSources = [];
     this.hasQueriedArchive = false;
 
-    this._closeAllModals();
+    if (window.AdminCrmModals && typeof AdminCrmModals.closeAll === 'function') {
+      AdminCrmModals.closeAll();
+    }
     this._renderMembersTable();
     this._renderApplicationsTable();
     this._renderCartWorkspace();
@@ -116,6 +110,11 @@ window.AdminCrm = {
     return Number.isFinite(n) ? ('NT$ ' + Math.round(n).toLocaleString()) : 'NT$ 0';
   },
 
+  formatPriceColLabel: function(colName) {
+    const clean = String(colName || 'price').trim();
+    return clean === 'price' ? 'price（主檔零售定價）' : `${clean}（主檔批價欄）`;
+  },
+
   _bindHybridScanInput: function(inputEl, onEnterCode, onInputChange) {
     if (!inputEl) return;
     let burstBuffer = '';
@@ -134,17 +133,11 @@ window.AdminCrm = {
         const resolved = isFastScan ? this._normalizeCode(burstBuffer) : String(inputEl.value || '').trim();
         burstBuffer = '';
         fastStreak = 0;
-        if (resolved && typeof onEnterCode === 'function') {
-          onEnterCode(resolved, isFastScan);
-        }
+        if (resolved && typeof onEnterCode === 'function') onEnterCode(resolved, isFastScan);
         return;
       }
 
-      if (delta > 110) {
-        burstBuffer = '';
-        fastStreak = 0;
-      }
-
+      if (delta > 110) { burstBuffer = ''; fastStreak = 0; }
       if (window.ScannerEngine && typeof ScannerEngine.extractPhysicalKeyChar === 'function') {
         const ch = ScannerEngine.extractPhysicalKeyChar(e);
         if (ch) {
@@ -174,7 +167,7 @@ window.AdminCrm = {
       .crm-subtabs { display:flex; gap:8px; flex-wrap:wrap; margin-bottom:14px; border-bottom:1px solid #e2e8f0; padding-bottom:10px; }
       .crm-subtab-btn { padding:7px 14px; border-radius:6px; border:1px solid #cbd5e1; background:#ffffff; color:#334155; font-size:13px; font-weight:600; cursor:pointer; }
       .crm-subtab-btn.active { background:#0f172a; color:#ffffff; border-color:#0f172a; }
-      .crm-contact-row { display:grid; grid-template-columns:1.1fr 0.9fr 1.1fr 1.3fr 1.1fr auto auto; gap:6px; align-items:center; padding:8px; background:#f8fafc; border:1px solid #e2e8f0; border-radius:6px; margin-bottom:6px; }
+      .crm-contact-row { display:grid; grid-template-columns:1.1fr 0.9fr 1fr 1.2fr 1.1fr auto auto; gap:6px; align-items:center; padding:8px; background:#f8fafc; border:1px solid #e2e8f0; border-radius:6px; margin-bottom:6px; }
       @media (max-width: 780px) { .crm-contact-row { grid-template-columns:1fr 1fr; } }
       .crm-account-banner { display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; padding:14px 16px; background:#f8fafc; border:1px solid #cbd5e1; border-radius:8px; margin-bottom:14px; }
       .crm-cart-split { display:grid; grid-template-columns:1.35fr 1fr; gap:16px; align-items:start; }
@@ -210,6 +203,9 @@ window.AdminCrm = {
 
       const d = json.data || {};
       this.kpis = d.kpis || null;
+      if (Array.isArray(d.priceColumns) && d.priceColumns.length > 0) {
+        this.priceColumns = d.priceColumns;
+      }
       this.members = Array.isArray(d.members) ? d.members : [];
       this.tierRules = Array.isArray(d.tierRules) ? d.tierRules : [];
       this.applications = Array.isArray(d.applications) ? d.applications : [];
@@ -262,14 +258,15 @@ window.AdminCrm = {
   },
 
   runInitCrmSchema: async function() {
-    if (!confirm('確定要檢查並初始化 DB_CRM 的 5 張標準分頁與 4 級預設批價規則嗎？\n（已有資料絕不會被覆蓋）')) return;
+    if (!confirm('確定要檢查並同步 DB_CRM 欄位與商品主檔批價欄位嗎？\n（已有資料絕不會被覆蓋）')) return;
     try {
       const json = await AdminCore.apiPost('initCrmSchema', {});
       if (json.status !== 'success') {
         if (AdminCore.handleAuthFailure(json.message)) return;
         throw new Error(json.message);
       }
-      alert('✅ ' + (json.message || '初始化完成'));
+      const cols = (json.data && json.data.priceColumns) ? json.data.priceColumns.join('、') : '';
+      alert(`✅ 同步完成！目前已偵測到商品主檔價格／批價欄位：\n${cols}`);
       await this.loadOverview();
     } catch (err) {
       alert('❌ 初始化失敗：' + err.message);
@@ -288,27 +285,37 @@ window.AdminCrm = {
 
     const titleWrap = document.createElement('div');
     const h3 = document.createElement('h3');
-    h3.textContent = '會員資料、公司多聯絡人與經銷分級管理（MEYA000001 起編）';
+    h3.textContent = '會員底檔對標、多聯絡人與經銷分級管理（MEYA000001 起編）';
     const desc = document.createElement('p');
     desc.className = 'card-desc';
-    desc.textContent = '公司經銷以「8 碼統編」對標、個人經銷以「電話」對標；同一公司可綁定多位負責人／採購／會計與官方 LINE ID。';
+    desc.textContent = '直接對標原系統導入底檔之批價欄位；顧客進入 LIFF 時自動抓取 LIFF_UID 並以「統編」或「電話」比對原經銷底檔綁定。';
     titleWrap.appendChild(h3);
     titleWrap.appendChild(desc);
 
     const tools = document.createElement('div');
     tools.className = 'toolbar-group';
-    tools.style.gap = '8px';
+    tools.style.cssText = 'gap:8px; flex-wrap:wrap;';
 
     const btnCreate = document.createElement('button');
     btnCreate.type = 'button';
     btnCreate.className = 'btn btn-success';
     btnCreate.textContent = '＋ 新增公司／個人會員';
-    btnCreate.addEventListener('click', () => this.openMemberModal(null));
+    btnCreate.addEventListener('click', () => {
+      if (window.AdminCrmModals) AdminCrmModals.openMemberModal(null);
+    });
+
+    const btnImport = document.createElement('button');
+    btnImport.type = 'button';
+    btnImport.className = 'btn btn-info';
+    btnImport.textContent = '📥 匯入原經銷底檔 (Excel/CSV)';
+    btnImport.addEventListener('click', () => {
+      if (window.AdminCrmModals) AdminCrmModals.openImportBaseModal();
+    });
 
     const btnInit = document.createElement('button');
     btnInit.type = 'button';
     btnInit.className = 'btn btn-outline';
-    btnInit.textContent = '⚙️ 檢查欄位';
+    btnInit.textContent = '⚙️ 同步主檔批價欄';
     btnInit.addEventListener('click', () => this.runInitCrmSchema());
 
     const btnReload = document.createElement('button');
@@ -319,6 +326,7 @@ window.AdminCrm = {
     btnReload.addEventListener('click', () => this.loadOverview());
 
     tools.appendChild(btnCreate);
+    tools.appendChild(btnImport);
     tools.appendChild(btnInit);
     tools.appendChild(btnReload);
     head.appendChild(titleWrap);
@@ -337,14 +345,14 @@ window.AdminCrm = {
     btnList.type = 'button';
     btnList.id = 'btn-crm-sub-list';
     btnList.className = 'crm-subtab-btn active';
-    btnList.textContent = '👥 會員主檔與聯絡窗口總表';
+    btnList.textContent = '👥 會員底檔與 LIFF 綁定總表';
     btnList.addEventListener('click', () => this._switchMemberSubTab('list'));
 
     const btnTiers = document.createElement('button');
     btnTiers.type = 'button';
     btnTiers.id = 'btn-crm-sub-tiers';
     btnTiers.className = 'crm-subtab-btn';
-    btnTiers.textContent = '🏆 經銷等級門檻與批價規則設定';
+    btnTiers.textContent = '🏆 經銷等級與主檔批價欄位對標設定';
     btnTiers.addEventListener('click', () => this._switchMemberSubTab('tiers'));
 
     subTabs.appendChild(btnList);
@@ -364,7 +372,7 @@ window.AdminCrm = {
     searchInp.id = 'crm-member-search';
     searchInp.className = 'input-ctrl';
     searchInp.style.minWidth = '260px';
-    searchInp.placeholder = '搜尋統編、電話、公司/客戶名、MEYA編號或 LINE ID...';
+    searchInp.placeholder = '搜尋統編、電話、公司/客戶名、MEYA編號或聯絡人...';
     searchInp.addEventListener('input', () => {
       this.memberSearch = searchInp.value;
       this._renderMembersTable();
@@ -410,7 +418,7 @@ window.AdminCrm = {
     const tbl = document.createElement('table');
     const thead = document.createElement('thead');
     const hTr = document.createElement('tr');
-    ['會員編號 / 類型', '客戶名稱 / 搜尋對標鍵', '聯絡人與官方 LINE ID', '目前等級與批價規則', '購物車 / 狀態', '操作'].forEach(txt => {
+    ['會員編號 / 類型', '客戶名稱 / 搜尋對標鍵', '聯絡窗口與 LIFF UID 綁定', '目前等級與主檔批價對標', '購物車 / 狀態', '操作'].forEach(txt => {
       const th = document.createElement('th');
       th.textContent = txt;
       hTr.appendChild(th);
@@ -424,7 +432,7 @@ window.AdminCrm = {
     const initTd = document.createElement('td');
     initTd.colSpan = 6;
     initTd.className = 'empty-cell';
-    initTd.textContent = '切換至此分頁時自動載入會員資料...';
+    initTd.textContent = '切換至此分頁時自動載入會員底檔...';
     initTr.appendChild(initTd);
     tbody.appendChild(initTr);
     tbl.appendChild(tbody);
@@ -432,7 +440,7 @@ window.AdminCrm = {
     panelList.appendChild(tWrap);
     root.appendChild(panelList);
 
-    // 子面板 B：等級規則設定
+    // 子面板 B：等級與主檔批價對標設定
     const panelTiers = document.createElement('div');
     panelTiers.id = 'crm-panel-tier-rules';
     panelTiers.style.display = 'none';
@@ -440,7 +448,7 @@ window.AdminCrm = {
     const tNote = document.createElement('p');
     tNote.className = 'card-desc';
     tNote.style.marginBottom = '10px';
-    tNote.textContent = '設定不同統計週期與累計消費門檻對應的經銷等級與預設批價欄位（若該商品未填特定批價欄，則自動依定價 × 預設折扣率計算）。';
+    tNote.textContent = '下拉選單自動抓取引進「進銷存商品主檔」的實際價格／批價欄位，直接對標原系統導入底檔；若某商品該欄未填金額，才依預設折扣率計算。';
     panelTiers.appendChild(tNote);
 
     const tierWrap = document.createElement('div');
@@ -448,7 +456,7 @@ window.AdminCrm = {
     const tierTbl = document.createElement('table');
     const tierHead = document.createElement('thead');
     const thTr = document.createElement('tr');
-    ['等級名稱', '統計週期(天)', '升級門檻金額(NT$)', '對應批價欄位', '無批價時預設折數(0.01~1)', '排序', '規則說明'].forEach(txt => {
+    ['等級名稱', '統計週期(天)', '升級門檻金額(NT$)', '對標商品主檔欄位', '該欄空白時折數(0.01~1)', '排序', '規則說明'].forEach(txt => {
       const th = document.createElement('th');
       th.textContent = txt;
       thTr.appendChild(th);
@@ -464,6 +472,7 @@ window.AdminCrm = {
     const tierActions = document.createElement('div');
     tierActions.className = 'action-right';
     tierActions.style.marginTop = '12px';
+
     const btnAddTier = document.createElement('button');
     btnAddTier.type = 'button';
     btnAddTier.className = 'btn btn-outline';
@@ -474,7 +483,7 @@ window.AdminCrm = {
         name: '新經銷等級',
         periodDays: 180,
         threshold: 200000,
-        priceField: '批價C',
+        priceField: this.priceColumns[this.priceColumns.length - 1] || 'price',
         discountRate: 0.6,
         sortOrder: (this.tierRules.length + 1) * 10,
         desc: ''
@@ -486,7 +495,7 @@ window.AdminCrm = {
     btnSaveTiers.type = 'button';
     btnSaveTiers.id = 'btn-crm-save-tiers';
     btnSaveTiers.className = 'btn btn-success';
-    btnSaveTiers.textContent = '💾 儲存等級批價規則';
+    btnSaveTiers.textContent = '💾 儲存批價對標規則';
     btnSaveTiers.addEventListener('click', () => this.saveTierRulesFromEditor());
 
     tierActions.appendChild(btnAddTier);
@@ -514,7 +523,6 @@ window.AdminCrm = {
     grid.textContent = '';
 
     const k = this.kpis || { totalMembers: 0, companyMembers: 0, personalMembers: 0, pendingApps: 0, activeCartAccounts: 0 };
-
     const makeCard = (label, valText, subText, onClick, isHighlight) => {
       const box = document.createElement('div');
       box.className = 'crm-kpi-box' + (isHighlight ? ' highlight' : '');
@@ -592,7 +600,7 @@ window.AdminCrm = {
       if (this.memberTierFilter !== 'ALL' && m.tier !== this.memberTierFilter) return false;
       if (kw) {
         const contactHaystack = (m.contacts || [])
-          .map(c => `${c.name} ${c.role} ${c.phone} ${c.email} ${c.lineId}`)
+          .map(c => `${c.name} ${c.role} ${c.phone} ${c.email} ${c.liffUid}`)
           .join(' ')
           .toLowerCase();
         const hit = String(m.member_id || '').toLowerCase().includes(kw) ||
@@ -611,7 +619,7 @@ window.AdminCrm = {
       const td = document.createElement('td');
       td.colSpan = 6;
       td.className = 'empty-cell';
-      td.textContent = this.loaded ? '沒有符合條件的會員資料' : '載入會員資料中...';
+      td.textContent = this.loaded ? '沒有符合條件的會員底檔資料' : '載入會員資料中...';
       tr.appendChild(td);
       tbody.appendChild(tr);
       return;
@@ -620,7 +628,6 @@ window.AdminCrm = {
     filtered.forEach(m => {
       const tr = document.createElement('tr');
 
-      // 1. 會員編號 / 類型
       const tdId = document.createElement('td');
       const idStrong = document.createElement('strong');
       idStrong.textContent = m.member_id;
@@ -633,7 +640,6 @@ window.AdminCrm = {
       tdId.appendChild(idStrong);
       tdId.appendChild(typeWrap);
 
-      // 2. 客戶名稱 / 搜尋對標鍵
       const tdName = document.createElement('td');
       const nameDiv = document.createElement('strong');
       nameDiv.textContent = m.name;
@@ -649,19 +655,19 @@ window.AdminCrm = {
       tdName.appendChild(keyDiv);
       tdName.appendChild(mailDiv);
 
-      // 3. 聯絡人與官方 LINE ID
       const tdContacts = document.createElement('td');
       const contacts = Array.isArray(m.contacts) ? m.contacts : [];
       if (contacts.length === 0) {
         const emptySpan = document.createElement('span');
         emptySpan.style.cssText = 'font-size:12px; color:#94a3b8;';
-        emptySpan.textContent = '尚未設定聯絡人';
+        emptySpan.textContent = '待 LIFF 進站對標綁定';
         tdContacts.appendChild(emptySpan);
       } else {
         contacts.slice(0, 2).forEach(c => {
           const line = document.createElement('div');
           line.style.cssText = 'font-size:12px; color:#334155; margin-bottom:2px;';
-          line.textContent = `${c.name}（${c.role || '窗口'}）${c.lineId ? ' ｜ LINE: ' + c.lineId : ''}`;
+          const bindTag = c.liffUid ? '🟢 LIFF已綁定' : '⚪ 待LIFF綁定';
+          line.textContent = `${c.name}（${c.role || '窗口'}）｜ ${bindTag}`;
           tdContacts.appendChild(line);
         });
         if (contacts.length > 2) {
@@ -672,7 +678,6 @@ window.AdminCrm = {
         }
       }
 
-      // 4. 等級與批價規則
       const tdTier = document.createElement('td');
       const tierPill = document.createElement('span');
       tierPill.className = 'pill pill-ok';
@@ -683,13 +688,12 @@ window.AdminCrm = {
       lockBadge.textContent = m.tierLock;
       const priceSub = document.createElement('div');
       priceSub.style.cssText = 'font-size:11.5px; color:#475569; margin-top:3px;';
-      const extraText = (m.extraDiscount > 0 && m.extraDiscount < 1) ? ` × 專屬 ${(m.extraDiscount * 100).toFixed(0)} 折` : '';
-      priceSub.textContent = `批價欄：${m.priceField === 'price' ? '零售定價' : m.priceField}${extraText}`;
+      const extraText = (m.extraDiscount > 0 && m.extraDiscount < 1) ? ` × ${(m.extraDiscount * 100).toFixed(0)} 折` : '';
+      priceSub.textContent = `對標主檔欄：${m.priceField}${extraText}`;
       tdTier.appendChild(tierPill);
       tdTier.appendChild(lockBadge);
       tdTier.appendChild(priceSub);
 
-      // 5. 購物車 / 狀態
       const tdCart = document.createElement('td');
       const cartPill = document.createElement('span');
       cartPill.className = 'pill ' + (m.cartQty > 0 ? 'pill-ready' : 'pill-off');
@@ -700,7 +704,6 @@ window.AdminCrm = {
       tdCart.appendChild(cartPill);
       tdCart.appendChild(stDiv);
 
-      // 6. 操作
       const tdAct = document.createElement('td');
       tdAct.style.whiteSpace = 'nowrap';
 
@@ -720,7 +723,9 @@ window.AdminCrm = {
       btnEdit.type = 'button';
       btnEdit.className = 'btn btn-primary btn-xs';
       btnEdit.textContent = '✏️ 編輯 / 聯絡人';
-      btnEdit.addEventListener('click', () => this.openMemberModal(m));
+      btnEdit.addEventListener('click', () => {
+        if (window.AdminCrmModals) AdminCrmModals.openMemberModal(m);
+      });
 
       tdAct.appendChild(btnCart);
       tdAct.appendChild(btnEdit);
@@ -740,9 +745,10 @@ window.AdminCrm = {
     if (!tbody) return;
     tbody.textContent = '';
 
+    const dynamicCols = Array.from(new Set(this.priceColumns.concat(this.tierRules.map(r => r.priceField).filter(Boolean))));
+
     this.tierRules.forEach(rule => {
       const tr = document.createElement('tr');
-
       const makeInputTd = (val, type, widthPx, key) => {
         const td = document.createElement('td');
         const inp = document.createElement('input');
@@ -759,16 +765,11 @@ window.AdminCrm = {
       const tdField = document.createElement('td');
       const sel = document.createElement('select');
       sel.className = 'input-ctrl';
-      [
-        { v: 'price', l: 'price (零售定價)' },
-        { v: '批價A', l: '批價A (初階經銷)' },
-        { v: '批價B', l: '批價B (進階經銷)' },
-        { v: '批價C', l: '批價C (VIP經銷)' }
-      ].forEach(o => {
+      dynamicCols.forEach(colName => {
         const opt = document.createElement('option');
-        opt.value = o.v;
-        opt.textContent = o.l;
-        if ((rule.priceField || 'price') === o.v) opt.selected = true;
+        opt.value = colName;
+        opt.textContent = this.formatPriceColLabel(colName);
+        if ((rule.priceField || 'price') === colName) opt.selected = true;
         sel.appendChild(opt);
       });
       sel.addEventListener('change', () => { rule.priceField = sel.value; });
@@ -794,12 +795,12 @@ window.AdminCrm = {
         if (AdminCore.handleAuthFailure(json.message)) return;
         throw new Error(json.message);
       }
-      alert('✅ ' + (json.message || '等級批價規則已更新'));
+      alert('✅ ' + (json.message || '等級批價對標規則已更新'));
       await this.loadOverview();
     } catch (err) {
       alert('❌ 儲存失敗：' + err.message);
     } finally {
-      if (btn) { btn.disabled = false; btn.textContent = '💾 儲存等級批價規則'; }
+      if (btn) { btn.disabled = false; btn.textContent = '💾 儲存批價對標規則'; }
     }
   },
 
@@ -815,10 +816,10 @@ window.AdminCrm = {
 
     const titleWrap = document.createElement('div');
     const h3 = document.createElement('h3');
-    h3.textContent = '會員申請審核區（獨立申請分頁・核准自動配發 MEYA 六碼編號）';
+    h3.textContent = '會員申請審核區（查無原底檔之新客戶・自動帶入 LIFF_UID）';
     const desc = document.createElement('p');
     desc.className = 'card-desc';
-    desc.textContent = '顧客提交之會員申請資料（含統編、聯絡人、Email 與官方 LINE ID）獨立暫存於此，管理員核准並指定批價等級後才轉入正式會員主檔。';
+    desc.textContent = '顧客於 LIFF 輸入統編或電話查無原經銷底檔時，自動帶入 LIFF_UID 送入此審核表；管理員核准並指定主檔批價欄位即自動配發 MEYA 編號。';
     titleWrap.appendChild(h3);
     titleWrap.appendChild(desc);
 
@@ -844,7 +845,9 @@ window.AdminCrm = {
     btnNewApp.type = 'button';
     btnNewApp.className = 'btn btn-info';
     btnNewApp.textContent = '＋ 登錄新會員申請';
-    btnNewApp.addEventListener('click', () => this.openNewApplicationModal());
+    btnNewApp.addEventListener('click', () => {
+      if (window.AdminCrmModals) AdminCrmModals.openNewApplicationModal();
+    });
 
     const btnReload = document.createElement('button');
     btnReload.type = 'button';
@@ -865,7 +868,7 @@ window.AdminCrm = {
     const tbl = document.createElement('table');
     const thead = document.createElement('thead');
     const hTr = document.createElement('tr');
-    ['申請時間 / 單號', '類型 / 客戶名稱', '統編 / 電話', '聯絡人 / 官方 LINE ID', 'Email / 備註', '審核狀態', '操作'].forEach(txt => {
+    ['申請時間 / 單號', '類型 / 客戶名稱', '統編 / 電話', '聯絡人 / LIFF_UID 狀態', 'Email / 備註', '審核狀態', '操作'].forEach(txt => {
       const th = document.createElement('th');
       th.textContent = txt;
       hTr.appendChild(th);
@@ -885,10 +888,7 @@ window.AdminCrm = {
     if (!tbody) return;
     tbody.textContent = '';
 
-    const list = this.applications.filter(a =>
-      this.appStatusFilter === 'ALL' || a.status === this.appStatusFilter
-    );
-
+    const list = this.applications.filter(a => this.appStatusFilter === 'ALL' || a.status === this.appStatusFilter);
     if (list.length === 0) {
       const tr = document.createElement('tr');
       const td = document.createElement('td');
@@ -922,8 +922,8 @@ window.AdminCrm = {
       const cLine = document.createElement('div');
       cLine.textContent = `${app.contactName}（${app.contactRole || '負責人'}）`;
       const lLine = document.createElement('div');
-      lLine.style.cssText = 'font-size:11.5px; color:#15803d;';
-      lLine.textContent = app.lineId ? ('官方 LINE ID：' + app.lineId) : '（未填 LINE ID）';
+      lLine.style.cssText = 'font-size:11.5px; color:' + (app.liffUid ? '#15803d' : '#64748b');
+      lLine.textContent = app.liffUid ? `🟢 已抓 LIFF_UID (${app.liffUid.slice(0, 8)}...)` : '⚪ 後台手動登錄（待LIFF綁定）';
       tdContact.appendChild(cLine);
       tdContact.appendChild(lLine);
 
@@ -957,7 +957,9 @@ window.AdminCrm = {
         btnApprove.className = 'btn btn-success btn-xs';
         btnApprove.textContent = '✅ 核准轉正';
         btnApprove.style.marginRight = '4px';
-        btnApprove.addEventListener('click', () => this.openApproveModal(app));
+        btnApprove.addEventListener('click', () => {
+          if (window.AdminCrmModals) AdminCrmModals.openApproveModal(app);
+        });
 
         const btnReject = document.createElement('button');
         btnReject.type = 'button';
@@ -968,7 +970,7 @@ window.AdminCrm = {
         tdAct.appendChild(btnApprove);
         tdAct.appendChild(btnReject);
       } else {
-        tdAct.textContent = app.reviewedBy ? `${app.reviewedBy}` : '已處理';
+        tdAct.textContent = app.reviewedBy || '已處理';
       }
 
       tr.appendChild(tdTime);
@@ -1006,7 +1008,6 @@ window.AdminCrm = {
 
     const head = document.createElement('div');
     head.className = 'card-head';
-
     const titleWrap = document.createElement('div');
     const h3 = document.createElement('h3');
     h3.textContent = '公司專屬購物車、過往消費一鍵復購與轉入 POS 訂單';
@@ -1015,11 +1016,9 @@ window.AdminCrm = {
     desc.textContent = '以公司（統編）或個人（電話）為單位共用購物車；送出訂單立即轉進 DB_POS 預扣／警戒區並自動清零購物車，同時寄出確認信。';
     titleWrap.appendChild(h3);
     titleWrap.appendChild(desc);
-
     head.appendChild(titleWrap);
     root.appendChild(head);
 
-    // 會員帳戶選擇列
     const pickBar = document.createElement('div');
     pickBar.className = 'toolbar-group';
     pickBar.style.cssText = 'margin-bottom:14px; gap:8px; flex-wrap:wrap;';
@@ -1040,12 +1039,8 @@ window.AdminCrm = {
       this.selectedMemberId = memberSel.value;
       this.hasQueriedArchive = false;
       this.archiveHistoryRecords = [];
-      if (this.selectedMemberId) {
-        this.loadMemberCartAndHistory(this.selectedMemberId);
-      } else {
-        this.activeDetail = null;
-        this._renderCartWorkspace();
-      }
+      if (this.selectedMemberId) this.loadMemberCartAndHistory(this.selectedMemberId);
+      else { this.activeDetail = null; this._renderCartWorkspace(); }
     });
 
     const btnRefresh = document.createElement('button');
@@ -1084,9 +1079,7 @@ window.AdminCrm = {
     sel.textContent = '';
     const defOpt = document.createElement('option');
     defOpt.value = '';
-    defOpt.textContent = list.length > 0
-      ? `-- 請選擇公司／會員帳戶（符合 ${list.length} 戶）--`
-      : '-- 尚無符合之會員帳戶，請先至「會員資料」建立 --';
+    defOpt.textContent = list.length > 0 ? `-- 請選擇公司／會員帳戶（符合 ${list.length} 戶）--` : '-- 尚無符合之會員帳戶 --';
     sel.appendChild(defOpt);
 
     list.forEach(m => {
@@ -1094,12 +1087,11 @@ window.AdminCrm = {
       opt.value = m.member_id;
       const keyLabel = m.memberType === '公司經銷' ? `統編:${m.taxId}` : `電話:${m.phone}`;
       const cartTag = m.cartQty > 0 ? ` [🛒${m.cartQty}件]` : '';
-      opt.textContent = `[${m.member_id}] ${m.name}（${keyLabel}｜${m.tier}）${cartTag}`;
+      opt.textContent = `[${m.member_id}] ${m.name}（${keyLabel}｜${m.tier}・${m.priceField}）${cartTag}`;
       if (m.member_id === this.selectedMemberId) opt.selected = true;
       sel.appendChild(opt);
     });
 
-    // 若輸入完整 8 碼統編或完整電話且唯一命中，自動切換載入該公司購物車
     if (kw && list.length === 1 && list[0].member_id !== this.selectedMemberId) {
       this.selectedMemberId = list[0].member_id;
       sel.value = this.selectedMemberId;
@@ -1113,7 +1105,7 @@ window.AdminCrm = {
       ws.textContent = '';
       const loadDiv = document.createElement('div');
       loadDiv.className = 'empty-cell';
-      loadDiv.textContent = `⏳ 正在載入 [${memberId}] 的公司專屬購物車、最新可用庫存與過往消費紀錄...`;
+      loadDiv.textContent = `⏳ 正在載入 [${memberId}] 的公司專屬購物車與過往消費紀錄...`;
       ws.appendChild(loadDiv);
     }
 
@@ -1153,7 +1145,6 @@ window.AdminCrm = {
     const m = this.activeDetail.member;
     const cartItems = Array.isArray(this.activeDetail.cartItems) ? this.activeDetail.cartItems : [];
 
-    // 1. 帳戶身份與對標資訊橫幅
     const banner = document.createElement('div');
     banner.className = 'crm-account-banner';
 
@@ -1165,8 +1156,8 @@ window.AdminCrm = {
     const subLine = document.createElement('div');
     subLine.style.cssText = 'font-size:12.5px; color:#475569; margin-top:3px;';
     const keyDesc = m.memberType === '公司經銷' ? `公司統一編號：${m.taxId}` : `個人聯絡電話：${m.phone}`;
-    const mailDesc = m.email ? `通知信箱：${m.email}` : '⚠️ 未設定通知 Email（送單將僅寄給管理員）';
-    subLine.textContent = `${keyDesc} ｜ 等級：${m.tier}（預設抓 ${m.priceField === 'price' ? '零售定價' : m.priceField}）｜ ${mailDesc}`;
+    const mailDesc = m.email ? `通知信箱：${m.email}` : '⚠️ 未設定通知 Email（送單僅寄管理員）';
+    subLine.textContent = `${keyDesc} ｜ 等級：${m.tier}（對標主檔欄：${m.priceField}）｜ ${mailDesc}`;
 
     leftInfo.appendChild(titleLine);
     leftInfo.appendChild(subLine);
@@ -1177,17 +1168,17 @@ window.AdminCrm = {
     btnEditMember.type = 'button';
     btnEditMember.className = 'btn btn-outline btn-xs';
     btnEditMember.textContent = '✏️ 調整等級／聯絡人';
-    btnEditMember.addEventListener('click', () => this.openMemberModal(m));
+    btnEditMember.addEventListener('click', () => {
+      if (window.AdminCrmModals) AdminCrmModals.openMemberModal(m);
+    });
     rightBtns.appendChild(btnEditMember);
 
     banner.appendChild(leftInfo);
     banner.appendChild(rightBtns);
     ws.appendChild(banner);
 
-    // 2. 左右雙欄：左「公司專屬購物車與結帳轉單」、右「過往消費與一鍵復購」
     const split = document.createElement('div');
     split.className = 'crm-cart-split';
-
     split.appendChild(this._buildCartColumn(m, cartItems));
     split.appendChild(this._buildHistoryColumn(m));
     ws.appendChild(split);
@@ -1222,7 +1213,6 @@ window.AdminCrm = {
     title.appendChild(clearBtn);
     box.appendChild(title);
 
-    // 加入商品列（支援 2D 掃描器刷 QR Code 或輸入關鍵字）
     const addBar = document.createElement('div');
     addBar.className = 'toolbar-group';
     addBar.style.cssText = 'margin-bottom:10px; gap:6px; align-items:flex-start; flex-wrap:wrap;';
@@ -1231,18 +1221,15 @@ window.AdminCrm = {
     acWrap.className = 'crm-ac-wrap';
     const prodInp = document.createElement('input');
     prodInp.type = 'text';
-    prodInp.id = 'crm-cart-prod-input';
     prodInp.className = 'input-ctrl full-width';
-    prodInp.placeholder = '📷 刷入商品 QR Code 或輸入編號／品名加入購物車...';
+    prodInp.placeholder = '📷 刷入商品 QR Code 或輸入編號／品名加入...';
     const acList = document.createElement('div');
-    acList.id = 'crm-cart-ac-list';
     acList.className = 'crm-ac-list';
     acWrap.appendChild(prodInp);
     acWrap.appendChild(acList);
 
     const qtyInp = document.createElement('input');
     qtyInp.type = 'number';
-    qtyInp.id = 'crm-cart-add-qty';
     qtyInp.className = 'input-ctrl';
     qtyInp.min = '1';
     qtyInp.value = '1';
@@ -1260,25 +1247,33 @@ window.AdminCrm = {
       const products = AdminState.products || [];
       const hit = products.find(p => this._normalizeCode(p.id) === norm) ||
         products.find(p => String(p.name || '').toLowerCase().includes(clean.toLowerCase()));
-      if (!hit) {
-        if (window.ScannerEngine) ScannerEngine.feedback('error');
-        alert(`查無商品「${clean}」`);
-        return;
-      }
+      if (!hit) { alert(`查無商品「${clean}」`); return; }
       const q = Math.max(1, parseInt(qtyInp.value, 10) || 1);
       prodInp.value = '';
       acList.classList.remove('open');
-      if (window.ScannerEngine) ScannerEngine.feedback('ok');
       await this._upsertCartItem(member.member_id, hit.id, 'add', q);
     };
 
     this._bindHybridScanInput(prodInp, val => submitAddProduct(val), val => {
-      this._renderProductAutocomplete(acList, val, prod => {
-        prodInp.value = '';
-        acList.classList.remove('open');
-        const q = Math.max(1, parseInt(qtyInp.value, 10) || 1);
-        this._upsertCartItem(member.member_id, prod.id, 'add', q);
+      const q = String(val || '').trim().toLowerCase();
+      acList.textContent = '';
+      if (!q) { acList.classList.remove('open'); return; }
+      const matches = (AdminState.products || []).filter(p =>
+        String(p.id || '').toLowerCase().includes(q) || String(p.name || '').toLowerCase().includes(q)
+      ).slice(0, 10);
+      if (matches.length === 0) { acList.classList.remove('open'); return; }
+      matches.forEach(p => {
+        const row = document.createElement('div');
+        row.className = 'crm-ac-item';
+        row.textContent = `[${p.id}] ${p.name}（定價 $${Number(p.price || 0).toLocaleString()}）`;
+        row.addEventListener('click', () => {
+          prodInp.value = '';
+          acList.classList.remove('open');
+          this._upsertCartItem(member.member_id, p.id, 'add', Math.max(1, parseInt(qtyInp.value, 10) || 1));
+        });
+        acList.appendChild(row);
       });
+      acList.classList.add('open');
     });
     addBtn.addEventListener('click', () => submitAddProduct(prodInp.value));
 
@@ -1287,13 +1282,12 @@ window.AdminCrm = {
     addBar.appendChild(addBtn);
     box.appendChild(addBar);
 
-    // 購物車明細表
     const tWrap = document.createElement('div');
     tWrap.className = 'table-wrap';
     const tbl = document.createElement('table');
     const thead = document.createElement('thead');
     const hTr = document.createElement('tr');
-    ['商品編號 / 品名', '等級批價(可調)', '數量', '可用庫存狀態', '小計', '刪'].forEach(txt => {
+    ['商品編號 / 品名', '對標批價(可調)', '數量', '可用庫存', '小計', '刪'].forEach(txt => {
       const th = document.createElement('th');
       th.textContent = txt;
       hTr.appendChild(th);
@@ -1303,21 +1297,18 @@ window.AdminCrm = {
 
     const tbody = document.createElement('tbody');
     let totalAmount = 0;
-    let shortageCount = 0;
 
     if (cartItems.length === 0) {
       const tr = document.createElement('tr');
       const td = document.createElement('td');
       td.colSpan = 6;
       td.className = 'empty-cell';
-      td.textContent = '目前購物車為空（可於上方刷碼加入，或從右側過往消費紀錄一鍵復購）';
+      td.textContent = '目前購物車為空（可刷碼加入或從右側歷史消費一鍵復購）';
       tr.appendChild(td);
       tbody.appendChild(tr);
     } else {
       cartItems.forEach(item => {
         totalAmount += Number(item.subtotal || 0);
-        if (item.isShortage) shortageCount++;
-
         const tr = document.createElement('tr');
 
         const tdProd = document.createElement('td');
@@ -1336,10 +1327,8 @@ window.AdminCrm = {
         pInp.className = 'input-ctrl';
         pInp.style.width = '84px';
         pInp.value = String(item.unitPrice);
-        pInp.title = `零售定價 NT$ ${Number(item.retailPrice || 0).toLocaleString()}`;
         pInp.addEventListener('change', () => {
-          const newP = Math.max(0, Number(pInp.value) || 0);
-          this._upsertCartItem(member.member_id, item.productId, 'set', item.qty, newP);
+          this._upsertCartItem(member.member_id, item.productId, 'set', item.qty, Math.max(0, Number(pInp.value) || 0));
         });
         tdPrice.appendChild(pInp);
 
@@ -1351,20 +1340,14 @@ window.AdminCrm = {
         qInp.style.width = '66px';
         qInp.value = String(item.qty);
         qInp.addEventListener('change', () => {
-          const newQ = Math.max(0, Math.floor(Number(qInp.value) || 0));
-          this._upsertCartItem(member.member_id, item.productId, 'set', newQ, item.unitPrice);
+          this._upsertCartItem(member.member_id, item.productId, 'set', Math.max(0, Math.floor(Number(qInp.value) || 0)), item.unitPrice);
         });
         tdQty.appendChild(qInp);
 
         const tdStock = document.createElement('td');
         const stPill = document.createElement('span');
-        if (item.isShortage) {
-          stPill.className = 'pill pill-wait';
-          stPill.textContent = `⚠️ 可用 ${item.availableStock}（缺 ${item.shortageQty}）`;
-        } else {
-          stPill.className = 'pill pill-ok';
-          stPill.textContent = `充足（可用 ${item.availableStock}）`;
-        }
+        stPill.className = 'pill ' + (item.isShortage ? 'pill-wait' : 'pill-ok');
+        stPill.textContent = item.isShortage ? `⚠️ 可用 ${item.availableStock}（缺 ${item.shortageQty}）` : `充足 (${item.availableStock})`;
         tdStock.appendChild(stPill);
 
         const tdSub = document.createElement('td');
@@ -1376,9 +1359,7 @@ window.AdminCrm = {
         delBtn.type = 'button';
         delBtn.className = 'btn btn-danger btn-xs';
         delBtn.textContent = '✕';
-        delBtn.addEventListener('click', () => {
-          this._upsertCartItem(member.member_id, item.productId, 'set', 0);
-        });
+        delBtn.addEventListener('click', () => this._upsertCartItem(member.member_id, item.productId, 'set', 0));
         tdDel.appendChild(delBtn);
 
         tr.appendChild(tdProd);
@@ -1395,82 +1376,51 @@ window.AdminCrm = {
     tWrap.appendChild(tbl);
     box.appendChild(tWrap);
 
-    // 庫存不足預警提示條
-    if (shortageCount > 0) {
-      const warnBanner = document.createElement('div');
-      warnBanner.style.cssText = 'margin-top:10px; padding:10px 12px; border-radius:6px; background:#fef2f2; border:1px solid #fecaca; color:#991b1b; font-size:12.5px; line-height:1.6;';
-      warnBanner.textContent = `⚠️ 注意：目前購物車中有 ${shortageCount} 項商品超過現有可用庫存。送出訂單時系統將自動保留現有可用量（絕不變負數），並將整筆訂單送入 POS「🚨 警戒待確認區」與發信通知買賣雙方聯繫官方 LINE 確認交期。`;
-      box.appendChild(warnBanner);
-    }
-
-    // 送出訂單表單區
     const checkoutBox = document.createElement('div');
     checkoutBox.style.cssText = 'margin-top:12px; padding:12px; background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px;';
 
     const metaGrid = document.createElement('div');
     metaGrid.style.cssText = 'display:grid; grid-template-columns:repeat(auto-fit, minmax(170px, 1fr)); gap:8px; margin-bottom:10px;';
 
-    // 聯絡人選單
-    const cWrap = document.createElement('div');
-    const cLbl = document.createElement('label');
-    cLbl.className = 'field-label';
-    cLbl.textContent = '下單聯絡人';
     const cSel = document.createElement('select');
     cSel.id = 'crm-order-contact-select';
-    cSel.className = 'input-ctrl full-width';
+    cSel.className = 'input-ctrl';
     const contacts = Array.isArray(member.contacts) ? member.contacts : [];
     if (contacts.length === 0) {
       const opt = document.createElement('option');
       opt.value = member.name;
-      opt.textContent = member.name;
+      opt.textContent = '下單窗口：' + member.name;
       cSel.appendChild(opt);
     } else {
       contacts.forEach(c => {
         const opt = document.createElement('option');
         opt.value = c.name;
-        opt.textContent = `${c.name}（${c.role || '窗口'}）`;
+        opt.textContent = `窗口：${c.name}（${c.role || '採購'}）`;
         cSel.appendChild(opt);
       });
     }
-    cWrap.appendChild(cLbl);
-    cWrap.appendChild(cSel);
 
-    // 銷售人員
-    const sWrap = document.createElement('div');
-    const sLbl = document.createElement('label');
-    sLbl.className = 'field-label';
-    sLbl.textContent = '負責銷售人員';
     const sInp = document.createElement('input');
     sInp.type = 'text';
     sInp.id = 'crm-order-salesperson';
-    sInp.className = 'input-ctrl full-width';
-    sInp.placeholder = '填入銷售人員姓名';
-    sWrap.appendChild(sLbl);
-    sWrap.appendChild(sInp);
+    sInp.className = 'input-ctrl';
+    sInp.placeholder = '負責銷售人員姓名';
 
-    // 訂單備註
-    const nWrap = document.createElement('div');
-    const nLbl = document.createElement('label');
-    nLbl.className = 'field-label';
-    nLbl.textContent = '訂單備註';
     const nInp = document.createElement('input');
     nInp.type = 'text';
     nInp.id = 'crm-order-note';
-    nInp.className = 'input-ctrl full-width';
-    nInp.placeholder = '例：貨到通知、門市自取';
-    nWrap.appendChild(nLbl);
-    nWrap.appendChild(nInp);
+    nInp.className = 'input-ctrl';
+    nInp.placeholder = '訂單備註（選填）';
 
-    metaGrid.appendChild(cWrap);
-    metaGrid.appendChild(sWrap);
-    metaGrid.appendChild(nWrap);
+    metaGrid.appendChild(cSel);
+    metaGrid.appendChild(sInp);
+    metaGrid.appendChild(nInp);
     checkoutBox.appendChild(metaGrid);
 
     const footRow = document.createElement('div');
     footRow.style.cssText = 'display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;';
-
     const totalStrong = document.createElement('strong');
-    totalStrong.style.cssText = 'font-size:16px; color:#0f172a;';
+    totalStrong.style.fontSize = '16px';
     totalStrong.textContent = `購物車預計總額：${this._fmtMoney(totalAmount)}`;
 
     const btnCheckout = document.createElement('button');
@@ -1495,31 +1445,26 @@ window.AdminCrm = {
 
     const title = document.createElement('div');
     title.className = 'crm-panel-title';
-    const tSpan = document.createElement('span');
-    tSpan.textContent = '📜 過往消費紀錄（點擊直接加入購物車復購）';
-    title.appendChild(tSpan);
+    title.textContent = '📜 過往消費紀錄（點擊直接加入購物車復購）';
     box.appendChild(title);
 
-    // 6 個月前歷史歸檔查詢列
     const arcBar = document.createElement('div');
     arcBar.className = 'toolbar-group';
     arcBar.style.cssText = 'margin-bottom:10px; gap:6px; flex-wrap:wrap;';
 
     const periodInp = document.createElement('input');
     periodInp.type = 'text';
-    periodInp.id = 'crm-archive-period-input';
     periodInp.className = 'input-ctrl';
     periodInp.style.width = '140px';
     periodInp.placeholder = '年月篩選（如 2026-05）';
 
     const btnQueryArc = document.createElement('button');
     btnQueryArc.type = 'button';
-    btnQueryArc.id = 'btn-crm-query-archive';
     btnQueryArc.className = 'btn btn-info btn-xs';
     btnQueryArc.textContent = '🗄️ 查詢 6 個月前歷史歸檔';
     btnQueryArc.addEventListener('click', async () => {
       btnQueryArc.disabled = true;
-      btnQueryArc.textContent = '⏳ 跨檔查詢歸檔中...';
+      btnQueryArc.textContent = '⏳ 查詢中...';
       try {
         const json = await AdminCore.apiPost('queryMemberArchiveHistory', {
           member_id: member.member_id,
@@ -1548,19 +1493,10 @@ window.AdminCrm = {
       ? this.archiveHistoryRecords
       : (Array.isArray(this.activeDetail.recentHistory) ? this.activeDetail.recentHistory : []);
 
-    if (this.hasQueriedArchive && this.archiveScannedSources.length > 0) {
-      const srcNote = document.createElement('div');
-      srcNote.style.cssText = 'font-size:11.5px; color:#2563eb; margin-bottom:8px;';
-      srcNote.textContent = '已檢索資料來源：' + this.archiveScannedSources.join('、');
-      box.appendChild(srcNote);
-    }
-
     if (records.length === 0) {
       const empty = document.createElement('div');
       empty.className = 'empty-cell';
-      empty.textContent = this.hasQueriedArchive
-        ? '近 6 個月與歷史歸檔庫中皆查無此會員消費紀錄'
-        : '近 6 個月尚無消費紀錄（可點上方按鈕查詢 6 個月前歷史歸檔）';
+      empty.textContent = this.hasQueriedArchive ? '查無歷史歸檔紀錄' : '近 6 個月尚無消費紀錄';
       box.appendChild(empty);
       return box;
     }
@@ -1571,14 +1507,13 @@ window.AdminCrm = {
 
       const cHead = document.createElement('div');
       cHead.className = 'crm-history-head';
-
       const info = document.createElement('div');
       const dTitle = document.createElement('strong');
       dTitle.style.fontSize = '13px';
       dTitle.textContent = `${rec.docId}（${rec.docType}）`;
       const dSub = document.createElement('div');
       dSub.style.cssText = 'font-size:11.5px; color:#64748b;';
-      dSub.textContent = `${rec.date} ｜ ${rec.sourceLabel} ｜ 金額 ${this._fmtMoney(rec.totalAmount)}`;
+      dSub.textContent = `${rec.date} ｜ ${rec.sourceLabel} ｜ ${this._fmtMoney(rec.totalAmount)}`;
       info.appendChild(dTitle);
       info.appendChild(dSub);
 
@@ -1586,10 +1521,7 @@ window.AdminCrm = {
       btnReaddAll.type = 'button';
       btnReaddAll.className = 'btn btn-success btn-xs';
       btnReaddAll.textContent = '🛒 整單加入購物車';
-      btnReaddAll.disabled = !Array.isArray(rec.items) || rec.items.length === 0;
-      btnReaddAll.addEventListener('click', () => {
-        this._readdItemsToCart(member.member_id, rec.items);
-      });
+      btnReaddAll.addEventListener('click', () => this._readdItemsToCart(member.member_id, rec.items || []));
 
       cHead.appendChild(info);
       cHead.appendChild(btnReaddAll);
@@ -1598,86 +1530,32 @@ window.AdminCrm = {
       if (Array.isArray(rec.items) && rec.items.length > 0) {
         const itemsWrap = document.createElement('div');
         itemsWrap.className = 'crm-history-items';
-
         rec.items.forEach(it => {
           const line = document.createElement('div');
           line.className = 'crm-history-item-line';
-
           const left = document.createElement('span');
-          left.textContent = `[${it.productId}] ${it.name} × ${it.qty}（原購 ${this._fmtMoney(it.unitPrice)}）`;
-
+          left.textContent = `[${it.productId}] ${it.name} × ${it.qty}`;
           const btnOne = document.createElement('button');
           btnOne.type = 'button';
           btnOne.className = 'btn btn-outline btn-xs';
           btnOne.textContent = '＋ 復購';
-          btnOne.addEventListener('click', () => {
-            this._readdItemsToCart(member.member_id, [{ productId: it.productId, qty: it.qty }]);
-          });
-
+          btnOne.addEventListener('click', () => this._readdItemsToCart(member.member_id, [{ productId: it.productId, qty: it.qty }]));
           line.appendChild(left);
           line.appendChild(btnOne);
           itemsWrap.appendChild(line);
         });
-
         card.appendChild(itemsWrap);
       }
-
       box.appendChild(card);
     });
 
     return box;
   },
 
-  _renderProductAutocomplete: function(listEl, rawQuery, onPick) {
-    if (!listEl) return;
-    const q = String(rawQuery || '').trim().toLowerCase();
-    const qNorm = this._normalizeCode(rawQuery).toLowerCase();
-    listEl.textContent = '';
-
-    if (!q) {
-      listEl.classList.remove('open');
-      return;
-    }
-
-    const matches = (AdminState.products || []).filter(p => {
-      const idLow = String(p.id || '').toLowerCase();
-      const normLow = this._normalizeCode(p.id).toLowerCase();
-      const nameLow = String(p.name || '').toLowerCase();
-      return idLow.includes(q) || (qNorm && normLow.includes(qNorm)) || nameLow.includes(q);
-    }).slice(0, 12);
-
-    if (matches.length === 0) {
-      listEl.classList.remove('open');
-      return;
-    }
-
-    matches.forEach(p => {
-      const row = document.createElement('div');
-      row.className = 'crm-ac-item';
-      const left = document.createElement('span');
-      left.textContent = `[${p.id}] ${p.name}`;
-      const right = document.createElement('span');
-      right.style.cssText = 'font-size:11.5px; color:#64748b;';
-      const avail = p['可用庫存'] !== undefined && p['可用庫存'] !== '' ? p['可用庫存'] : (p['庫存數量'] ?? '-');
-      right.textContent = `定價 $${Number(p.price || 0).toLocaleString()} ｜ 可用 ${avail}`;
-      row.appendChild(left);
-      row.appendChild(right);
-      row.addEventListener('click', () => onPick(p));
-      listEl.appendChild(row);
-    });
-    listEl.classList.add('open');
-  },
-
   _upsertCartItem: async function(memberId, productId, mode, qty, customPrice) {
     try {
-      const payload = {
-        member_id: memberId,
-        productId: productId,
-        mode: mode,
-        qty: qty
-      };
+      const payload = { member_id: memberId, productId: productId, mode: mode, qty: qty };
       if (customPrice !== undefined) payload.customPrice = customPrice;
-
       const json = await AdminCore.apiPost('upsertMemberCartItem', payload);
       if (json.status !== 'success') {
         if (AdminCore.handleAuthFailure(json.message)) return;
@@ -1704,684 +1582,42 @@ window.AdminCrm = {
       this.activeDetail = json.data;
       this._renderCartWorkspace();
       this.loadOverview();
-
       const sum = (json.data && json.data.readdSummary) ? json.data.readdSummary : {};
-      const lines = [`✅ 已將 ${sum.addedCount || 0} 項歷史商品依「現行等級批價」加入公司購物車！`];
-      if (Array.isArray(sum.warnings) && sum.warnings.length > 0) {
-        lines.push('\n⚠️ 庫存／品項提醒：');
-        sum.warnings.forEach(w => lines.push('• ' + w));
-      }
-      alert(lines.join('\n'));
+      alert(`✅ 已將 ${sum.addedCount || 0} 項歷史商品依「現行對標批價」加入購物車！`);
     } catch (err) {
-      alert('❌ 復購加入購物車失敗：' + err.message);
+      alert('❌ 復購加入失敗：' + err.message);
     }
   },
 
   checkoutCurrentMemberCart: async function() {
     if (this.isSubmittingOrder || !this.activeDetail || !this.activeDetail.member) return;
     const member = this.activeDetail.member;
-    const contactName = (document.getElementById('crm-order-contact-select').value || '').trim();
-    const salesPerson = (document.getElementById('crm-order-salesperson').value || '').trim();
-    const note = (document.getElementById('crm-order-note').value || '').trim();
-
-    if (!confirm(`確定要將「${member.name}」的購物車送出轉入 POS 訂單資料庫嗎？\n（送出後將自動預扣庫存、寄出確認信，並清空此購物車）`)) {
-      return;
-    }
+    if (!confirm(`確定要將「${member.name}」的購物車送出轉入 POS 訂單並清空購物車嗎？`)) return;
 
     this.isSubmittingOrder = true;
     const btn = document.getElementById('btn-crm-checkout-order');
-    if (btn) { btn.disabled = true; btn.textContent = '⏳ 檢核庫存並轉入 POS 訂單中...'; }
+    if (btn) { btn.disabled = true; btn.textContent = '⏳ 轉單處理中...'; }
 
     try {
       const json = await AdminCore.apiPost('checkoutMemberCart', {
         member_id: member.member_id,
-        contactName: contactName,
-        salesPerson: salesPerson,
-        note: note
+        contactName: document.getElementById('crm-order-contact-select').value.trim(),
+        salesPerson: document.getElementById('crm-order-salesperson').value.trim(),
+        note: document.getElementById('crm-order-note').value.trim()
       });
       if (json.status !== 'success') {
         if (AdminCore.handleAuthFailure(json.message)) return;
         throw new Error(json.message);
       }
-
       const d = json.data || {};
-      const mailInfo = d.emailReport || {};
-      const msgLines = [
-        d.buyerAlertMessage || '✅ 訂單已送出！',
-        `• POS 訂單編號：${d.order_id || ''}`,
-        `• 訂單狀態：${d.orderStatus || ''}`,
-        `• 預計總額：${this._fmtMoney(d.estimatedTotal || 0)}`,
-        mailInfo.sent
-          ? `• 📧 訂單確認信已寄出至：${(mailInfo.sentTo || []).join('、')}`
-          : `• 📧 寄信狀態：${mailInfo.reason || '未寄送'}`
-      ];
-      alert(msgLines.join('\n'));
-
+      alert(`${d.buyerAlertMessage || '✅ 訂單已送出！'}\n• POS 單號：${d.order_id || ''}\n• 狀態：${d.orderStatus || ''}`);
       await this.loadMemberCartAndHistory(member.member_id);
       await this.loadOverview();
     } catch (err) {
       alert('❌ 送出訂單失敗：' + err.message);
     } finally {
       this.isSubmittingOrder = false;
-      if (btn) {
-        btn.disabled = false;
-        btn.textContent = '🚀 送出訂單轉入 POS（並清零購物車）';
-      }
-    }
-  },
-
-  // ================= 5. 彈窗系統：新增/編修會員、申請審核與登錄申請 =================
-
-  _ensureModals: function() {
-    this._ensureMemberEditModal();
-    this._ensureApproveAppModal();
-    this._ensureNewAppModal();
-  },
-
-  _closeAllModals: function() {
-    ['crm-member-modal', 'crm-approve-modal', 'crm-new-app-modal'].forEach(id => {
-      const el = document.getElementById(id);
-      if (el) el.classList.remove('open');
-    });
-  },
-
-  _ensureMemberEditModal: function() {
-    if (document.getElementById('crm-member-modal')) return;
-
-    const overlay = document.createElement('div');
-    overlay.id = 'crm-member-modal';
-    overlay.className = 'modal-overlay';
-
-    const box = document.createElement('div');
-    box.className = 'modal-box edit-modal-box';
-    box.style.maxWidth = '780px';
-
-    const head = document.createElement('div');
-    head.className = 'modal-head';
-    const title = document.createElement('span');
-    title.id = 'crm-mem-modal-title';
-    title.textContent = '新增 / 編輯會員主檔與聯絡人';
-    const closeX = document.createElement('button');
-    closeX.type = 'button';
-    closeX.className = 'btn btn-icon-close';
-    closeX.textContent = '✕';
-    closeX.addEventListener('click', () => overlay.classList.remove('open'));
-    head.appendChild(title);
-    head.appendChild(closeX);
-
-    const body = document.createElement('div');
-    body.className = 'edit-modal-body';
-    body.style.padding = '18px 20px';
-
-    const grid = document.createElement('div');
-    grid.className = 'edit-fields-grid';
-
-    const makeInput = (id, label, type, placeholder, fullSpan) => {
-      const w = document.createElement('div');
-      w.className = 'edit-field-item' + (fullSpan ? ' full-span' : '');
-      const l = document.createElement('label');
-      l.setAttribute('for', id);
-      l.textContent = label;
-      const inp = document.createElement('input');
-      inp.type = type;
-      inp.id = id;
-      inp.className = 'input-ctrl';
-      inp.placeholder = placeholder || '';
-      w.appendChild(l);
-      w.appendChild(inp);
-      return w;
-    };
-
-    const makeSelect = (id, label, options) => {
-      const w = document.createElement('div');
-      w.className = 'edit-field-item';
-      const l = document.createElement('label');
-      l.setAttribute('for', id);
-      l.textContent = label;
-      const sel = document.createElement('select');
-      sel.id = id;
-      sel.className = 'input-ctrl';
-      options.forEach(o => {
-        const opt = document.createElement('option');
-        opt.value = o.v;
-        opt.textContent = o.l;
-        sel.appendChild(opt);
-      });
-      w.appendChild(l);
-      w.appendChild(sel);
-      return w;
-    };
-
-    const idField = makeInput('crm-f-id', '會員編號（自動 MEYA000001 起編）', 'text', '儲存時自動配發');
-    idField.querySelector('input').readOnly = true;
-
-    grid.appendChild(idField);
-    grid.appendChild(makeSelect('crm-f-type', '會員類型 *', [
-      { v: '公司經銷', l: '🏢 公司經銷（統編為主要對標鍵）' },
-      { v: '個人經銷', l: '👤 個人經銷（電話為主要對標鍵）' }
-    ]));
-    grid.appendChild(makeInput('crm-f-name', '公司名稱 / 客戶姓名 *', 'text', '例：星光飾品有限公司 / 王小姐', true));
-    grid.appendChild(makeInput('crm-f-taxid', '統一編號（公司經銷必填 8 碼）', 'text', '例：93428866'));
-    grid.appendChild(makeInput('crm-f-phone', '主要聯絡電話（個人經銷必填）', 'text', '例：0912345678'));
-    grid.appendChild(makeInput('crm-f-email', '訂單通知 Email（留空則下單不寄給買方）', 'email', 'buyer@example.com', true));
-    grid.appendChild(makeSelect('crm-f-tier', '目前經銷等級', [{ v: '一般會員', l: '一般會員' }]));
-    grid.appendChild(makeSelect('crm-f-tier-lock', '等級調整模式', [
-      { v: '自動計算', l: '自動計算（依週期消費門檻升降）' },
-      { v: '手動鎖定', l: '手動鎖定（管理員特批・不自動降級）' }
-    ]));
-    grid.appendChild(makeSelect('crm-f-price-field', '適用批價欄位', [
-      { v: 'price', l: 'price（零售定價）' },
-      { v: '批價A', l: '批價A（初階經銷）' },
-      { v: '批價B', l: '批價B（進階經銷）' },
-      { v: '批價C', l: '批價C（VIP經銷）' }
-    ]));
-    grid.appendChild(makeInput('crm-f-extra-disc', '專屬額外折扣率（1 = 不折，0.95 = 再95折）', 'number', '1'));
-    grid.appendChild(makeSelect('crm-f-status', '帳戶狀態', [
-      { v: '啟用', l: '啟用' },
-      { v: '停用', l: '停用' }
-    ]));
-    grid.appendChild(makeInput('crm-f-note', '內部備註', 'text', '選填客戶屬性或合作條件', true));
-
-    body.appendChild(grid);
-
-    // 多聯絡人與官方 LINE ID 區塊
-    const contactSec = document.createElement('div');
-    contactSec.style.cssText = 'margin-top:16px; padding-top:14px; border-top:1px solid #e2e8f0;';
-
-    const cHead = document.createElement('div');
-    cHead.style.cssText = 'display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;';
-    const cTitle = document.createElement('strong');
-    cTitle.style.fontSize = '13.5px';
-    cTitle.textContent = '👤 公司／帳戶聯絡人員清單（同一公司可設多位窗口與官方 LINE ID）';
-    const btnAddC = document.createElement('button');
-    btnAddC.type = 'button';
-    btnAddC.className = 'btn btn-outline btn-xs';
-    btnAddC.textContent = '＋ 新增聯絡窗口';
-    btnAddC.addEventListener('click', () => {
-      this.editingContacts.push({
-        contact_id: '',
-        name: '',
-        role: '採購窗口',
-        phone: '',
-        email: '',
-        lineId: '',
-        canOrder: true,
-        status: '啟用'
-      });
-      this._renderModalContactsList();
-    });
-    cHead.appendChild(cTitle);
-    cHead.appendChild(btnAddC);
-    contactSec.appendChild(cHead);
-
-    const cList = document.createElement('div');
-    cList.id = 'crm-modal-contacts-list';
-    contactSec.appendChild(cList);
-    body.appendChild(contactSec);
-
-    const foot = document.createElement('div');
-    foot.className = 'modal-foot';
-    const hint = document.createElement('span');
-    hint.style.cssText = 'font-size:12px; color:#64748b;';
-    hint.textContent = '儲存至 DB_CRM ➔ 會員主檔 ＋ 會員聯絡人';
-    const tools = document.createElement('div');
-    tools.className = 'toolbar-group';
-
-    const btnCancel = document.createElement('button');
-    btnCancel.type = 'button';
-    btnCancel.className = 'btn btn-outline';
-    btnCancel.textContent = '取消';
-    btnCancel.addEventListener('click', () => overlay.classList.remove('open'));
-
-    const btnSave = document.createElement('button');
-    btnSave.type = 'button';
-    btnSave.id = 'btn-crm-save-member';
-    btnSave.className = 'btn btn-success';
-    btnSave.textContent = '💾 儲存會員資料';
-    btnSave.addEventListener('click', () => this.saveMemberFromModal());
-
-    tools.appendChild(btnCancel);
-    tools.appendChild(btnSave);
-    foot.appendChild(hint);
-    foot.appendChild(tools);
-
-    box.appendChild(head);
-    box.appendChild(body);
-    box.appendChild(foot);
-    overlay.appendChild(box);
-    document.body.appendChild(overlay);
-  },
-
-  openMemberModal: function(member) {
-    this.editingMember = member || null;
-    const title = document.getElementById('crm-mem-modal-title');
-    if (title) {
-      title.textContent = member
-        ? `✏️ 編輯會員：[${member.member_id}] ${member.name}`
-        : '＋ 新增公司／個人經銷會員（自動配發 MEYA 六碼編號）';
-    }
-
-    const tierSel = document.getElementById('crm-f-tier');
-    if (tierSel) {
-      tierSel.textContent = '';
-      this.tierRules.forEach(r => {
-        const opt = document.createElement('option');
-        opt.value = r.name;
-        opt.textContent = r.name;
-        tierSel.appendChild(opt);
-      });
-      tierSel.addEventListener('change', () => {
-        const hit = this.tierRules.find(r => r.name === tierSel.value);
-        const pfSel = document.getElementById('crm-f-price-field');
-        if (hit && pfSel) pfSel.value = hit.priceField || 'price';
-      });
-    }
-
-    const setVal = (id, v) => { const el = document.getElementById(id); if (el) el.value = v !== undefined && v !== null ? String(v) : ''; };
-    setVal('crm-f-id', member ? member.member_id : '');
-    setVal('crm-f-type', member ? member.memberType : '公司經銷');
-    setVal('crm-f-name', member ? member.name : '');
-    setVal('crm-f-taxid', member ? member.taxId : '');
-    setVal('crm-f-phone', member ? member.phone : '');
-    setVal('crm-f-email', member ? member.email : '');
-    setVal('crm-f-tier', member ? member.tier : '初階經銷');
-    setVal('crm-f-tier-lock', member ? member.tierLock : '自動計算');
-    setVal('crm-f-price-field', member ? member.priceField : '批價A');
-    setVal('crm-f-extra-disc', member ? member.extraDiscount : 1);
-    setVal('crm-f-status', member ? member.status : '啟用');
-    setVal('crm-f-note', member ? member.note : '');
-
-    this.editingContacts = (member && Array.isArray(member.contacts) && member.contacts.length > 0)
-      ? member.contacts.map(c => ({ ...c }))
-      : [{ contact_id: '', name: '', role: '負責人', phone: '', email: '', lineId: '', canOrder: true, status: '啟用' }];
-
-    this._renderModalContactsList();
-    document.getElementById('crm-member-modal').classList.add('open');
-  },
-
-  _renderModalContactsList: function() {
-    const container = document.getElementById('crm-modal-contacts-list');
-    if (!container) return;
-    container.textContent = '';
-
-    this.editingContacts.forEach((c, idx) => {
-      const row = document.createElement('div');
-      row.className = 'crm-contact-row';
-
-      const makeInp = (ph, val, key) => {
-        const inp = document.createElement('input');
-        inp.type = 'text';
-        inp.className = 'input-ctrl';
-        inp.placeholder = ph;
-        inp.value = val || '';
-        inp.addEventListener('input', () => { c[key] = inp.value; });
-        return inp;
-      };
-
-      const roleSel = document.createElement('select');
-      roleSel.className = 'input-ctrl';
-      ['負責人', '採購窗口', '會計對帳', '門市店長'].forEach(r => {
-        const opt = document.createElement('option');
-        opt.value = r;
-        opt.textContent = r;
-        if ((c.role || '採購窗口') === r) opt.selected = true;
-        roleSel.appendChild(opt);
-      });
-      roleSel.addEventListener('change', () => { c.role = roleSel.value; });
-
-      const chkLbl = document.createElement('label');
-      chkLbl.style.cssText = 'font-size:11.5px; display:flex; align-items:center; gap:4px; white-space:nowrap;';
-      const chk = document.createElement('input');
-      chk.type = 'checkbox';
-      chk.checked = c.canOrder !== false;
-      chk.addEventListener('change', () => { c.canOrder = chk.checked; });
-      chkLbl.appendChild(chk);
-      chkLbl.appendChild(document.createTextNode('可下單'));
-
-      const rmBtn = document.createElement('button');
-      rmBtn.type = 'button';
-      rmBtn.className = 'btn btn-danger btn-xs';
-      rmBtn.textContent = '✕';
-      rmBtn.addEventListener('click', () => {
-        this.editingContacts.splice(idx, 1);
-        this._renderModalContactsList();
-      });
-
-      row.appendChild(makeInp('聯絡人姓名 *', c.name, 'name'));
-      row.appendChild(roleSel);
-      row.appendChild(makeInp('手機號碼', c.phone, 'phone'));
-      row.appendChild(makeInp('Email', c.email, 'email'));
-      row.appendChild(makeInp('官方 LINE ID（預留）', c.lineId, 'lineId'));
-      row.appendChild(chkLbl);
-      row.appendChild(rmBtn);
-      container.appendChild(row);
-    });
-  },
-
-  saveMemberFromModal: async function() {
-    if (this.isSavingMember) return;
-    const getVal = id => { const el = document.getElementById(id); return el ? el.value.trim() : ''; };
-
-    const payload = {
-      member_id: getVal('crm-f-id'),
-      memberType: getVal('crm-f-type'),
-      name: getVal('crm-f-name'),
-      taxId: getVal('crm-f-taxid'),
-      phone: getVal('crm-f-phone'),
-      email: getVal('crm-f-email'),
-      tier: getVal('crm-f-tier'),
-      tierLock: getVal('crm-f-tier-lock'),
-      priceField: getVal('crm-f-price-field'),
-      extraDiscount: getVal('crm-f-extra-disc') || '1',
-      status: getVal('crm-f-status'),
-      note: getVal('crm-f-note'),
-      contacts: this.editingContacts.filter(c => String(c.name || '').trim() !== '')
-    };
-
-    this.isSavingMember = true;
-    const btn = document.getElementById('btn-crm-save-member');
-    if (btn) { btn.disabled = true; btn.textContent = '⏳ 儲存中...'; }
-
-    try {
-      const json = await AdminCore.apiPost('saveMemberRecord', payload);
-      if (json.status !== 'success') {
-        if (AdminCore.handleAuthFailure(json.message)) return;
-        throw new Error(json.message);
-      }
-      const d = json.data || {};
-      alert(`✅ 會員資料已儲存！（會員編號：${d.member_id || payload.member_id}）`);
-      document.getElementById('crm-member-modal').classList.remove('open');
-      await this.loadOverview();
-      if (this.selectedMemberId && this.selectedMemberId === (d.member_id || payload.member_id)) {
-        await this.loadMemberCartAndHistory(this.selectedMemberId);
-      }
-    } catch (err) {
-      alert('❌ 儲存會員失敗：' + err.message);
-    } finally {
-      this.isSavingMember = false;
-      if (btn) { btn.disabled = false; btn.textContent = '💾 儲存會員資料'; }
-    }
-  },
-
-  _ensureApproveAppModal: function() {
-    if (document.getElementById('crm-approve-modal')) return;
-
-    const overlay = document.createElement('div');
-    overlay.id = 'crm-approve-modal';
-    overlay.className = 'modal-overlay';
-
-    const box = document.createElement('div');
-    box.className = 'modal-box';
-    box.style.maxWidth = '500px';
-
-    const head = document.createElement('div');
-    head.className = 'modal-head';
-    const title = document.createElement('span');
-    title.textContent = '✅ 核准會員申請並設定起始等級';
-    const closeX = document.createElement('button');
-    closeX.type = 'button';
-    closeX.className = 'btn btn-icon-close';
-    closeX.textContent = '✕';
-    closeX.addEventListener('click', () => overlay.classList.remove('open'));
-    head.appendChild(title);
-    head.appendChild(closeX);
-
-    const body = document.createElement('div');
-    body.className = 'edit-modal-body';
-    body.style.padding = '18px 20px';
-
-    const infoDiv = document.createElement('div');
-    infoDiv.id = 'crm-approve-info';
-    infoDiv.style.cssText = 'background:#f8fafc; border:1px solid #e2e8f0; border-radius:6px; padding:10px 12px; font-size:13px; margin-bottom:12px; line-height:1.6;';
-    body.appendChild(infoDiv);
-
-    const grid = document.createElement('div');
-    grid.className = 'edit-fields-grid';
-
-    const tWrap = document.createElement('div');
-    tWrap.className = 'edit-field-item';
-    const tLbl = document.createElement('label');
-    tLbl.textContent = '核准起始等級';
-    const tSel = document.createElement('select');
-    tSel.id = 'crm-app-approve-tier';
-    tSel.className = 'input-ctrl';
-    tWrap.appendChild(tLbl);
-    tWrap.appendChild(tSel);
-
-    const pWrap = document.createElement('div');
-    pWrap.className = 'edit-field-item';
-    const pLbl = document.createElement('label');
-    pLbl.textContent = '適用批價欄位';
-    const pSel = document.createElement('select');
-    pSel.id = 'crm-app-approve-price';
-    pSel.className = 'input-ctrl';
-    ['price', '批價A', '批價B', '批價C'].forEach(v => {
-      const opt = document.createElement('option');
-      opt.value = v;
-      opt.textContent = v === 'price' ? '零售定價 (price)' : v;
-      pSel.appendChild(opt);
-    });
-    pWrap.appendChild(pLbl);
-    pWrap.appendChild(pSel);
-
-    grid.appendChild(tWrap);
-    grid.appendChild(pWrap);
-    body.appendChild(grid);
-
-    const foot = document.createElement('div');
-    foot.className = 'modal-foot';
-    const tools = document.createElement('div');
-    tools.className = 'toolbar-group';
-    const btnCancel = document.createElement('button');
-    btnCancel.type = 'button';
-    btnCancel.className = 'btn btn-outline';
-    btnCancel.textContent = '取消';
-    btnCancel.addEventListener('click', () => overlay.classList.remove('open'));
-
-    const btnConfirm = document.createElement('button');
-    btnConfirm.type = 'button';
-    btnConfirm.id = 'btn-crm-confirm-approve';
-    btnConfirm.className = 'btn btn-success';
-    btnConfirm.textContent = '✅ 確認核准並配發編號';
-    btnConfirm.addEventListener('click', () => this.confirmApproveApplication());
-
-    tools.appendChild(btnCancel);
-    tools.appendChild(btnConfirm);
-    foot.appendChild(document.createElement('span'));
-    foot.appendChild(tools);
-
-    box.appendChild(head);
-    box.appendChild(body);
-    box.appendChild(foot);
-    overlay.appendChild(box);
-    document.body.appendChild(overlay);
-  },
-
-  openApproveModal: function(app) {
-    this.approvingApp = app;
-    const infoEl = document.getElementById('crm-approve-info');
-    if (infoEl) {
-      infoEl.textContent = `申請客戶：${app.name}（${app.memberType}）｜ 聯絡人：${app.contactName} ｜ LINE ID：${app.lineId || '未填'}`;
-    }
-    const tSel = document.getElementById('crm-app-approve-tier');
-    const pSel = document.getElementById('crm-app-approve-price');
-    if (tSel) {
-      tSel.textContent = '';
-      this.tierRules.forEach(r => {
-        const opt = document.createElement('option');
-        opt.value = r.name;
-        opt.textContent = r.name;
-        if (r.name === '初階經銷') opt.selected = true;
-        tSel.appendChild(opt);
-      });
-    }
-    if (pSel) pSel.value = '批價A';
-    document.getElementById('crm-approve-modal').classList.add('open');
-  },
-
-  confirmApproveApplication: async function() {
-    if (!this.approvingApp) return;
-    const btn = document.getElementById('btn-crm-confirm-approve');
-    if (btn) { btn.disabled = true; btn.textContent = '⏳ 轉正建檔中...'; }
-    try {
-      const json = await AdminCore.apiPost('approveMemberApplication', {
-        app_id: this.approvingApp.app_id,
-        tier: document.getElementById('crm-app-approve-tier').value,
-        priceField: document.getElementById('crm-app-approve-price').value
-      });
-      if (json.status !== 'success') {
-        if (AdminCore.handleAuthFailure(json.message)) return;
-        throw new Error(json.message);
-      }
-      const d = json.data || {};
-      alert(d.mergedIntoExisting
-        ? `✅ 偵測到同統編／電話公司已存在，已自動將此聯絡人併入既有會員 [${d.member_id}]！`
-        : `✅ 核准完成！已自動配發正式會員編號：${d.member_id}`);
-      document.getElementById('crm-approve-modal').classList.remove('open');
-      await this.loadOverview();
-    } catch (err) {
-      alert('❌ 核准失敗：' + err.message);
-    } finally {
-      if (btn) { btn.disabled = false; btn.textContent = '✅ 確認核准並配發編號'; }
-    }
-  },
-
-  _ensureNewAppModal: function() {
-    if (document.getElementById('crm-new-app-modal')) return;
-
-    const overlay = document.createElement('div');
-    overlay.id = 'crm-new-app-modal';
-    overlay.className = 'modal-overlay';
-
-    const box = document.createElement('div');
-    box.className = 'modal-box';
-    box.style.maxWidth = '560px';
-
-    const head = document.createElement('div');
-    head.className = 'modal-head';
-    const title = document.createElement('span');
-    title.textContent = '＋ 登錄新會員申請（進入獨立申請審核表）';
-    const closeX = document.createElement('button');
-    closeX.type = 'button';
-    closeX.className = 'btn btn-icon-close';
-    closeX.textContent = '✕';
-    closeX.addEventListener('click', () => overlay.classList.remove('open'));
-    head.appendChild(title);
-    head.appendChild(closeX);
-
-    const body = document.createElement('div');
-    body.className = 'edit-modal-body';
-    body.style.padding = '18px 20px';
-
-    const grid = document.createElement('div');
-    grid.className = 'edit-fields-grid';
-
-    const makeInp = (id, lblTxt, ph, full) => {
-      const w = document.createElement('div');
-      w.className = 'edit-field-item' + (full ? ' full-span' : '');
-      const l = document.createElement('label');
-      l.textContent = lblTxt;
-      const i = document.createElement('input');
-      i.type = 'text';
-      i.id = id;
-      i.className = 'input-ctrl';
-      i.placeholder = ph || '';
-      w.appendChild(l);
-      w.appendChild(i);
-      return w;
-    };
-
-    const typeW = document.createElement('div');
-    typeW.className = 'edit-field-item';
-    const typeL = document.createElement('label');
-    typeL.textContent = '申請類型 *';
-    const typeS = document.createElement('select');
-    typeS.id = 'crm-newapp-type';
-    typeS.className = 'input-ctrl';
-    ['公司經銷', '個人經銷'].forEach(v => {
-      const o = document.createElement('option');
-      o.value = v;
-      o.textContent = v;
-      typeS.appendChild(o);
-    });
-    typeW.appendChild(typeL);
-    typeW.appendChild(typeS);
-
-    grid.appendChild(typeW);
-    grid.appendChild(makeInp('crm-newapp-taxid', '統一編號（公司經銷 8 碼）', '93428866'));
-    grid.appendChild(makeInp('crm-newapp-name', '公司／店鋪／客戶名稱 *', '例：晨光選品店', true));
-    grid.appendChild(makeInp('crm-newapp-contact', '申請聯絡人姓名 *', '例：林小姐'));
-    grid.appendChild(makeInp('crm-newapp-role', '職稱角色', '負責人 / 採購窗口'));
-    grid.appendChild(makeInp('crm-newapp-phone', '聯絡電話 *', '0912345678'));
-    grid.appendChild(makeInp('crm-newapp-line', '官方 LINE ID（預留）', 'LINE 顯示名稱或 ID'));
-    grid.appendChild(makeInp('crm-newapp-email', '通知 Email（選填）', 'buyer@example.com', true));
-    grid.appendChild(makeInp('crm-newapp-note', '申請備註', '例：Instagram 直播主 / 實體飾品店', true));
-    body.appendChild(grid);
-
-    const foot = document.createElement('div');
-    foot.className = 'modal-foot';
-    const tools = document.createElement('div');
-    tools.className = 'toolbar-group';
-    const btnCancel = document.createElement('button');
-    btnCancel.type = 'button';
-    btnCancel.className = 'btn btn-outline';
-    btnCancel.textContent = '取消';
-    btnCancel.addEventListener('click', () => overlay.classList.remove('open'));
-
-    const btnSub = document.createElement('button');
-    btnSub.type = 'button';
-    btnSub.id = 'btn-crm-submit-newapp';
-    btnSub.className = 'btn btn-primary';
-    btnSub.textContent = '📝 送入申請審核表';
-    btnSub.addEventListener('click', () => this.submitNewApplicationFromModal());
-
-    tools.appendChild(btnCancel);
-    tools.appendChild(btnSub);
-    foot.appendChild(document.createElement('span'));
-    foot.appendChild(tools);
-
-    box.appendChild(head);
-    box.appendChild(body);
-    box.appendChild(foot);
-    overlay.appendChild(box);
-    document.body.appendChild(overlay);
-  },
-
-  openNewApplicationModal: function() {
-    ['crm-newapp-taxid', 'crm-newapp-name', 'crm-newapp-contact', 'crm-newapp-phone', 'crm-newapp-line', 'crm-newapp-email', 'crm-newapp-note'].forEach(id => {
-      const el = document.getElementById(id);
-      if (el) el.value = '';
-    });
-    document.getElementById('crm-new-app-modal').classList.add('open');
-  },
-
-  submitNewApplicationFromModal: async function() {
-    const getVal = id => { const el = document.getElementById(id); return el ? el.value.trim() : ''; };
-    const btn = document.getElementById('btn-crm-submit-newapp');
-    if (btn) { btn.disabled = true; btn.textContent = '⏳ 送出中...'; }
-    try {
-      const json = await AdminCore.apiPost('submitMemberApplication', {
-        memberType: getVal('crm-newapp-type'),
-        taxId: getVal('crm-newapp-taxid'),
-        name: getVal('crm-newapp-name'),
-        contactName: getVal('crm-newapp-contact'),
-        contactRole: getVal('crm-newapp-role') || '負責人',
-        phone: getVal('crm-newapp-phone'),
-        lineId: getVal('crm-newapp-line'),
-        email: getVal('crm-newapp-email'),
-        note: getVal('crm-newapp-note')
-      });
-      if (json.status !== 'success') {
-        if (AdminCore.handleAuthFailure(json.message)) return;
-        throw new Error(json.message);
-      }
-      alert('✅ ' + (json.message || '已登錄至會員申請審核表'));
-      document.getElementById('crm-new-app-modal').classList.remove('open');
-      await this.loadOverview();
-    } catch (err) {
-      alert('❌ 登錄申請失敗：' + err.message);
-    } finally {
-      if (btn) { btn.disabled = false; btn.textContent = '📝 送入申請審核表'; }
+      if (btn) { btn.disabled = false; btn.textContent = '🚀 送出訂單轉入 POS（並清零購物車）'; }
     }
   }
 };
