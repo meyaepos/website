@@ -7,8 +7,8 @@
   <meta name="robots" content="noindex, nofollow">
   <title>MEYA 內部管理專區</title>
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="./css/admin.css?v=20261208d">
-  <link rel="stylesheet" href="./css/labels.css?v=20261208d">
+  <link rel="stylesheet" href="./css/admin.css?v=20261208e">
+  <link rel="stylesheet" href="./css/labels.css?v=20261208e">
   <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.min.js"></script>
   <style>
@@ -26,10 +26,6 @@
     .nav-accordion-panel { display: none; padding: 2px 0 4px 8px; }
     .nav-accordion-group.open .nav-accordion-panel { display: block; }
     .nav-accordion-panel .nav-item { font-size: 13px; padding: 8px 12px; }
-    .nav-tag-soon {
-      font-size: 10px; padding: 1px 6px; border-radius: 999px;
-      background: rgba(148, 163, 184, 0.22); color: inherit; opacity: 0.78; margin-left: auto;
-    }
     .phase2-placeholder {
       padding: 24px 22px; background: #f8fafc; border: 1px dashed #cbd5e1;
       border-radius: 8px; color: #475569; line-height: 1.8; font-size: 13.5px;
@@ -41,7 +37,7 @@
 </head>
 <body>
 
-  <!-- 登入驗證畫面（雙密碼分權 ＋ 預留官方 LINE 掃碼 2FA 待機區塊） -->
+  <!-- 登入驗證畫面（雙密碼分權 ＋ 官方 LINE 掃碼 2FA 待機插槽） -->
   <div id="login-screen" class="login-screen">
     <div class="login-card">
       <div class="login-brand">is Meya</div>
@@ -88,11 +84,9 @@
           </div>
           <div class="nav-item" data-tab="tab-pos-returns" data-group-label="POS 系統">
             <span>退換貨與作廢管理</span>
-            <span class="nav-tag-soon">3-4</span>
           </div>
           <div class="nav-item" data-tab="tab-pos-cash" data-group-label="POS 系統">
             <span>零用金與現金核對</span>
-            <span class="nav-tag-soon">3-4B</span>
           </div>
           <div class="nav-item" data-tab="tab-pos-hub" data-group-label="POS 系統">
             <span>手機掃碼作業專區</span>
@@ -224,31 +218,13 @@
 
         <section id="tab-pos-returns" class="tab-panel">
           <div class="card" id="pos-returns-root">
-            <div class="card-head">
-              <div>
-                <h3>退換貨與作廢管理（預埋電子發票作廢／折讓單介面）</h3>
-                <p class="card-desc">支援整筆作廢、部分退貨、一退一換差額結算，並依原出貨據點精準回補倉庫或門市庫存。</p>
-              </div>
-            </div>
-            <div class="phase2-placeholder">
-              <strong>模組工作區已就緒（預計階段 3-4 掛載 <code>ReturnEngine.gs</code> ＋ <code>admin-pos-returns.js</code>）：</strong>
-              一般人員與超級管理員皆可依原銷售單號執行退貨、換貨補退差額與整筆作廢，並預留台灣電子發票（二聯／三聯／載具／作廢與折讓單號）對接欄位。
-            </div>
+            <div class="empty-cell">退換貨與作廢管理模組初始化中...</div>
           </div>
         </section>
 
         <section id="tab-pos-cash" class="tab-panel">
           <div class="card" id="pos-cash-root">
-            <div class="card-head">
-              <div>
-                <h3>門市零用金盤點與 ATM 存款交接核對</h3>
-                <p class="card-desc">記錄每日開店預留找零金盤點、當日現金收支自動核對，以及關店由專人透過 ATM 存入公司帳戶之金額與交接留痕。</p>
-              </div>
-            </div>
-            <div class="phase2-placeholder">
-              <strong>模組工作區已就緒（預計階段 3-4B 掛載 <code>CashDrawerEngine.gs</code> ＋ <code>admin-pos-cash.js</code>）：</strong>
-              開店先點收找零金 ➔ 系統自動累計當日現金實收與現金退貨 ➔ 關店實盤核對盈虧並登記 ATM 存款經手人、時間與存款單末碼備註。
-            </div>
+            <div class="empty-cell">門市零用金與現金核對模組初始化中...</div>
           </div>
         </section>
 
@@ -1109,23 +1085,25 @@
     </div>
   </div>
 
-  <script src="./js/config.js?v=20261208d"></script>
-  <script src="./js/scanner-engine.js?v=20261208d"></script>
-  <script src="./js/admin/admin-core.js?v=20261208d"></script>
-  <script src="./js/admin/admin-products.js?v=20261208d"></script>
-  <script src="./js/admin/admin-media-upload.js?v=20261208d"></script>
-  <script src="./js/admin/admin-excel.js?v=20261208d"></script>
-  <script src="./js/admin/admin-content.js?v=20261208d"></script>
-  <script src="./js/admin/inventory/admin-inventory.js?v=20261208d"></script>
-  <script src="./js/admin/inventory/admin-inventory-ops.js?v=20261208d"></script>
-  <script src="./js/admin/inventory/admin-transfers.js?v=20261208d"></script>
-  <script src="./js/admin/inventory/admin-labels.js?v=20261208d"></script>
-  <script src="./js/admin/crm/admin-crm.js?v=20261208d"></script>
-  <script src="./js/admin/crm/admin-crm-modals.js?v=20261208d"></script>
-  <script src="./js/admin/pos/admin-pos.js?v=20261208d"></script>
-  <script src="./js/admin/pos/admin-pos-orders.js?v=20261208d"></script>
-  <script src="./js/admin/reports/admin-reports.js?v=20261208d"></script>
-  <script src="./js/admin/reports/admin-archive.js?v=20261208d"></script>
-  <script src="./js/admin/admin-site.js?v=20261208d"></script>
+  <script src="./js/config.js?v=20261208e"></script>
+  <script src="./js/scanner-engine.js?v=20261208e"></script>
+  <script src="./js/admin/admin-core.js?v=20261208e"></script>
+  <script src="./js/admin/admin-products.js?v=20261208e"></script>
+  <script src="./js/admin/admin-media-upload.js?v=20261208e"></script>
+  <script src="./js/admin/admin-excel.js?v=20261208e"></script>
+  <script src="./js/admin/admin-content.js?v=20261208e"></script>
+  <script src="./js/admin/inventory/admin-inventory.js?v=20261208e"></script>
+  <script src="./js/admin/inventory/admin-inventory-ops.js?v=20261208e"></script>
+  <script src="./js/admin/inventory/admin-transfers.js?v=20261208e"></script>
+  <script src="./js/admin/inventory/admin-labels.js?v=20261208e"></script>
+  <script src="./js/admin/crm/admin-crm.js?v=20261208e"></script>
+  <script src="./js/admin/crm/admin-crm-modals.js?v=20261208e"></script>
+  <script src="./js/admin/pos/admin-pos.js?v=20261208e"></script>
+  <script src="./js/admin/pos/admin-pos-orders.js?v=20261208e"></script>
+  <script src="./js/admin/pos/admin-pos-returns.js?v=20261208e"></script>
+  <script src="./js/admin/pos/admin-pos-cash.js?v=20261208e"></script>
+  <script src="./js/admin/reports/admin-reports.js?v=20261208e"></script>
+  <script src="./js/admin/reports/admin-archive.js?v=20261208e"></script>
+  <script src="./js/admin/admin-site.js?v=20261208e"></script>
 </body>
 </html>
