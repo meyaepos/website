@@ -1,10 +1,11 @@
 /**
  * 檔案路徑：/js/admin/pos/admin-pos-orders.js
- * 模組：POS 倉庫訂單、庫存警戒確認區、正式銷售單稽核與轉銷／調單彈窗子模組
+ * 模組：POS 倉庫訂單（含門市急調支援連動）、正式銷售單稽核（含據點與發票資訊）與轉銷／調單彈窗
  *
  * 內建第一階段基礎資安防護：
  * 1. 全檔採用純 DOM (createElement + textContent) 安全建構，零 innerHTML 防 XSS
  * 2. 訂單取消、調單、轉銷與作廢沖銷一律經 AdminCore.apiPost 安全通道驗證 Session
+ * 3. 轉銷彈窗之整筆折數／折讓與統編載具由後端 POS_DB.gs 強制重算與格式驗證
  */
 window.AdminPosOrders = {
   ordersSubTab: 'orders',
@@ -54,21 +55,18 @@ window.AdminPosOrders = {
     head.className = 'card-head';
     const titleWrap = document.createElement('div');
     const h3 = document.createElement('h3');
-    h3.textContent = '倉庫訂單管理、庫存警戒確認區與正式銷售單稽核';
+    h3.textContent = '倉庫訂單管理、門市急調支援確認與正式銷售單稽核';
     const desc = document.createElement('p');
     desc.className = 'card-desc';
-    desc.textContent = '訂單預扣庫存與正式銷售單雙庫分離；訂單轉銷售時原子核銷預扣量並扣減實體庫存，數據 100% 對標。';
-    titleWrap.appendChild(h3);
-    titleWrap.appendChild(desc);
+    desc.textContent = '支援倉庫預扣＋門市急調鎖定、一鍵轉正式銷售（含整筆折扣與電子發票欄位）及一般人員實名作廢沖銷。';
+    titleWrap.appendChild(h3); titleWrap.appendChild(desc);
 
     const tools = document.createElement('div');
     tools.className = 'toolbar-group';
     tools.style.gap = '8px';
 
     const btnInit = document.createElement('button');
-    btnInit.type = 'button';
-    btnInit.className = 'btn btn-outline';
-    btnInit.textContent = '⚙️ 檢查雙庫分頁';
+    btnInit.type = 'button'; btnInit.className = 'btn btn-outline'; btnInit.textContent = '⚙️ 檢查雙庫分頁';
     btnInit.addEventListener('click', async () => {
       try {
         const json = await AdminCore.apiPost('initPosSchema', {});
@@ -81,48 +79,36 @@ window.AdminPosOrders = {
     });
 
     const btnReload = document.createElement('button');
-    btnReload.type = 'button';
-    btnReload.id = 'btn-pos-reload-orders';
-    btnReload.className = 'btn btn-primary';
+    btnReload.type = 'button'; btnReload.id = 'btn-pos-reload-orders'; btnReload.className = 'btn btn-primary';
     btnReload.textContent = '🔄 同步庫存與單據';
     btnReload.addEventListener('click', () => AdminPos.loadBootstrap());
 
-    tools.appendChild(btnInit);
-    tools.appendChild(btnReload);
-    head.appendChild(titleWrap);
-    head.appendChild(tools);
+    tools.appendChild(btnInit); tools.appendChild(btnReload);
+    head.appendChild(titleWrap); head.appendChild(tools);
     root.appendChild(head);
 
     const kpiRow = document.createElement('div');
-    kpiRow.id = 'pos-orders-kpi-row';
-    kpiRow.className = 'pos-kpi-row';
+    kpiRow.id = 'pos-orders-kpi-row'; kpiRow.className = 'pos-kpi-row';
     root.appendChild(kpiRow);
 
     const alertBanner = document.createElement('div');
-    alertBanner.id = 'pos-orders-alert-banner';
-    alertBanner.className = 'pos-alert-banner';
+    alertBanner.id = 'pos-orders-alert-banner'; alertBanner.className = 'pos-alert-banner';
     alertBanner.style.display = 'none';
     root.appendChild(alertBanner);
 
-    const subTabs = document.createElement('div');
-    subTabs.className = 'pos-subtabs';
+    const subTabs = document.createElement('div'); subTabs.className = 'pos-subtabs';
 
     const btnTabOrders = document.createElement('button');
-    btnTabOrders.type = 'button';
-    btnTabOrders.id = 'btn-pos-sub-orders';
-    btnTabOrders.className = 'pos-subtab-btn active';
+    btnTabOrders.type = 'button'; btnTabOrders.id = 'btn-pos-sub-orders'; btnTabOrders.className = 'pos-subtab-btn active';
     btnTabOrders.textContent = '📦 倉庫訂單與預扣轉銷';
     btnTabOrders.addEventListener('click', () => this._switchOrdersSubTab('orders'));
 
     const btnTabSales = document.createElement('button');
-    btnTabSales.type = 'button';
-    btnTabSales.id = 'btn-pos-sub-sales';
-    btnTabSales.className = 'pos-subtab-btn';
+    btnTabSales.type = 'button'; btnTabSales.id = 'btn-pos-sub-sales'; btnTabSales.className = 'pos-subtab-btn';
     btnTabSales.textContent = '🧾 正式銷售單紀錄（散客／轉銷／直銷）';
     btnTabSales.addEventListener('click', () => this._switchOrdersSubTab('sales'));
 
-    subTabs.appendChild(btnTabOrders);
-    subTabs.appendChild(btnTabSales);
+    subTabs.appendChild(btnTabOrders); subTabs.appendChild(btnTabSales);
     root.appendChild(subTabs);
 
     // 面板 A：倉庫訂單
@@ -134,32 +120,26 @@ window.AdminPosOrders = {
     oBar.style.cssText = 'margin-bottom:12px; gap:8px; flex-wrap:wrap;';
 
     const oStatusSel = document.createElement('select');
-    oStatusSel.id = 'pos-order-status-filter';
-    oStatusSel.className = 'input-ctrl';
+    oStatusSel.id = 'pos-order-status-filter'; oStatusSel.className = 'input-ctrl';
     [
-      { v: 'OPEN_ALL', l: '全部待處理訂單（含警戒待確認）' },
+      { v: 'OPEN_ALL', l: '全部待處理訂單（含警戒與急調）' },
       { v: 'ALERT_ONLY', l: '🚨 只看庫存不足警戒待確認' },
-      { v: '待備貨', l: '✅ 只看庫存充足待備貨' },
+      { v: 'SUPPORT_ONLY', l: '🟠 只看待門市支援調撥' },
+      { v: '待備貨', l: '✅ 只看倉庫齊全待備貨' },
       { v: '已轉銷售', l: '📦 已轉正式銷售單' },
       { v: '已取消', l: '⬜ 已取消（已釋放預扣）' },
       { v: 'ALL', l: '顯示全部歷史訂單' }
     ].forEach(o => {
-      const opt = document.createElement('option');
-      opt.value = o.v;
-      opt.textContent = o.l;
-      oStatusSel.appendChild(opt);
+      const opt = document.createElement('option'); opt.value = o.v; opt.textContent = o.l; oStatusSel.appendChild(opt);
     });
     oStatusSel.addEventListener('change', () => { this.orderStatusFilter = oStatusSel.value; this._renderOrdersTable(); });
 
     const oSearchInp = document.createElement('input');
-    oSearchInp.type = 'text';
-    oSearchInp.className = 'input-ctrl';
-    oSearchInp.style.minWidth = '240px';
+    oSearchInp.type = 'text'; oSearchInp.className = 'input-ctrl'; oSearchInp.style.minWidth = '240px';
     oSearchInp.placeholder = '搜尋訂單編號、客戶、統編、電話或商品...';
     oSearchInp.addEventListener('input', () => { this.orderSearch = oSearchInp.value; this._renderOrdersTable(); });
 
-    oBar.appendChild(oStatusSel);
-    oBar.appendChild(oSearchInp);
+    oBar.appendChild(oStatusSel); oBar.appendChild(oSearchInp);
     panelOrders.appendChild(oBar);
 
     const ordersContainer = document.createElement('div');
@@ -176,55 +156,36 @@ window.AdminPosOrders = {
     sBar.className = 'toolbar-group';
     sBar.style.cssText = 'margin-bottom:12px; gap:8px; flex-wrap:wrap;';
 
-    const sChanSel = document.createElement('select');
-    sChanSel.className = 'input-ctrl';
+    const sChanSel = document.createElement('select'); sChanSel.className = 'input-ctrl';
     ['ALL', '現場散客', '倉庫訂單轉銷', '倉庫直接銷售'].forEach(c => {
-      const opt = document.createElement('option');
-      opt.value = c;
-      opt.textContent = c === 'ALL' ? '全部銷售管道' : c;
-      sChanSel.appendChild(opt);
+      const opt = document.createElement('option'); opt.value = c; opt.textContent = c === 'ALL' ? '全部銷售管道' : c; sChanSel.appendChild(opt);
     });
     sChanSel.addEventListener('change', () => { this.saleChannelFilter = sChanSel.value; this._renderSalesTable(); });
 
-    const sPaySel = document.createElement('select');
-    sPaySel.className = 'input-ctrl';
+    const sPaySel = document.createElement('select'); sPaySel.className = 'input-ctrl';
     ['ALL', '現金', '匯款', '刷卡'].forEach(p => {
-      const opt = document.createElement('option');
-      opt.value = p;
-      opt.textContent = p === 'ALL' ? '全部收款方式' : p;
-      sPaySel.appendChild(opt);
+      const opt = document.createElement('option'); opt.value = p; opt.textContent = p === 'ALL' ? '全部收款方式' : p; sPaySel.appendChild(opt);
     });
     sPaySel.addEventListener('change', () => { this.salePaymentFilter = sPaySel.value; this._renderSalesTable(); });
 
     const sSearchInp = document.createElement('input');
-    sSearchInp.type = 'text';
-    sSearchInp.className = 'input-ctrl';
-    sSearchInp.style.minWidth = '220px';
-    sSearchInp.placeholder = '搜尋銷售單號、客戶、銷售人員或商品...';
+    sSearchInp.type = 'text'; sSearchInp.className = 'input-ctrl'; sSearchInp.style.minWidth = '220px';
+    sSearchInp.placeholder = '搜尋銷售單號、客戶、人員或商品...';
     sSearchInp.addEventListener('input', () => { this.saleSearch = sSearchInp.value; this._renderSalesTable(); });
 
-    sBar.appendChild(sChanSel);
-    sBar.appendChild(sPaySel);
-    sBar.appendChild(sSearchInp);
+    sBar.appendChild(sChanSel); sBar.appendChild(sPaySel); sBar.appendChild(sSearchInp);
     panelSales.appendChild(sBar);
 
-    const sWrap = document.createElement('div');
-    sWrap.className = 'table-wrap';
+    const sWrap = document.createElement('div'); sWrap.className = 'table-wrap';
     const sTbl = document.createElement('table');
     const sHead = document.createElement('thead');
     const shTr = document.createElement('tr');
-    ['成交時間 / 單號', '管道 / 客戶', '銷售人員 / 收款', '成交明細摘要', '實收金額', '狀態 / 稽核'].forEach(txt => {
-      const th = document.createElement('th');
-      th.textContent = txt;
-      shTr.appendChild(th);
+    ['成交時間 / 單號', '管道 / 據點 / 客戶', '銷售 / 收款 / 發票', '成交明細摘要', '實收 / 折扣', '狀態 / 稽核'].forEach(txt => {
+      const th = document.createElement('th'); th.textContent = txt; shTr.appendChild(th);
     });
-    sHead.appendChild(shTr);
-    sTbl.appendChild(sHead);
-    const sBody = document.createElement('tbody');
-    sBody.id = 'pos-sales-tbody';
-    sTbl.appendChild(sBody);
-    sWrap.appendChild(sTbl);
-    panelSales.appendChild(sWrap);
+    sHead.appendChild(shTr); sTbl.appendChild(sHead);
+    const sBody = document.createElement('tbody'); sBody.id = 'pos-sales-tbody'; sTbl.appendChild(sBody);
+    sWrap.appendChild(sTbl); panelSales.appendChild(sWrap);
     root.appendChild(panelSales);
   },
 
@@ -248,6 +209,8 @@ window.AdminPosOrders = {
     row.textContent = '';
 
     const k = AdminPos.kpis || { alertOrdersCount: 0, pendingOrdersCount: 0, todaySalesCount: 0, todayRevenue: 0 };
+    const supportCount = (AdminPos.orders || []).filter(o => o.status !== '已轉銷售' && o.status !== '已取消' && o.storeSupportCount > 0).length;
+
     const makeCard = (label, val, sub, isDanger, onClick) => {
       const box = document.createElement('div');
       box.className = 'pos-kpi-box' + (isDanger ? ' danger' : '');
@@ -259,31 +222,41 @@ window.AdminPosOrders = {
       return box;
     };
 
-    const jumpAlert = () => {
+    const jumpFilter = targetVal => {
       this._switchOrdersSubTab('orders');
-      this.orderStatusFilter = 'ALERT_ONLY';
+      this.orderStatusFilter = targetVal;
       const sel = document.getElementById('pos-order-status-filter');
-      if (sel) sel.value = 'ALERT_ONLY';
+      if (sel) sel.value = targetVal;
       this._renderOrdersTable();
     };
 
-    row.appendChild(makeCard('🚨 庫存警戒待確認訂單', `${k.alertOrdersCount} 張`, k.alertOrdersCount > 0 ? '點擊篩選並聯繫客戶確認' : '目前無警戒訂單', k.alertOrdersCount > 0, jumpAlert));
-    row.appendChild(makeCard('📦 待備貨／待轉銷單數', `${k.pendingOrdersCount} 張`, '已預扣保留庫存中', false));
-    row.appendChild(makeCard('🧾 今日成交銷售單數', `${k.todaySalesCount} 筆`, '散客 POS ＋ 倉庫銷售', false));
-    row.appendChild(makeCard('💰 今日累計實收業績', AdminPos._fmtMoney(k.todayRevenue), '同步至正式銷售庫', false));
+    row.appendChild(makeCard('🚨 庫存警戒待確認', `${k.alertOrdersCount} 張`, k.alertOrdersCount > 0 ? '點擊篩選並確認' : '目前無警戒單', k.alertOrdersCount > 0, () => jumpFilter('ALERT_ONLY')));
+    row.appendChild(makeCard('🟠 門市急調支援中', `${supportCount} 張`, supportCount > 0 ? '等待門市掃碼下架撥倉' : '目前無急調單', supportCount > 0, () => jumpFilter('SUPPORT_ONLY')));
+    row.appendChild(makeCard('📦 待處理總訂單數', `${k.pendingOrdersCount} 張`, '已預扣保留庫存中', false, () => jumpFilter('OPEN_ALL')));
+    row.appendChild(makeCard('💰 今日累計實收業績', AdminPos._fmtMoney(k.todayRevenue), `今日成交 ${k.todaySalesCount} 筆`, false));
 
     if (banner) {
       banner.textContent = '';
-      if (k.alertOrdersCount > 0) {
+      if (k.alertOrdersCount > 0 || supportCount > 0) {
         banner.style.display = 'flex';
         const msg = document.createElement('span');
-        msg.textContent = `🚨 目前共有 ${k.alertOrdersCount} 張訂單庫存不足進入「警戒待確認區」，請聯繫買方確認數量或交期後調整轉銷！`;
-        const btn = document.createElement('button');
-        btn.type = 'button';
-        btn.className = 'btn btn-danger btn-xs';
-        btn.textContent = '只看警戒訂單';
-        btn.addEventListener('click', jumpAlert);
-        banner.appendChild(msg); banner.appendChild(btn);
+        msg.textContent = `🚨 系統提醒：目前有 ${k.alertOrdersCount} 張庫存不足警戒單、${supportCount} 張待門市急調支援單，請優先處理或前往調撥中心掃碼下架！`;
+        const grp = document.createElement('div');
+        grp.className = 'toolbar-group'; grp.style.gap = '6px';
+
+        if (supportCount > 0) {
+          const bTr = document.createElement('button'); bTr.type = 'button'; bTr.className = 'btn btn-warning btn-xs';
+          bTr.textContent = '🟠 前往門市急調支援';
+          bTr.addEventListener('click', () => AdminCore.activateTab('tab-inv-transfer'));
+          grp.appendChild(bTr);
+        }
+        if (k.alertOrdersCount > 0) {
+          const bAl = document.createElement('button'); bAl.type = 'button'; bAl.className = 'btn btn-danger btn-xs';
+          bAl.textContent = '只看警戒訂單';
+          bAl.addEventListener('click', () => jumpFilter('ALERT_ONLY'));
+          grp.appendChild(bAl);
+        }
+        banner.appendChild(msg); banner.appendChild(grp);
       } else {
         banner.style.display = 'none';
       }
@@ -301,7 +274,8 @@ window.AdminPosOrders = {
       const isClosed = o.status === '已轉銷售' || o.status === '已取消';
       if (f === 'OPEN_ALL' && isClosed) return false;
       if (f === 'ALERT_ONLY' && (isClosed || !o.isAlert)) return false;
-      if (f === '待備貨' && (isClosed || o.isAlert)) return false;
+      if (f === 'SUPPORT_ONLY' && (isClosed || !(o.storeSupportCount > 0))) return false;
+      if (f === '待備貨' && (isClosed || o.isAlert || o.storeSupportCount > 0)) return false;
       if (f === '已轉銷售' && o.status !== '已轉銷售') return false;
       if (f === '已取消' && o.status !== '已取消') return false;
       if (kw) {
@@ -313,7 +287,7 @@ window.AdminPosOrders = {
       }
       return true;
     }).sort((a, b) => {
-      const rank = x => (x.status === '已轉銷售' || x.status === '已取消') ? 3 : (x.isAlert ? 0 : 1);
+      const rank = x => (x.status === '已轉銷售' || x.status === '已取消') ? 4 : (x.isAlert ? 0 : (x.storeSupportCount > 0 ? 1 : 2));
       return rank(a) - rank(b);
     });
 
@@ -327,21 +301,20 @@ window.AdminPosOrders = {
 
     list.forEach(ord => {
       const isClosed = ord.status === '已轉銷售' || ord.status === '已取消';
+      const hasSupport = !isClosed && ord.storeSupportCount > 0;
       const card = document.createElement('div');
-      card.className = 'pos-order-card' + (!isClosed && ord.isAlert ? ' is-alert' : '');
+      card.className = 'pos-order-card' + (!isClosed && ord.isAlert ? ' is-alert' : (hasSupport ? ' is-support' : ''));
 
-      const head = document.createElement('div');
-      head.className = 'pos-order-card-head';
+      const head = document.createElement('div'); head.className = 'pos-order-card-head';
       const info = document.createElement('div');
 
       const line1 = document.createElement('div');
       line1.style.cssText = 'display:flex; align-items:center; gap:8px; flex-wrap:wrap;';
       const idEl = document.createElement('strong'); idEl.style.fontSize = '14.5px'; idEl.textContent = ord.order_id;
       const stPill = document.createElement('span');
-      stPill.className = 'pill ' + (ord.status === '已轉銷售' ? 'pill-ok' : (ord.status === '已取消' ? 'pill-off' : (ord.isAlert ? 'pill-wait' : 'pill-new')));
+      stPill.className = 'pill ' + (ord.status === '已轉銷售' ? 'pill-ok' : (ord.status === '已取消' ? 'pill-off' : ((ord.isAlert || hasSupport) ? 'pill-wait' : 'pill-new')));
       stPill.textContent = ord.status;
-      const srcPill = document.createElement('span');
-      srcPill.className = 'pill pill-off';
+      const srcPill = document.createElement('span'); srcPill.className = 'pill pill-off';
       srcPill.textContent = `${ord.source || '訂單'} ｜ ${ord.reserveStatus}`;
       line1.appendChild(idEl); line1.appendChild(stPill); line1.appendChild(srcPill);
 
@@ -355,19 +328,25 @@ window.AdminPosOrders = {
       info.appendChild(line1); info.appendChild(line2); info.appendChild(line3);
 
       const actions = document.createElement('div');
-      actions.className = 'toolbar-group';
-      actions.style.gap = '6px';
+      actions.className = 'toolbar-group'; actions.style.gap = '6px';
       if (!isClosed) {
+        if (hasSupport) {
+          const bSup = document.createElement('button');
+          bSup.type = 'button'; bSup.className = 'btn btn-warning btn-xs'; bSup.textContent = '🟠 處理門市急調';
+          bSup.addEventListener('click', () => AdminCore.activateTab('tab-inv-transfer'));
+          actions.appendChild(bSup);
+        }
+
         const bConv = document.createElement('button');
         bConv.type = 'button'; bConv.className = 'btn btn-success btn-xs'; bConv.textContent = '✅ 確認轉正式銷售';
         bConv.addEventListener('click', () => this.openConvertOrderModal(ord));
 
         const bAdj = document.createElement('button');
-        bAdj.type = 'button'; bAdj.className = 'btn btn-info btn-xs'; bAdj.textContent = '✏️ 調整數量 / 重算預扣';
+        bAdj.type = 'button'; bAdj.className = 'btn btn-info btn-xs'; bAdj.textContent = '✏️ 調整數量';
         bAdj.addEventListener('click', () => this.openAdjustOrderModal(ord));
 
         const bCan = document.createElement('button');
-        bCan.type = 'button'; bCan.className = 'btn btn-danger btn-xs'; bCan.textContent = '✕ 取消釋放預扣';
+        bCan.type = 'button'; bCan.className = 'btn btn-danger btn-xs'; bCan.textContent = '✕ 取消釋放';
         bCan.addEventListener('click', () => this.cancelOrder(ord));
 
         actions.appendChild(bConv); actions.appendChild(bAdj); actions.appendChild(bCan);
@@ -387,7 +366,7 @@ window.AdminPosOrders = {
         const tbl = document.createElement('table');
         const thead = document.createElement('thead');
         const hTr = document.createElement('tr');
-        ['商品編號', '商品名稱', '批發單價', '需求數', '已預扣保留', '缺貨差額', '小計'].forEach(t => {
+        ['商品編號', '商品名稱', '單價', '需求數', '預扣（🟦倉 / 🟩門市支援）', '缺貨差額', '小計'].forEach(t => {
           const th = document.createElement('th'); th.textContent = t; hTr.appendChild(th);
         });
         thead.appendChild(hTr); tbl.appendChild(thead);
@@ -395,9 +374,22 @@ window.AdminPosOrders = {
         const tbody = document.createElement('tbody');
         ord.items.forEach(it => {
           const tr = document.createElement('tr');
-          [it.productId, it.name, AdminPos._fmtMoney(it.unitPrice), String(it.requestedQty), String(it.reservedQty), it.shortageQty > 0 ? `⚠️ 缺 ${it.shortageQty}` : '充足', AdminPos._fmtMoney(it.subtotal)].forEach((cVal, cIdx) => {
+          const resvDesc = it.stSupportQty > 0
+            ? `🟦倉 ${it.whReservedQty || 0} ＋ 🟩急調 ${it.stSupportQty}`
+            : `🟦倉 ${it.reservedQty || 0}`;
+          const vals = [
+            it.productId,
+            it.name + (it.isSpecialPrice ? ' [🏷️特價]' : ''),
+            AdminPos._fmtMoney(it.unitPrice),
+            String(it.requestedQty),
+            resvDesc,
+            it.shortageQty > 0 ? `⚠️ 缺 ${it.shortageQty}` : '充足',
+            AdminPos._fmtMoney(it.subtotal)
+          ];
+          vals.forEach((cVal, cIdx) => {
             const td = document.createElement('td');
             if (cIdx === 5 && it.shortageQty > 0) td.style.cssText = 'color:#dc2626; font-weight:700;';
+            if (cIdx === 4 && it.stSupportQty > 0) td.style.cssText = 'color:#c2410c; font-weight:700;';
             td.textContent = cVal;
             tr.appendChild(td);
           });
@@ -449,26 +441,34 @@ window.AdminPosOrders = {
       const chPill = document.createElement('span');
       chPill.className = 'pill ' + (s.channel === '現場散客' ? 'pill-off' : (s.channel === '倉庫訂單轉銷' ? 'pill-new' : 'pill-ready'));
       chPill.textContent = s.channel;
+      const locChip = document.createElement('span');
+      locChip.className = s.location === '門市' ? 'pos-loc-chip-st' : 'pos-loc-chip-wh';
+      locChip.style.marginLeft = '4px';
+      locChip.textContent = s.location === '門市' ? '🟩門市' : '🟦倉庫';
       const cDiv = document.createElement('div'); cDiv.style.cssText = 'font-size:12.5px; font-weight:600; margin-top:3px;';
       cDiv.textContent = s.customerName + (s.relatedOrderId ? `（原單 ${s.relatedOrderId}）` : '');
-      tdCust.appendChild(chPill); tdCust.appendChild(cDiv);
+      tdCust.appendChild(chPill); tdCust.appendChild(locChip); tdCust.appendChild(cDiv);
 
       const tdPay = document.createElement('td');
       const spDiv = document.createElement('div'); spDiv.textContent = `銷售：${s.salesPerson}`;
       const pmDiv = document.createElement('div'); pmDiv.style.cssText = 'font-size:12px; color:#2563eb;';
       pmDiv.textContent = `${s.paymentMethod}（${s.paymentStatus}）${s.paymentNote ? '｜' + s.paymentNote : ''}`;
-      tdPay.appendChild(spDiv); tdPay.appendChild(pmDiv);
+      const invDiv = document.createElement('div'); invDiv.style.cssText = 'font-size:11.5px; color:#64748b;';
+      const invExtra = s.invoiceTaxId ? `統編:${s.invoiceTaxId}` : (s.carrierCode ? s.carrierCode : (s.carrierType || ''));
+      invDiv.textContent = `發票：${s.invoiceType || '二聯式'}${invExtra ? '・' + invExtra : ''} [${s.invoiceStatus || '未開立'}]`;
+      tdPay.appendChild(spDiv); tdPay.appendChild(pmDiv); tdPay.appendChild(invDiv);
 
       const tdItems = document.createElement('td');
-      tdItems.style.cssText = 'font-size:12px; color:#334155; max-width:260px;';
-      tdItems.textContent = (s.items || []).map(it => `[${it.productId}] ${it.name} ×${it.qty}`).join('、') || '—';
+      tdItems.style.cssText = 'font-size:12px; color:#334155; max-width:250px;';
+      tdItems.textContent = (s.items || []).map(it => `[${it.productId}] ${it.name}${it.isSpecialPrice ? '(特)' : ''} ×${it.qty}`).join('、') || '—';
 
       const tdAmt = document.createElement('td');
       const netEl = document.createElement('strong'); netEl.textContent = AdminPos._fmtMoney(s.netTotal);
       tdAmt.appendChild(netEl);
       if (s.discountAmount > 0) {
-        const disc = document.createElement('div'); disc.style.cssText = 'font-size:11px; color:#64748b;';
-        disc.textContent = `已折讓 -${AdminPos._fmtMoney(s.discountAmount)}`;
+        const disc = document.createElement('div'); disc.style.cssText = 'font-size:11px; color:#15803d;';
+        const rateTxt = (s.discountMode === '整筆折數' && s.orderDiscountRate < 1) ? `${Math.round(s.orderDiscountRate * 100)}折 ` : '';
+        disc.textContent = `${rateTxt}-${AdminPos._fmtMoney(s.discountAmount)}`;
         tdAmt.appendChild(disc);
       }
 
@@ -479,7 +479,7 @@ window.AdminPosOrders = {
         voidBtn.addEventListener('click', () => this.voidSale(s));
         tdAct.appendChild(okPill); tdAct.appendChild(voidBtn);
       } else {
-        const vPill = document.createElement('span'); vPill.className = 'pill pill-wait'; vPill.textContent = '已作廢回補';
+        const vPill = document.createElement('span'); vPill.className = 'pill pill-wait'; vPill.textContent = s.docStatus || '已作廢';
         const vSub = document.createElement('div'); vSub.style.cssText = 'font-size:11px; color:#991b1b; margin-top:2px;'; vSub.textContent = s.voidReason || '';
         tdAct.appendChild(vPill); tdAct.appendChild(vSub);
       }
@@ -491,7 +491,7 @@ window.AdminPosOrders = {
   },
 
   cancelOrder: async function(ord) {
-    const reason = prompt(`確定取消訂單 [${ord.order_id}] 並釋放預扣庫存？取消原因（選填）：`);
+    const reason = prompt(`確定取消訂單 [${ord.order_id}] 並釋放已預扣庫存？取消原因（選填）：`);
     if (reason === null) return;
     try {
       const json = await AdminCore.apiPost('cancelWarehouseOrder', { order_id: ord.order_id, reason: reason });
@@ -504,9 +504,9 @@ window.AdminPosOrders = {
   },
 
   voidSale: async function(sale) {
-    const reason = prompt(`⚠️ 確定作廢銷售單 [${sale.sale_id}]（實收 ${AdminPos._fmtMoney(sale.netTotal)}）並回補實體庫存？\n請務必填寫作廢／退貨原因：`);
+    const reason = prompt(`⚠️ 確定作廢銷售單 [${sale.sale_id}]（實收 ${AdminPos._fmtMoney(sale.netTotal)}）並回補至【${sale.location || '倉庫'}】實體庫存？\n請務必填寫作廢／退貨原因：`);
     if (reason === null) return;
-    if (!reason.trim()) { alert('請填寫作廢或退貨原因以便留存財務稽核紀錄！'); return; }
+    if (!reason.trim()) { alert('請填寫作廢或退貨原因以便留存稽核紀錄！'); return; }
     try {
       const json = await AdminCore.apiPost('voidSaleRecord', { sale_id: sale.sale_id, reason: reason.trim() });
       if (json.status !== 'success') { if (AdminCore.handleAuthFailure(json.message)) return; throw new Error(json.message); }
@@ -517,71 +517,80 @@ window.AdminPosOrders = {
     }
   },
 
-  // ================= 訂單轉銷彈窗 ＋ 調整數量重算預扣彈窗 =================
+  // ================= 訂單轉銷彈窗（含整筆折數／折讓 ＋ 電子發票）與調單彈窗 =================
 
   _ensureConvertModal: function() {
     if (document.getElementById('pos-convert-modal')) return;
     const overlay = document.createElement('div');
-    overlay.id = 'pos-convert-modal';
-    overlay.className = 'modal-overlay';
+    overlay.id = 'pos-convert-modal'; overlay.className = 'modal-overlay';
 
     const box = document.createElement('div');
-    box.className = 'modal-box';
-    box.style.maxWidth = '540px';
+    box.className = 'modal-box'; box.style.maxWidth = '580px';
 
-    const head = document.createElement('div');
-    head.className = 'modal-head';
-    const title = document.createElement('span'); title.textContent = '✅ 倉庫訂單轉正式銷售單（核銷預扣並扣實體庫存）';
+    const head = document.createElement('div'); head.className = 'modal-head';
+    const title = document.createElement('span'); title.textContent = '✅ 倉庫訂單轉正式銷售單（核銷預扣並扣倉庫實體）';
     const closeX = document.createElement('button'); closeX.type = 'button'; closeX.className = 'btn btn-icon-close'; closeX.textContent = '✕';
     closeX.addEventListener('click', () => overlay.classList.remove('open'));
     head.appendChild(title); head.appendChild(closeX);
 
-    const body = document.createElement('div');
-    body.className = 'edit-modal-body';
-    body.style.padding = '18px 20px';
+    const body = document.createElement('div'); body.className = 'edit-modal-body'; body.style.padding = '16px 20px';
 
     const infoBox = document.createElement('div');
     infoBox.id = 'pos-conv-info';
     infoBox.style.cssText = 'background:#f8fafc; border:1px solid #e2e8f0; border-radius:6px; padding:10px 12px; font-size:13px; margin-bottom:12px; line-height:1.6;';
     body.appendChild(infoBox);
 
-    const grid = document.createElement('div');
-    grid.className = 'edit-fields-grid';
+    const grid = document.createElement('div'); grid.className = 'edit-fields-grid';
 
-    const spWrap = document.createElement('div'); spWrap.className = 'edit-field-item';
-    const spLbl = document.createElement('label'); spLbl.textContent = '負責銷售人員 *';
-    spWrap.appendChild(spLbl); spWrap.appendChild(AdminPos._buildSalespersonSelect('pos-conv-salesperson'));
+    const makeField = (lblTxt, el, full) => {
+      const w = document.createElement('div');
+      w.className = 'edit-field-item' + (full ? ' full-span' : '');
+      const l = document.createElement('label'); l.textContent = lblTxt;
+      w.appendChild(l); w.appendChild(el);
+      return w;
+    };
 
-    const pmWrap = document.createElement('div'); pmWrap.className = 'edit-field-item';
-    const pmLbl = document.createElement('label'); pmLbl.textContent = '收款方式 *';
     const pmSel = document.createElement('select'); pmSel.id = 'pos-conv-payment'; pmSel.className = 'input-ctrl';
     ['匯款', '現金', '刷卡'].forEach(v => { const o = document.createElement('option'); o.value = v; o.textContent = v; pmSel.appendChild(o); });
-    pmWrap.appendChild(pmLbl); pmWrap.appendChild(pmSel);
 
-    const psWrap = document.createElement('div'); psWrap.className = 'edit-field-item';
-    const psLbl = document.createElement('label'); psLbl.textContent = '收款狀態';
     const psSel = document.createElement('select'); psSel.id = 'pos-conv-pay-status'; psSel.className = 'input-ctrl';
     ['已結清', '待對帳'].forEach(v => { const o = document.createElement('option'); o.value = v; o.textContent = v; psSel.appendChild(o); });
-    psWrap.appendChild(psLbl); psWrap.appendChild(psSel);
 
-    const discWrap = document.createElement('div'); discWrap.className = 'edit-field-item';
-    const discLbl = document.createElement('label'); discLbl.textContent = '整單折讓金額 (NT$)';
-    const discInp = document.createElement('input'); discInp.type = 'number'; discInp.min = '0'; discInp.id = 'pos-conv-discount'; discInp.className = 'input-ctrl'; discInp.value = '0';
-    discWrap.appendChild(discLbl); discWrap.appendChild(discInp);
+    const dmSel = document.createElement('select'); dmSel.id = 'pos-conv-disc-mode'; dmSel.className = 'input-ctrl';
+    [{ v: 'AMOUNT', l: '整筆折讓金額 ($)' }, { v: 'RATE', l: '整筆折數 (%，例 85)' }].forEach(o => {
+      const opt = document.createElement('option'); opt.value = o.v; opt.textContent = o.l; dmSel.appendChild(opt);
+    });
 
-    const pNoteWrap = document.createElement('div'); pNoteWrap.className = 'edit-field-item full-span';
-    const pNoteLbl = document.createElement('label'); pNoteLbl.textContent = '收款備註（匯款後五碼 / 卡號末四碼）';
+    const dValInp = document.createElement('input'); dValInp.type = 'number'; dValInp.min = '0'; dValInp.id = 'pos-conv-disc-val'; dValInp.className = 'input-ctrl'; dValInp.value = '0';
+    dmSel.addEventListener('change', () => {
+      dValInp.value = dmSel.value === 'RATE' ? '100' : '0';
+      this._refreshConvertPreview();
+    });
+    dValInp.addEventListener('input', () => this._refreshConvertPreview());
+
+    const invTypeSel = document.createElement('select'); invTypeSel.id = 'pos-conv-inv-type'; invTypeSel.className = 'input-ctrl';
+    ['三聯式', '二聯式', '免開發票'].forEach(v => { const o = document.createElement('option'); o.value = v; o.textContent = v; invTypeSel.appendChild(o); });
+
+    const invTaxInp = document.createElement('input'); invTaxInp.type = 'text'; invTaxInp.maxLength = 8; invTaxInp.id = 'pos-conv-inv-tax'; invTaxInp.className = 'input-ctrl'; invTaxInp.placeholder = '三聯式 8 碼統編';
+
     const pNoteInp = document.createElement('input'); pNoteInp.type = 'text'; pNoteInp.id = 'pos-conv-pay-note'; pNoteInp.className = 'input-ctrl';
-    pNoteWrap.appendChild(pNoteLbl); pNoteWrap.appendChild(pNoteInp);
-
-    const noteWrap = document.createElement('div'); noteWrap.className = 'edit-field-item full-span';
-    const noteLbl = document.createElement('label'); noteLbl.textContent = '出貨與銷售單備註';
     const noteInp = document.createElement('input'); noteInp.type = 'text'; noteInp.id = 'pos-conv-note'; noteInp.className = 'input-ctrl';
-    noteWrap.appendChild(noteLbl); noteWrap.appendChild(noteInp);
 
-    grid.appendChild(spWrap); grid.appendChild(pmWrap); grid.appendChild(psWrap);
-    grid.appendChild(discWrap); grid.appendChild(pNoteWrap); grid.appendChild(noteWrap);
+    grid.appendChild(makeField('負責銷售人員 *', AdminPos._buildSalespersonSelect('pos-conv-salesperson')));
+    grid.appendChild(makeField('收款方式 *', pmSel));
+    grid.appendChild(makeField('收款狀態', psSel));
+    grid.appendChild(makeField('整筆折扣方式（特價品不併用）', dmSel));
+    grid.appendChild(makeField('折扣數值（金額或折數%）', dValInp));
+    grid.appendChild(makeField('電子發票類型', invTypeSel));
+    grid.appendChild(makeField('發票統編（選填）', invTaxInp));
+    grid.appendChild(makeField('收款備註（匯款後五碼 / 卡號）', pNoteInp, true));
+    grid.appendChild(makeField('出貨與銷售單備註', noteInp, true));
     body.appendChild(grid);
+
+    const previewLine = document.createElement('div');
+    previewLine.id = 'pos-conv-preview';
+    previewLine.style.cssText = 'margin-top:12px; padding:10px 12px; background:#f0fdf4; border:1px solid #bbf7d0; border-radius:6px; font-size:13.5px; font-weight:700; color:#166534;';
+    body.appendChild(previewLine);
 
     const foot = document.createElement('div'); foot.className = 'modal-foot';
     const tools = document.createElement('div'); tools.className = 'toolbar-group';
@@ -596,13 +605,28 @@ window.AdminPosOrders = {
     overlay.appendChild(box); document.body.appendChild(overlay);
   },
 
+  _refreshConvertPreview: function() {
+    const el = document.getElementById('pos-conv-preview');
+    if (!el || !this.convertingOrder) return;
+    const dm = document.getElementById('pos-conv-disc-mode')?.value || 'AMOUNT';
+    const dv = Number(document.getElementById('pos-conv-disc-val')?.value || 0);
+    const items = (this.convertingOrder.items || []).map(it => ({
+      isSpecialPrice: Boolean(it.isSpecialPrice), unitPrice: Number(it.unitPrice || 0), qty: Number(it.requestedQty || 0)
+    }));
+    const fin = AdminPos._calcFinancialSummary(items, dm, dm === 'RATE' ? dv : 100, dm === 'AMOUNT' ? dv : 0);
+    el.textContent = `試算實收：${AdminPos._fmtMoney(fin.netTotal)}（原小計 ${AdminPos._fmtMoney(fin.grossTotal)}` +
+      (fin.specialSubtotal > 0 ? `・含特價不折 ${AdminPos._fmtMoney(fin.specialSubtotal)}` : '') +
+      (fin.discountAmount > 0 ? `・整筆折 -${AdminPos._fmtMoney(fin.discountAmount)}` : '') + '）';
+  },
+
   openConvertOrderModal: function(ord) {
     this.convertingOrder = ord;
     const infoEl = document.getElementById('pos-conv-info');
     if (infoEl) {
       infoEl.textContent = `訂單編號：${ord.order_id} ｜ 客戶：${ord.customerName} ｜ 預計總額：${AdminPos._fmtMoney(ord.estimatedTotal)}` +
-        (ord.isAlert ? ' ｜ ⚠️ 此單為警戒單，轉銷時將嚴格檢核實體庫存是否足夠全數出貨' : '');
+        (ord.storeSupportCount > 0 ? ' ｜ 🟠 注意：本單曾觸發門市急調，請確認已完成調撥入倉再轉銷' : '');
     }
+
     const spSel = document.getElementById('pos-conv-salesperson');
     const spCustom = document.getElementById('pos-conv-salesperson-custom');
     if (spSel && ord.salesPerson) {
@@ -614,9 +638,16 @@ window.AdminPosOrders = {
         if (spCustom) { spCustom.style.display = 'block'; spCustom.value = ord.salesPerson; }
       }
     }
-    document.getElementById('pos-conv-discount').value = '0';
+
+    document.getElementById('pos-conv-disc-mode').value = 'AMOUNT';
+    document.getElementById('pos-conv-disc-val').value = '0';
+    const isTaxId = /^\d{8}$/.test(String(ord.matchKey || ''));
+    document.getElementById('pos-conv-inv-type').value = isTaxId ? '三聯式' : '二聯式';
+    document.getElementById('pos-conv-inv-tax').value = isTaxId ? ord.matchKey : '';
     document.getElementById('pos-conv-pay-note').value = '';
     document.getElementById('pos-conv-note').value = ord.note || '';
+
+    this._refreshConvertPreview();
     document.getElementById('pos-convert-modal').classList.add('open');
   },
 
@@ -624,6 +655,15 @@ window.AdminPosOrders = {
     if (!this.convertingOrder || AdminPos.isSubmitting) return;
     const salesPerson = AdminPos._readSalespersonValue('pos-conv-salesperson');
     if (!salesPerson) { alert('請選擇或輸入負責銷售人員！'); return; }
+
+    const discMode = document.getElementById('pos-conv-disc-mode').value;
+    const discVal = Number(document.getElementById('pos-conv-disc-val').value || 0);
+    const invType = document.getElementById('pos-conv-inv-type').value;
+    const invTax = document.getElementById('pos-conv-inv-tax').value.replace(/\D/g, '').slice(0, 8);
+    if (invType === '三聯式' && invTax && invTax.length !== 8) {
+      alert('三聯式發票統一編號須為 8 碼數字！');
+      return;
+    }
 
     AdminPos.isSubmitting = true;
     const btn = document.getElementById('btn-pos-confirm-convert');
@@ -635,7 +675,11 @@ window.AdminPosOrders = {
         salesPerson: salesPerson,
         paymentMethod: document.getElementById('pos-conv-payment').value,
         paymentStatus: document.getElementById('pos-conv-pay-status').value,
-        discountAmount: document.getElementById('pos-conv-discount').value,
+        orderDiscountMode: discMode,
+        orderDiscountRate: discMode === 'RATE' ? (discVal / 100) : 1,
+        discountAmount: discMode === 'AMOUNT' ? discVal : 0,
+        invoiceType: invType,
+        invoiceTaxId: invTax,
         paymentNote: document.getElementById('pos-conv-pay-note').value.trim(),
         note: document.getElementById('pos-conv-note').value.trim()
       });
@@ -655,12 +699,10 @@ window.AdminPosOrders = {
   _ensureAdjustModal: function() {
     if (document.getElementById('pos-adjust-modal')) return;
     const overlay = document.createElement('div');
-    overlay.id = 'pos-adjust-modal';
-    overlay.className = 'modal-overlay';
+    overlay.id = 'pos-adjust-modal'; overlay.className = 'modal-overlay';
 
     const box = document.createElement('div');
-    box.className = 'modal-box edit-modal-box';
-    box.style.maxWidth = '720px';
+    box.className = 'modal-box edit-modal-box'; box.style.maxWidth = '720px';
 
     const head = document.createElement('div'); head.className = 'modal-head';
     const title = document.createElement('span'); title.id = 'pos-adj-title'; title.textContent = '✏️ 調整倉庫訂單數量與重算預扣';
@@ -676,7 +718,7 @@ window.AdminPosOrders = {
     const chkLbl = document.createElement('label'); chkLbl.className = 'checkbox-label';
     const chkPartial = document.createElement('input'); chkPartial.type = 'checkbox'; chkPartial.id = 'pos-adj-allow-partial';
     chkLbl.appendChild(chkPartial);
-    chkLbl.appendChild(document.createTextNode('允許部分缺貨仍保留為「⚠️ 警戒待確認」（取消勾選則要求全數庫存充足）'));
+    chkLbl.appendChild(document.createTextNode('允許部分缺貨仍保留為「⚠️ 警戒待確認」（取消勾選則要求總庫存充足）'));
 
     const noteInp = document.createElement('input'); noteInp.type = 'text'; noteInp.id = 'pos-adj-note'; noteInp.className = 'input-ctrl full-width';
     noteInp.placeholder = '更新訂單備註（例：已與客戶確認調整數量）';
@@ -718,7 +760,7 @@ window.AdminPosOrders = {
     const tbl = document.createElement('table');
     const thead = document.createElement('thead');
     const hTr = document.createElement('tr');
-    ['商品編號', '商品名稱', '原已預扣', '目前可配上限', '調整數量', '單價', '刪'].forEach(t => {
+    ['商品編號', '商品名稱', '原已預扣', '全館可配上限', '調整數量', '單價', '刪'].forEach(t => {
       const th = document.createElement('th'); th.textContent = t; hTr.appendChild(th);
     });
     thead.appendChild(hTr); tbl.appendChild(thead);
