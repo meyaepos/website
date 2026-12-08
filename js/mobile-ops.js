@@ -1,29 +1,64 @@
 /**
  * 檔案路徑：/js/mobile-ops.js
- * 手機現場作業專區主控腳本（純 QR Code 高速掃碼 ＋ 自動轉大寫純英數 ＋ 第一階段基礎資安加固版）
+ * 模組：手機現場作業核心中樞（雙密碼登入與 2FA 待機 ＋ 雙模掃碼 ＋ 模式1 倉庫訂單撿貨 ＋ 模式2 急調與調撥）
  *
  * 內建第一階段基礎資安防護：
- * 1. 全程採 POST JSON Body 傳遞 Session Token，呼叫最小權限 getMobileOpsProducts（絕不下發成本與批價）
- * 2. 保留 LINE LIFF getIDToken() 後端驗簽登入流程（絕不傳送未驗證之 userId）
- * 3. 全檔採用純 DOM (createElement + textContent) 安全渲染，零 innerHTML 防 XSS，圖片強制驗證 https:// 白名單
- * 4. 登出主動呼叫後端撤銷憑證，並立即清空記憶體商品清單、撿貨單、購物車與畫面狀態
+ * 1. 全檔採用純 DOM (createElement + textContent) 安全建構，零 innerHTML 防 XSS
+ * 2. 所有受保護資料與交易一律透過 POST JSON Body 驗證 Session Token，前端零硬編碼密鑰或資料庫 ID
+ * 3. 登出時主動呼叫後端 adminLogout 註銷憑證，並立即停止相機串流、清空記憶體庫存與單據資料
+ * 4. 撿貨防拿錯核對與調撥掃碼二核均由前端防呆＋後端 LockService 原子鎖定雙重保護
  */
 window.MobileOps = {
-  activeMode: 'picking',
+  activeTab: 'pick',
+  isLoading: false,
+  isSubmitting: false,
+
+  admin: null,
   products: [],
-  operator: { name: '未登入', roleGroup: '' },
+  productsByNormId: {},
+  members: [],
+  tierRules: [],
+  salespeople: [],
+  orders: [],
+  transfers: [],
+  transferKpis: null,
 
-  pickingOrderId: '',
-  pickingItems: [],
-  posCart: [],
+  // 模式 1：真實倉庫訂單撿貨狀態
+  activeOrderId: '',
+  pickCounts: {},       // { orderId: { normId: pickedQty } }
+  pickPayment: '匯款',
+  pickInvoiceType: '三聯式',
 
-  init: async function() {
-    this.bindEvents();
-    ScannerEngine.init((code, source) => this.handleIncomingScan(code, source));
-    await this.initAuth();
+  // 模式 2：調撥檢視狀態
+  transferStatusFilter: '待下架確認',
+  quickTrFrom: '倉庫',
+  quickTrTo: '門市',
+  quickTrOpen: false,
+
+  // 鏡頭掃碼與 2FA 輪詢控制
+  _html5Qr: null,
+  _camRunning: false,
+  _lastCamCode: '',
+  _lastCamTime: 0,
+  _toastTimer: null,
+  _twoFaTimer: null,
+  _challengeId: '',
+
+  init: function() {
+    this._bindCoreEvents();
+    if (window.MobileOpsPos && typeof MobileOpsPos.init === 'function') {
+      MobileOpsPos.init();
+    }
+    this.initAuth();
   },
 
-  _normalizeCode: function(raw) {
+  // ================= 0. 基礎工具與通知 =================
+
+  getSessionToken: function() {
+    return sessionStorage.getItem('MEYA_SESSION_TOKEN') || '';
+  },
+
+  normalizeCode: function(raw) {
     if (window.ScannerEngine && typeof ScannerEngine.normalizeCode === 'function') {
       return ScannerEngine.normalizeCode(raw);
     }
@@ -32,621 +67,946 @@ window.MobileOps = {
     return s.toUpperCase().replace(/[^A-Z0-9\-]/g, '').trim().slice(0, 64);
   },
 
-  _sanitizeImageUrl: function(rawUrl) {
-    const clean = String(rawUrl || '').trim();
-    return /^https:\/\//i.test(clean) ? clean : '';
+  fmtMoney: function(val) {
+    const n = Number(val);
+    return Number.isFinite(n) ? ('NT$ ' + Math.round(n).toLocaleString()) : 'NT$ 0';
   },
 
-  bindEvents: function() {
-    document.getElementById('m-login-form').addEventListener('submit', e => {
-      e.preventDefault();
-      this.executeLogin();
-    });
-    document.getElementById('m-btn-logout').addEventListener('click', () => this.lockAndLogout());
-    document.getElementById('m-btn-sync').addEventListener('click', () => this.syncProducts());
-
-    document.getElementById('m-btn-toggle-cam').addEventListener('click', () => this.toggleCamera());
-
-    // 掛載 2D 掃描器與手動輸入框：免疫中文輸入法並自動轉換為大寫純英數
-    const manualInput = document.getElementById('m-manual-input');
-    const orderInput = document.getElementById('m-order-id-input');
-
-    const submitManualInput = codeVal => {
-      const clean = this._normalizeCode(codeVal);
-      if (!clean) return;
-      ScannerEngine.submitManualCode(clean);
-      if (manualInput) manualInput.value = '';
-    };
-
-    if (manualInput && window.ScannerEngine && typeof ScannerEngine.attachScannerInput === 'function') {
-      ScannerEngine.attachScannerInput(manualInput, code => submitManualInput(code));
-    }
-
-    if (orderInput && window.ScannerEngine && typeof ScannerEngine.attachScannerInput === 'function') {
-      ScannerEngine.attachScannerInput(orderInput, code => {
-        orderInput.value = code;
-        this.pickingOrderId = code;
-        this.showToast(`已帶入訂單編號：${code}`, 'info');
-      });
-    }
-
-    document.getElementById('m-manual-scan-form').addEventListener('submit', e => {
-      e.preventDefault();
-      if (!manualInput) return;
-      submitManualInput(manualInput.value);
-    });
-
-    document.querySelectorAll('.m-nav-btn').forEach(btn => {
-      btn.addEventListener('click', () => this.switchMode(btn.dataset.mode));
-    });
-
-    document.getElementById('m-btn-demo-order').addEventListener('click', () => this.loadSamplePickingOrder());
-    document.getElementById('m-btn-add-pick-sku').addEventListener('click', () => this.promptAddPickingItem());
-    document.getElementById('m-btn-finish-pick').addEventListener('click', () => this.finishPickingOrder());
-
-    document.getElementById('m-btn-clear-cart').addEventListener('click', () => {
-      this.posCart = [];
-      this.renderPosCart();
-    });
-    document.getElementById('m-btn-pos-checkout').addEventListener('click', () => {
-      alert('POS 快速收銀草稿已就緒！將於階段 2-5 正式接軌 DB_POS 結帳與防負庫存扣帳。');
-    });
+  findProduct: function(raw) {
+    const norm = this.normalizeCode(raw);
+    if (norm && this.productsByNormId[norm]) return this.productsByNormId[norm];
+    const q = String(raw || '').trim().toLowerCase();
+    if (!q) return null;
+    return this.products.find(p => String(p.id || '').toLowerCase() === q) || null;
   },
 
-  // ================= 1. 認證邏輯（含 LINE LIFF ID Token 後端驗簽插槽） =================
-
-  getSessionToken: function() {
-    return sessionStorage.getItem('MEYA_SESSION_TOKEN') || '';
-  },
-
-  tryLineLiffLogin: async function() {
-    if (typeof liff === 'undefined' || typeof CONFIG === 'undefined' || !CONFIG.MOBILE_LIFF_ID) {
-      return false;
-    }
-    try {
-      await liff.init({ liffId: CONFIG.MOBILE_LIFF_ID });
-      if (!liff.isLoggedIn()) return false;
-      const idToken = liff.getIDToken();
-      if (!idToken) return false;
-
-      const res = await fetch(CONFIG.GAS_API_URL, {
-        method: 'POST',
-        body: JSON.stringify({
-          action: 'lineLiffLogin',
-          idToken: idToken,
-          module: 'inventory'
-        })
-      });
-      const json = await res.json();
-      if (json.status === 'success' && json.data && json.data.sessionToken) {
-        sessionStorage.setItem('MEYA_SESSION_TOKEN', json.data.sessionToken);
-        if (json.data.admin) this.operator = json.data.admin;
-        return await this.syncProducts(true);
+  searchProducts: function(raw, limit) {
+    const q = String(raw || '').trim().toLowerCase();
+    const qNorm = this.normalizeCode(raw).toLowerCase();
+    if (!q) return [];
+    const maxLen = limit || 10;
+    const out = [];
+    for (let i = 0; i < this.products.length; i++) {
+      const p = this.products[i];
+      if (String(p.id || '').toLowerCase().includes(q) ||
+          (qNorm && String(p.normId || '').toLowerCase().includes(qNorm)) ||
+          String(p.name || '').toLowerCase().includes(q)) {
+        out.push(p);
+        if (out.length >= maxLen) break;
       }
-    } catch (_) {}
+    }
+    return out;
+  },
+
+  showToast: function(msg, type) {
+    const el = document.getElementById('m-toast');
+    if (!el) return;
+    el.textContent = String(msg || '');
+    el.className = 'm-toast show ' + (type || '');
+    if (this._toastTimer) clearTimeout(this._toastTimer);
+    this._toastTimer = setTimeout(() => { el.className = 'm-toast'; }, 2800);
+  },
+
+  feedback: function(kind) {
+    if (window.ScannerEngine && typeof ScannerEngine.feedback === 'function') {
+      ScannerEngine.feedback(kind);
+    }
+  },
+
+  apiPost: async function(action, payload) {
+    if (typeof CONFIG === 'undefined' || !CONFIG.GAS_API_URL) {
+      throw new Error('找不到 js/config.js 或 GAS_API_URL 尚未設定');
+    }
+    const res = await fetch(CONFIG.GAS_API_URL, {
+      method: 'POST',
+      body: JSON.stringify({
+        action: action,
+        token: this.getSessionToken(),
+        ...(payload || {})
+      })
+    });
+    if (!res.ok) throw new Error('HTTP 狀態異常：' + res.status);
+    return res.json();
+  },
+
+  handleAuthFailure: function(message) {
+    const msg = String(message || '');
+    if (msg.includes('Unauthorized')) {
+      alert('登入憑證無效或已逾時，請重新登入。');
+      this.lockAndLogout();
+      return true;
+    }
+    if (msg.includes('Forbidden')) {
+      alert('權限不足：您的帳號無權限執行此作業。');
+      return true;
+    }
     return false;
+  },
+
+  // ================= 1. 登入、LINE 2FA 待機與安全登出 =================
+
+  _bindCoreEvents: function() {
+    const form = document.getElementById('m-login-form');
+    if (form) form.addEventListener('submit', e => { e.preventDefault(); this.executeLogin(); });
+
+    const btnCancel2fa = document.getElementById('m-btn-cancel-2fa');
+    if (btnCancel2fa) btnCancel2fa.addEventListener('click', () => this._cancel2fa(false));
+
+    const btnSync = document.getElementById('m-btn-sync');
+    if (btnSync) btnSync.addEventListener('click', () => this.loadAllData(true));
+
+    const btnLogout = document.getElementById('m-btn-logout');
+    if (btnLogout) btnLogout.addEventListener('click', () => this.lockAndLogout());
+
+    document.querySelectorAll('.m-nav-btn[data-mtab]').forEach(btn => {
+      btn.addEventListener('click', () => this.switchTab(btn.getAttribute('data-mtab')));
+    });
+
+    const camOpen = document.getElementById('m-btn-open-cam');
+    if (camOpen) camOpen.addEventListener('click', () => this.openCameraScanner());
+    const camClose = document.getElementById('m-btn-close-cam');
+    if (camClose) camClose.addEventListener('click', () => this.closeCameraScanner());
+
+    // 統一頂部輸入框：支援 2D 硬體掃描器高速連刷與手動輸入 Enter
+    const scanInp = document.getElementById('m-global-scan-input');
+    if (scanInp) {
+      let burst = '';
+      let lastTs = 0;
+      let streak = 0;
+
+      scanInp.addEventListener('keydown', e => {
+        if (e.ctrlKey || e.metaKey || e.altKey) return;
+        const now = Date.now();
+        const delta = now - lastTs;
+        lastTs = now;
+
+        if (e.key === 'Enter' || e.code === 'Enter' || e.code === 'NumpadEnter') {
+          e.preventDefault();
+          const fast = streak >= 2 && burst.length >= 2;
+          const resolved = fast ? this.normalizeCode(burst) : String(scanInp.value || '').trim();
+          burst = '';
+          streak = 0;
+          scanInp.value = '';
+          if (resolved) this.dispatchScannedCode(resolved);
+          return;
+        }
+        if (delta > 110) { burst = ''; streak = 0; }
+        if (window.ScannerEngine && typeof ScannerEngine.extractPhysicalKeyChar === 'function') {
+          const ch = ScannerEngine.extractPhysicalKeyChar(e);
+          if (ch) {
+            if (delta <= 110) streak++;
+            burst = (burst + ch).slice(0, 64);
+          }
+        }
+      });
+    }
   },
 
   initAuth: async function() {
     if (this.getSessionToken()) {
-      const ok = await this.syncProducts(true);
-      if (ok) return;
+      const ok = await this.loadAllData(false, true);
+      if (ok) {
+        this._unlockUI();
+        return;
+      }
+      sessionStorage.removeItem('MEYA_SESSION_TOKEN');
     }
-
-    const liffOk = await this.tryLineLiffLogin();
-    if (liffOk) return;
 
     const descEl = document.getElementById('m-login-desc');
     try {
       const res = await fetch(CONFIG.GAS_API_URL + '?action=getAuthPolicy');
       const json = await res.json();
-      if (json.status === 'success' && json.policy) {
-        descEl.textContent = '嚴格安全驗證模式：輸入管理密鑰即可開啟現場 QR 掃碼作業';
+      if (json.status === 'success' && json.policy && descEl) {
+        descEl.textContent = json.policy.requireLine2fa
+          ? '輸入密碼後需掃描官方 LINE QR 確認身分'
+          : '請輸入一般人員或超級管理員密碼（關閉分頁自動登出）';
       }
     } catch (_) {
-      descEl.textContent = '無法連線至 GAS，請確認網路與設定';
+      if (descEl) descEl.textContent = '無法連線驗證伺服器，請確認網路連線';
     }
   },
 
   executeLogin: async function() {
-    const errEl = document.getElementById('m-login-error');
-    const btn = document.getElementById('m-login-btn');
-    const adminToken = document.getElementById('m-token-input').value.trim();
-
-    if (!adminToken) {
-      errEl.textContent = '請輸入管理密鑰';
-      errEl.style.display = 'block';
+    const inp = document.getElementById('m-login-token');
+    const errEl = document.getElementById('m-login-err');
+    const btn = document.getElementById('m-btn-login');
+    const pwd = inp ? inp.value.trim() : '';
+    if (!pwd) {
+      if (errEl) { errEl.textContent = '請輸入登入密碼'; errEl.style.display = 'block'; }
       return;
     }
 
-    errEl.style.display = 'none';
-    btn.disabled = true;
-    btn.textContent = '⏳ 驗證中...';
+    if (errEl) errEl.style.display = 'none';
+    if (btn) { btn.disabled = true; btn.textContent = '⏳ 驗證中...'; }
 
     try {
       const res = await fetch(CONFIG.GAS_API_URL, {
         method: 'POST',
-        body: JSON.stringify({ action: 'adminLogin', adminToken })
+        body: JSON.stringify({ action: 'adminLogin', adminToken: pwd, includeDashboard: false })
       });
       const json = await res.json();
       if (json.status !== 'success') throw new Error(json.message || '驗證失敗');
 
-      sessionStorage.setItem('MEYA_SESSION_TOKEN', json.data.sessionToken);
-      if (json.data.admin) this.operator = json.data.admin;
+      if (json.data && json.data.requireLine2fa && json.data.challengeId) {
+        this._enter2faStep(json.data);
+        return;
+      }
 
-      await this.syncProducts(true);
+      sessionStorage.setItem('MEYA_SESSION_TOKEN', json.data.sessionToken);
+      this.admin = json.data.admin || { name: '現場人員', roleGroup: '一般人員' };
+      this._unlockUI();
+      await this.loadAllData(false);
     } catch (err) {
-      errEl.textContent = err.message.replace(/^Unauthorized:\s*/, '');
-      errEl.style.display = 'block';
+      if (errEl) {
+        errEl.textContent = String(err.message || err).replace(/^Unauthorized:\s*/, '');
+        errEl.style.display = 'block';
+      }
     } finally {
-      btn.disabled = false;
-      btn.textContent = '🔒 進入手機作業區';
+      if (btn) { btn.disabled = false; btn.textContent = '🔒 登入現場作業'; }
     }
   },
 
-  lockAndLogout: async function() {
-    await ScannerEngine.stopCamera('m-scan-status');
-    document.getElementById('m-camera-wrap').style.display = 'none';
-    this._updateCamBtn(false);
+  _enter2faStep: function(chalData) {
+    this._stop2faPolling();
+    this._challengeId = String(chalData.challengeId || '');
+    const form = document.getElementById('m-login-form');
+    const panel = document.getElementById('m-login-2fa-panel');
+    const qrBox = document.getElementById('m-login-2fa-qr');
+    const st = document.getElementById('m-login-2fa-status');
+    if (form) form.style.display = 'none';
+    if (panel) panel.style.display = 'block';
 
-    const token = this.getSessionToken();
-    if (token && typeof CONFIG !== 'undefined' && CONFIG.GAS_API_URL) {
+    const staffLiffId = String(chalData.staffLiffId || '').trim();
+    const baseDir = window.location.origin + window.location.pathname.replace(/[^/]*$/, '');
+    const url = staffLiffId
+      ? `https://liff.line.me/${encodeURIComponent(staffLiffId)}?challenge=${encodeURIComponent(this._challengeId)}`
+      : `${baseDir}liff-staff-auth.html?challenge=${encodeURIComponent(this._challengeId)}`;
+
+    if (qrBox) {
+      qrBox.textContent = '';
+      if (typeof window.qrcode === 'function') {
+        const qr = window.qrcode(0, 'M');
+        qr.addData(url);
+        qr.make();
+        const img = document.createElement('img');
+        img.src = qr.createDataURL(5, 8);
+        img.alt = 'LINE 2FA QR';
+        img.style.cssText = 'width:180px; height:180px; border-radius:8px; border:1px solid #cbd5e1;';
+        qrBox.appendChild(img);
+      }
+    }
+    if (st) st.textContent = '密碼已確認，請於 3 分鐘內以官方 LINE 掃碼完成登入...';
+
+    this._twoFaTimer = setInterval(async () => {
       try {
-        await fetch(CONFIG.GAS_API_URL, {
+        const r = await fetch(CONFIG.GAS_API_URL, {
           method: 'POST',
-          body: JSON.stringify({ action: 'adminLogout', token })
+          body: JSON.stringify({ action: 'pollLine2fa', challengeId: this._challengeId, includeDashboard: false })
         });
+        const j = await r.json();
+        if (j.status !== 'success' || !j.data) return;
+        if (j.data.state === 'APPROVED' && j.data.sessionToken) {
+          this._stop2faPolling();
+          sessionStorage.setItem('MEYA_SESSION_TOKEN', j.data.sessionToken);
+          this.admin = j.data.admin || { name: '現場人員', roleGroup: '一般人員' };
+          this._cancel2fa(true);
+          this._unlockUI();
+          await this.loadAllData(false);
+        } else if (j.data.state === 'EXPIRED') {
+          this._stop2faPolling();
+          if (st) st.textContent = '⚠️ 驗證逾時，請返回重新輸入密碼。';
+        }
+      } catch (_) {}
+    }, 2500);
+  },
+
+  _stop2faPolling: function() {
+    if (this._twoFaTimer) { clearInterval(this._twoFaTimer); this._twoFaTimer = null; }
+    this._challengeId = '';
+  },
+
+  _cancel2fa: function(silent) {
+    this._stop2faPolling();
+    const form = document.getElementById('m-login-form');
+    const panel = document.getElementById('m-login-2fa-panel');
+    if (panel) panel.style.display = 'none';
+    if (form) form.style.display = 'block';
+    if (!silent) {
+      const inp = document.getElementById('m-login-token');
+      if (inp) { inp.value = ''; inp.focus(); }
+    }
+  },
+
+  _unlockUI: function() {
+    document.getElementById('m-login-screen')?.classList.add('hidden');
+    document.getElementById('m-app')?.classList.add('unlocked');
+    const uEl = document.getElementById('m-user-label');
+    if (uEl) {
+      const name = (this.admin && this.admin.name) ? this.admin.name : '現場作業人員';
+      const role = (this.admin && this.admin.roleGroup) ? ` [${this.admin.roleGroup}]` : '';
+      uEl.textContent = `👤 ${name}${role}`;
+    }
+    this.switchTab(this.activeTab);
+  },
+
+  lockAndLogout: async function() {
+    this._stop2faPolling();
+    await this.closeCameraScanner();
+
+    const tk = this.getSessionToken();
+    if (tk && typeof CONFIG !== 'undefined' && CONFIG.GAS_API_URL) {
+      try {
+        await fetch(CONFIG.GAS_API_URL, { method: 'POST', body: JSON.stringify({ action: 'adminLogout', token: tk }) });
       } catch (_) {}
     }
 
     sessionStorage.removeItem('MEYA_SESSION_TOKEN');
+    this.admin = null;
     this.products = [];
-    this.pickingOrderId = '';
-    this.pickingItems = [];
-    this.posCart = [];
-    this.operator = { name: '未登入', roleGroup: '' };
+    this.productsByNormId = {};
+    this.members = [];
+    this.tierRules = [];
+    this.salespeople = [];
+    this.orders = [];
+    this.transfers = [];
+    this.activeOrderId = '';
+    this.pickCounts = {};
 
-    this.renderPickingList();
-    this.renderPosCart();
-    const lookupBox = document.getElementById('m-lookup-result');
-    if (lookupBox) lookupBox.textContent = '等待掃描商品二維碼 (QR Code)...';
-    const toastEl = document.getElementById('m-scan-toast');
-    if (toastEl) toastEl.style.display = 'none';
+    if (window.MobileOpsPos && typeof MobileOpsPos.resetState === 'function') {
+      MobileOpsPos.resetState();
+    }
 
-    document.getElementById('m-app').classList.remove('unlocked');
-    document.getElementById('m-login-screen').classList.remove('hidden');
-    document.getElementById('m-token-input').value = '';
+    document.getElementById('m-app')?.classList.remove('unlocked');
+    document.getElementById('m-login-screen')?.classList.remove('hidden');
+    const inp = document.getElementById('m-login-token');
+    if (inp) inp.value = '';
   },
 
-  /**
-   * 【最小權限讀取】走 POST 呼叫 getMobileOpsProducts，不於 URL 暴露 Token 且不回傳成本進價
-   */
-  syncProducts: async function(unlockOnSuccess = false) {
+  // ================= 2. 載入真實雲端資料與分頁切換 =================
+
+  loadAllData: async function(showDoneToast, silentAuthCheck) {
+    if (this.isLoading) return false;
+    this.isLoading = true;
+    const syncBtn = document.getElementById('m-btn-sync');
+    if (syncBtn) { syncBtn.disabled = true; syncBtn.textContent = '⏳'; }
+
     try {
-      const res = await fetch(CONFIG.GAS_API_URL, {
-        method: 'POST',
-        body: JSON.stringify({
-          action: 'getMobileOpsProducts',
-          token: this.getSessionToken()
-        })
-      });
-      const data = await res.json();
+      const [posJson, trJson] = await Promise.all([
+        this.apiPost('getPosBootstrap', {}),
+        this.apiPost('getTransferOverview', { limit: 100 })
+      ]);
 
-      if (data.status !== 'success') {
-        if (String(data.message).includes('Unauthorized') || String(data.message).includes('Forbidden')) {
-          sessionStorage.removeItem('MEYA_SESSION_TOKEN');
-          return false;
-        }
-        throw new Error(data.message);
+      if (posJson.status !== 'success') {
+        if (!silentAuthCheck && this.handleAuthFailure(posJson.message)) return false;
+        throw new Error(posJson.message || '同步失敗');
       }
 
-      this.products = (data.products || []).map(p => ({
-        ...p,
-        _normId: this._normalizeCode(p.id),
-        _normBarcode: this._normalizeCode(p['條碼']),
-        _normIntlBarcode: this._normalizeCode(p['國際條碼'])
-      }));
-      if (data.admin) this.operator = data.admin;
+      const pd = posJson.data || {};
+      this.products = Array.isArray(pd.products) ? pd.products : [];
+      this.productsByNormId = {};
+      this.products.forEach(p => { this.productsByNormId[p.normId] = p; });
+      this.members = Array.isArray(pd.members) ? pd.members : [];
+      this.tierRules = Array.isArray(pd.tierRules) ? pd.tierRules : [];
+      this.salespeople = Array.isArray(pd.salespeople) ? pd.salespeople : [];
+      this.orders = Array.isArray(pd.orders) ? pd.orders : [];
 
-      document.getElementById('m-operator-label').textContent =
-        `操作人員：${this.operator.name} [${this.operator.roleGroup || '現場模式'}]`;
-      document.getElementById('m-db-count-pill').textContent = `已同步 ${this.products.length} 件商品`;
-
-      if (unlockOnSuccess) {
-        document.getElementById('m-login-screen').classList.add('hidden');
-        document.getElementById('m-app').classList.add('unlocked');
+      if (trJson && trJson.status === 'success' && trJson.data) {
+        this.transferKpis = trJson.data.kpis || null;
+        this.transfers = Array.isArray(trJson.data.items) ? trJson.data.items : [];
       }
+
+      if (!this.admin) {
+        this.admin = { name: (this.salespeople[0] || '現場人員'), roleGroup: '現場模式' };
+        const uEl = document.getElementById('m-user-label');
+        if (uEl) uEl.textContent = `👤 ${this.admin.name}`;
+      }
+
+      this._updateNavBadges();
+      this.renderPickTab();
+      this.renderTransferTab();
+      if (window.MobileOpsPos && typeof MobileOpsPos.renderAll === 'function') {
+        MobileOpsPos.renderAll();
+      }
+      if (showDoneToast) this.showToast('✅ 已同步最新雙據點庫存與單據', 'ok');
       return true;
     } catch (err) {
-      this.showToast('資料同步失敗：' + err.message, 'err');
+      if (!silentAuthCheck) this.showToast('❌ 同步失敗：' + err.message, 'err');
       return false;
+    } finally {
+      this.isLoading = false;
+      if (syncBtn) { syncBtn.disabled = false; syncBtn.textContent = '🔄 同步'; }
     }
   },
 
-  // ================= 2. 掃碼分流與鏡頭控制 =================
-
-  toggleCamera: async function() {
-    const wrap = document.getElementById('m-camera-wrap');
-    if (ScannerEngine.isCameraRunning) {
-      await ScannerEngine.stopCamera('m-scan-status');
-      wrap.style.display = 'none';
-      this._updateCamBtn(false);
-    } else {
-      wrap.style.display = 'block';
-      const started = await ScannerEngine.startCamera('m-qr-reader', 'm-scan-status');
-      if (!started) wrap.style.display = 'none';
-      this._updateCamBtn(started);
+  _updateNavBadges: function() {
+    const setB = (id, count) => {
+      const el = document.getElementById(id);
+      if (!el) return;
+      const n = Math.max(0, Number(count) || 0);
+      el.textContent = String(n);
+      el.classList.toggle('show', n > 0);
+    };
+    const openOrders = this.orders.filter(o => o.status !== '已轉銷售' && o.status !== '已取消').length;
+    const pendingTr = this.transfers.filter(t => t.status === '待下架確認').length;
+    setB('m-badge-pick', openOrders);
+    setB('m-badge-transfer', pendingTr);
+    if (window.MobileOpsPos && typeof MobileOpsPos.getCartCount === 'function') {
+      setB('m-badge-pos', MobileOpsPos.getCartCount());
     }
   },
 
-  _updateCamBtn: function(running) {
-    const btn = document.getElementById('m-btn-toggle-cam');
-    btn.classList.toggle('active', running);
-    btn.textContent = running ? '⏹ 關閉鏡頭' : '📷 開啟鏡頭';
+  switchTab: function(tabKey) {
+    this.activeTab = tabKey || 'pick';
+    document.querySelectorAll('.m-tab-panel').forEach(p => p.classList.remove('active'));
+    document.querySelectorAll('.m-nav-btn').forEach(b => b.classList.toggle('active', b.getAttribute('data-mtab') === this.activeTab));
+    document.getElementById('m-tab-' + this.activeTab)?.classList.add('active');
+
+    const titles = {
+      pick: '📦 倉庫訂單掃碼撿貨',
+      transfer: '🟠 門市急調支援與調撥',
+      stock: '📋 雙據點查貨與實地盤點',
+      pos: '🧾 手機現場快速收銀'
+    };
+    const placeholders = {
+      pick: '刷入商品 QR 核對本張訂單（防拿錯）...',
+      transfer: '刷入實品 QR 自動比對待下架調撥單...',
+      stock: '刷入商品 QR 查雙據點庫存或加入盤點...',
+      pos: '刷入商品 QR 加入收銀籃（連刷 +1）...'
+    };
+    const tEl = document.getElementById('m-topbar-title');
+    if (tEl) tEl.textContent = titles[this.activeTab] || '現場作業';
+    const inp = document.getElementById('m-global-scan-input');
+    if (inp) inp.placeholder = placeholders[this.activeTab] || '刷入商品 QR Code...';
+
+    if (this.activeTab === 'pick') this.renderPickTab();
+    else if (this.activeTab === 'transfer') this.renderTransferTab();
+    else if (window.MobileOpsPos && typeof MobileOpsPos.renderAll === 'function') MobileOpsPos.renderAll();
   },
 
-  switchMode: function(mode) {
-    this.activeMode = mode;
-    document.querySelectorAll('.m-nav-btn').forEach(b => b.classList.toggle('active', b.dataset.mode === mode));
-    document.querySelectorAll('.m-panel').forEach(p => p.classList.remove('active'));
-    const targetPanel = document.getElementById('m-panel-' + mode);
-    if (targetPanel) targetPanel.classList.add('active');
-  },
+  // ================= 3. 手機後鏡頭掃碼與條碼派發 =================
 
-  findProductByCode: function(rawCode) {
-    const normTarget = this._normalizeCode(rawCode);
-    if (!normTarget) return null;
+  openCameraScanner: async function() {
+    const modal = document.getElementById('m-cam-modal');
+    const hint = document.getElementById('m-cam-hint');
+    if (modal) modal.classList.add('open');
 
-    return this.products.find(p =>
-      p._normId === normTarget ||
-      (p._normBarcode && p._normBarcode === normTarget) ||
-      (p._normIntlBarcode && p._normIntlBarcode === normTarget)
-    ) || null;
-  },
-
-  handleIncomingScan: function(code, source) {
-    const cleanCode = this._normalizeCode(code);
-    if (!cleanCode) return;
-
-    if (this.activeMode === 'picking') this.processPickingScan(cleanCode, source);
-    else if (this.activeMode === 'lookup') this.processLookupScan(cleanCode, source);
-    else if (this.activeMode === 'pos') this.processPosScan(cleanCode, source);
-  },
-
-  showToast: function(msg, type = 'info') {
-    const el = document.getElementById('m-scan-toast');
-    if (!el) return;
-    el.textContent = msg;
-    el.className = 'm-scan-toast toast-' + type;
-    el.style.display = 'block';
-  },
-
-  // ================= 3. 模式一：出貨 QR 掃碼核對撿貨 =================
-
-  loadSamplePickingOrder: function() {
-    if (this.products.length === 0) return alert('尚無商品資料，請先點擊上方「同步」。');
-    const samples = this.products.slice(0, 3);
-    this.pickingOrderId = 'DEMO-' + String(Date.now()).slice(-6);
-    document.getElementById('m-order-id-input').value = this.pickingOrderId;
-
-    this.pickingItems = samples.map((p, idx) => ({
-      id: this._normalizeCode(p.id) || String(p.id),
-      barcode: this._normalizeCode(p['條碼'] || p.id),
-      name: String(p.name || ''),
-      required: idx === 0 ? 2 : 1,
-      picked: 0
-    }));
-
-    this.renderPickingList();
-    this.showToast(`已載入實品測試單 ${this.pickingOrderId}，請掃描清單內商品 QR Code 測試防呆`, 'info');
-  },
-
-  promptAddPickingItem: function() {
-    const raw = prompt('請輸入要加入撿貨單的商品編號（自動轉大寫英數）：');
-    if (!raw) return;
-    const normCode = this._normalizeCode(raw);
-    if (!normCode) return;
-
-    const prod = this.findProductByCode(normCode);
-    const id = prod ? (prod._normId || String(prod.id)) : normCode;
-    const existing = this.pickingItems.find(i => this._normalizeCode(i.id) === id);
-    if (existing) {
-      existing.required++;
-    } else {
-      this.pickingItems.push({
-        id: id,
-        barcode: prod ? (prod._normBarcode || id) : id,
-        name: prod ? String(prod.name) : '自訂編碼品項',
-        required: 1,
-        picked: 0
-      });
-    }
-    this.renderPickingList();
-  },
-
-  processPickingScan: function(code) {
-    if (this.pickingItems.length === 0) {
-      ScannerEngine.feedback('error');
-      this.showToast('請先載入出貨單，再開始掃碼核對！', 'err');
+    if (typeof Html5Qrcode === 'undefined') {
+      if (hint) hint.textContent = '⚠️ 相機掃碼套件未載入，請改用上方輸入框搭配藍牙掃描器。';
       return;
     }
 
-    const normCode = this._normalizeCode(code);
-    const matchedProd = this.findProductByCode(normCode);
-    const matchedProdNormId = matchedProd ? matchedProd._normId : '';
+    try {
+      if (!this._html5Qr) this._html5Qr = new Html5Qrcode('m-qr-reader');
+      if (this._camRunning) return;
+      this._camRunning = true;
+      if (hint) hint.textContent = '請將商品標籤 QR Code 置於掃描框中央...';
 
-    const hit = this.pickingItems.find(i => {
-      const itemNormId = this._normalizeCode(i.id);
-      const itemNormBar = this._normalizeCode(i.barcode);
-      return itemNormId === normCode ||
-        (itemNormBar && itemNormBar === normCode) ||
-        (matchedProdNormId && itemNormId === matchedProdNormId);
+      await this._html5Qr.start(
+        { facingMode: 'environment' },
+        { fps: 10, qrbox: { width: 220, height: 220 } },
+        decodedText => {
+          const clean = this.normalizeCode(decodedText);
+          const now = Date.now();
+          // 1.4 秒防同一張標籤連觸重複計數
+          if (!clean || (clean === this._lastCamCode && now - this._lastCamTime < 1400)) return;
+          this._lastCamCode = clean;
+          this._lastCamTime = now;
+          this.dispatchScannedCode(clean);
+        },
+        () => {}
+      );
+    } catch (err) {
+      this._camRunning = false;
+      if (hint) hint.textContent = '無法啟動後鏡頭（請確認已允許相機權限並使用 HTTPS）：' + (err.message || err);
+    }
+  },
+
+  closeCameraScanner: async function() {
+    const modal = document.getElementById('m-cam-modal');
+    if (modal) modal.classList.remove('open');
+    if (this._html5Qr && this._camRunning) {
+      try { await this._html5Qr.stop(); } catch (_) {}
+      this._camRunning = false;
+    }
+  },
+
+  dispatchScannedCode: function(rawCode) {
+    const code = this.normalizeCode(rawCode);
+    if (!code) return;
+    if (this.activeTab === 'pick') this.handlePickScan(code);
+    else if (this.activeTab === 'transfer') this.handleTransferScan(code);
+    else if (this.activeTab === 'stock' && window.MobileOpsPos) MobileOpsPos.handleStockScan(code);
+    else if (this.activeTab === 'pos' && window.MobileOpsPos) MobileOpsPos.handlePosScan(code);
+  },
+
+  // ================= 4. 模式 1：真實倉庫訂單掃碼撿貨與一鍵轉銷 =================
+
+  renderPickTab: function() {
+    const root = document.getElementById('m-pick-root');
+    if (!root) return;
+    root.textContent = '';
+
+    const openOrders = this.orders.filter(o => o.status !== '已轉銷售' && o.status !== '已取消');
+    const activeOrd = this.activeOrderId ? openOrders.find(o => o.order_id === this.activeOrderId) : null;
+
+    if (!activeOrd) {
+      this.activeOrderId = '';
+      if (openOrders.length === 0) {
+        const empty = document.createElement('div');
+        empty.className = 'm-card m-empty';
+        empty.textContent = '✅ 目前沒有待備貨或警戒中的倉庫訂單！';
+        root.appendChild(empty);
+        return;
+      }
+
+      const intro = document.createElement('div');
+      intro.style.cssText = 'font-size:12.5px; color:#475569; margin-bottom:8px; font-weight:600;';
+      intro.textContent = `請點選要撿貨核對的倉庫訂單（共 ${openOrders.length} 張待處理）：`;
+      root.appendChild(intro);
+
+      openOrders.forEach(ord => {
+        const card = document.createElement('div');
+        card.className = 'm-card' + ((ord.isAlert || ord.storeSupportCount > 0) ? ' urgent' : '');
+
+        const head = document.createElement('div'); head.className = 'm-card-head';
+        const left = document.createElement('div');
+        const idEl = document.createElement('strong'); idEl.textContent = ord.order_id;
+        const custEl = document.createElement('div'); custEl.style.cssText = 'font-size:13px; color:#334155; margin-top:2px;';
+        custEl.textContent = `${ord.customerName} ｜ ${(ord.items || []).length} 項商品 ｜ ${this.fmtMoney(ord.estimatedTotal)}`;
+        left.appendChild(idEl); left.appendChild(custEl);
+
+        const pill = document.createElement('span');
+        pill.className = 'm-pill ' + (ord.isAlert ? 'm-pill-err' : (ord.storeSupportCount > 0 ? 'm-pill-warn' : 'm-pill-wh'));
+        pill.textContent = ord.status;
+        head.appendChild(left); head.appendChild(pill);
+
+        const sub = document.createElement('div');
+        sub.style.cssText = 'font-size:11.5px; color:#64748b; margin-bottom:10px;';
+        sub.textContent = `送單：${ord.createdAt} ｜ ${ord.reserveStatus}`;
+
+        const btnStart = document.createElement('button');
+        btnStart.type = 'button'; btnStart.className = 'm-btn m-btn-primary m-btn-full';
+        btnStart.textContent = '📦 開始掃碼撿貨核對 ➔';
+        btnStart.addEventListener('click', () => {
+          this.activeOrderId = ord.order_id;
+          if (!this.pickCounts[ord.order_id]) this.pickCounts[ord.order_id] = {};
+          this.pickInvoiceType = /^\d{8}$/.test(String(ord.matchKey || '')) ? '三聯式' : '二聯式';
+          this.renderPickTab();
+        });
+
+        card.appendChild(head); card.appendChild(sub); card.appendChild(btnStart);
+        root.appendChild(card);
+      });
+      return;
+    }
+
+    // 單張訂單撿貨核對畫面
+    const counts = this.pickCounts[activeOrd.order_id] || (this.pickCounts[activeOrd.order_id] = {});
+    let totalReq = 0;
+    let totalPicked = 0;
+    (activeOrd.items || []).forEach(it => {
+      const norm = this.normalizeCode(it.productId);
+      const req = Number(it.requestedQty || 0);
+      const pk = Math.min(req, Math.max(0, Number(counts[norm] || 0)));
+      counts[norm] = pk;
+      totalReq += req;
+      totalPicked += pk;
+    });
+    const pct = totalReq > 0 ? Math.round((totalPicked / totalReq) * 100) : 0;
+    const allDone = totalReq > 0 && totalPicked >= totalReq;
+
+    const topCard = document.createElement('div');
+    topCard.className = 'm-card' + (allDone ? ' done' : (activeOrd.storeSupportCount > 0 ? ' urgent' : ''));
+
+    const topRow = document.createElement('div'); topRow.className = 'm-row-between';
+    const backBtn = document.createElement('button');
+    backBtn.type = 'button'; backBtn.className = 'm-btn m-btn-outline m-btn-sm'; backBtn.textContent = '← 換一張單';
+    backBtn.addEventListener('click', () => { this.activeOrderId = ''; this.renderPickTab(); });
+
+    const progPill = document.createElement('span');
+    progPill.className = 'm-pill ' + (allDone ? 'm-pill-ok' : 'm-pill-wh');
+    progPill.textContent = allDone ? `✅ 全部撿齊 (${totalPicked}/${totalReq})` : `撿貨進度 ${totalPicked} / ${totalReq} 件 (${pct}%)`;
+    topRow.appendChild(backBtn); topRow.appendChild(progPill);
+
+    const ordTitle = document.createElement('div');
+    ordTitle.style.cssText = 'font-size:14.5px; font-weight:700; margin-top:8px;';
+    ordTitle.textContent = `${activeOrd.order_id} ｜ ${activeOrd.customerName}`;
+
+    const pBar = document.createElement('div'); pBar.className = 'm-progress-bar';
+    const pFill = document.createElement('div'); pFill.className = 'm-progress-fill' + (allDone ? ' complete' : '');
+    pFill.style.width = pct + '%';
+    pBar.appendChild(pFill);
+
+    topCard.appendChild(topRow); topCard.appendChild(ordTitle); topCard.appendChild(pBar);
+
+    if (activeOrd.storeSupportCount > 0) {
+      const supNote = document.createElement('div');
+      supNote.style.cssText = 'margin-top:8px; font-size:12px; color:#c2410c; font-weight:700;';
+      supNote.textContent = '🟠 此單含「門市急調支援」商品，請確認已於調撥分頁完成門市撥入倉庫後再轉銷出貨。';
+      topCard.appendChild(supNote);
+    }
+    root.appendChild(topCard);
+
+    // 逐品項核對卡片
+    (activeOrd.items || []).forEach(it => {
+      const norm = this.normalizeCode(it.productId);
+      const req = Number(it.requestedQty || 0);
+      const pk = Number(counts[norm] || 0);
+      const isOk = pk >= req;
+
+      const card = document.createElement('div');
+      card.className = 'm-card' + (isOk ? ' done' : '');
+
+      const r1 = document.createElement('div'); r1.className = 'm-row-between';
+      const idEl = document.createElement('strong'); idEl.textContent = it.productId;
+      const stEl = document.createElement('span');
+      stEl.className = 'm-pill ' + (isOk ? 'm-pill-ok' : 'm-pill-warn');
+      stEl.textContent = isOk ? `✅ 已撿齊 ${pk}/${req}` : `待撿 ${pk} / ${req} 件`;
+      r1.appendChild(idEl); r1.appendChild(stEl);
+
+      const nEl = document.createElement('div');
+      nEl.style.cssText = 'font-size:12.5px; color:#475569; margin:4px 0 8px;';
+      nEl.textContent = it.name + (it.stSupportQty > 0 ? `（含門市支援 ${it.stSupportQty} 件）` : '');
+
+      const ctrl = document.createElement('div'); ctrl.className = 'm-row-between';
+      const priceEl = document.createElement('span'); priceEl.style.cssText = 'font-size:12px; color:#64748b;';
+      priceEl.textContent = `單價 ${this.fmtMoney(it.unitPrice)}`;
+
+      const btnGrp = document.createElement('div'); btnGrp.style.cssText = 'display:flex; gap:6px;';
+      const bMinus = document.createElement('button');
+      bMinus.type = 'button'; bMinus.className = 'm-btn m-btn-outline m-btn-sm'; bMinus.textContent = '－1';
+      bMinus.disabled = pk <= 0;
+      bMinus.addEventListener('click', () => { counts[norm] = Math.max(0, pk - 1); this.renderPickTab(); });
+
+      const bPlus = document.createElement('button');
+      bPlus.type = 'button'; bPlus.className = 'm-btn m-btn-blue m-btn-sm'; bPlus.textContent = '＋1 確認';
+      bPlus.disabled = pk >= req;
+      bPlus.addEventListener('click', () => { counts[norm] = Math.min(req, pk + 1); this.feedback('ok'); this.renderPickTab(); });
+
+      btnGrp.appendChild(bMinus); btnGrp.appendChild(bPlus);
+      ctrl.appendChild(priceEl); ctrl.appendChild(btnGrp);
+
+      card.appendChild(r1); card.appendChild(nEl); card.appendChild(ctrl);
+      root.appendChild(card);
     });
 
-    if (!hit) {
-      ScannerEngine.feedback('error');
-      this.showToast(`🚨 拿錯商品！編碼 [${normCode}] 不在此張出貨單內！`, 'err');
-      return;
-    }
+    // 撿齊轉正式銷售出貨卡片
+    const shipCard = document.createElement('div');
+    shipCard.className = 'm-card';
+    const sTitle = document.createElement('div');
+    sTitle.style.cssText = 'font-weight:700; margin-bottom:8px;';
+    sTitle.textContent = '🚚 核對完成：直接轉正式銷售單並扣倉庫庫存';
+    shipCard.appendChild(sTitle);
 
-    if (hit.picked >= hit.required) {
-      ScannerEngine.feedback('error');
-      this.showToast(`⚠️ 超量重複刷碼！[${hit.id}] 已撿足 ${hit.required} 件！`, 'err');
-      return;
-    }
+    const grid = document.createElement('div');
+    grid.style.cssText = 'display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-bottom:10px;';
 
-    hit.picked++;
-    const allDone = this.pickingItems.every(i => i.picked === i.required);
-    ScannerEngine.feedback(allDone ? 'complete' : 'ok');
-    this.showToast(
-      allDone
-        ? `🎉 全部核對完成！最後一件 [${hit.id}] 確認無誤`
-        : `✅ 核對正確：[${hit.id}] ${hit.name}（${hit.picked}/${hit.required}）`,
-      'ok'
-    );
-    this.renderPickingList();
+    const pmSel = document.createElement('select'); pmSel.className = 'm-select';
+    ['匯款', '現金', '刷卡'].forEach(p => {
+      const o = document.createElement('option'); o.value = p; o.textContent = '收款：' + p;
+      if (this.pickPayment === p) o.selected = true;
+      pmSel.appendChild(o);
+    });
+    pmSel.addEventListener('change', () => { this.pickPayment = pmSel.value; });
+
+    const invSel = document.createElement('select'); invSel.className = 'm-select';
+    ['三聯式', '二聯式', '免開發票'].forEach(t => {
+      const o = document.createElement('option'); o.value = t; o.textContent = '發票：' + t;
+      if (this.pickInvoiceType === t) o.selected = true;
+      invSel.appendChild(o);
+    });
+    invSel.addEventListener('change', () => { this.pickInvoiceType = invSel.value; });
+
+    grid.appendChild(pmSel); grid.appendChild(invSel);
+    shipCard.appendChild(grid);
+
+    const btnConvert = document.createElement('button');
+    btnConvert.type = 'button'; btnConvert.id = 'm-btn-pick-convert';
+    btnConvert.className = 'm-btn m-btn-success m-btn-full';
+    btnConvert.textContent = allDone
+      ? `✅ 確認出貨轉銷售（${this.fmtMoney(activeOrd.estimatedTotal)}）`
+      : `⚠️ 尚餘 ${totalReq - totalPicked} 件未核對（仍可強制轉銷）`;
+    btnConvert.addEventListener('click', () => this.convertActiveOrderToSale(activeOrd, allDone));
+    shipCard.appendChild(btnConvert);
+    root.appendChild(shipCard);
   },
 
-  renderPickingList: function() {
-    const listEl = document.getElementById('m-pick-list');
-    const progEl = document.getElementById('m-pick-progress');
-    const finishBtn = document.getElementById('m-btn-finish-pick');
-    if (!listEl || !progEl || !finishBtn) return;
+  handlePickScan: function(normCode) {
+    if (!this.activeOrderId) {
+      this.feedback('error');
+      this.showToast('請先點選一張倉庫訂單再開始掃碼撿貨', 'warn');
+      return;
+    }
+    const ord = this.orders.find(o => o.order_id === this.activeOrderId);
+    if (!ord) return;
 
-    listEl.textContent = '';
-
-    if (this.pickingItems.length === 0) {
-      progEl.textContent = '尚未載入出貨單（可先點「載入實品測試單」體驗 QR 掃碼核對）';
-      finishBtn.disabled = true;
+    const item = (ord.items || []).find(it => this.normalizeCode(it.productId) === normCode);
+    if (!item) {
+      this.feedback('error');
+      this.showToast(`❌ 拿錯商品！此訂單不含 [${normCode}]`, 'err');
       return;
     }
 
-    const totalReq = this.pickingItems.reduce((s, i) => s + i.required, 0);
-    const totalPicked = this.pickingItems.reduce((s, i) => s + i.picked, 0);
-    const allDone = totalReq > 0 && totalPicked === totalReq;
+    const counts = this.pickCounts[ord.order_id] || (this.pickCounts[ord.order_id] = {});
+    const cur = Number(counts[normCode] || 0);
+    const req = Number(item.requestedQty || 0);
+    if (cur >= req) {
+      this.feedback('error');
+      this.showToast(`⚠️ [${item.productId}] 已撿齊 ${req} 件，請勿多拿！`, 'warn');
+      return;
+    }
 
-    progEl.textContent = `撿貨進度：${totalPicked} / ${totalReq} 件${allDone ? ' — ✅ 全部核對完畢' : ''}`;
-    finishBtn.disabled = !allDone;
+    counts[normCode] = cur + 1;
+    this.feedback('ok');
+    this.showToast(`✅ [${item.productId}] 已核對 ${cur + 1} / ${req} 件`, 'ok');
+    this.renderPickTab();
+  },
 
-    this.pickingItems.forEach(item => {
-      const isDone = item.picked === item.required;
+  convertActiveOrderToSale: async function(ord, allDone) {
+    if (this.isSubmitting) return;
+    const warnTxt = allDone ? '' : '⚠️ 注意：尚有商品未掃碼核對完畢！\n';
+    if (!confirm(`${warnTxt}確定將訂單 [${ord.order_id}] 轉為正式銷售單並扣倉庫實體庫存嗎？\n• 客戶：${ord.customerName}\n• 收款：${this.pickPayment} ｜ 發票：${this.pickInvoiceType}`)) return;
 
-      const div = document.createElement('div');
-      div.className = 'm-pick-item' + (isDone ? ' done' : '');
+    this.isSubmitting = true;
+    const btn = document.getElementById('m-btn-pick-convert');
+    if (btn) { btn.disabled = true; btn.textContent = '⏳ 核銷出貨中...'; }
+
+    try {
+      const json = await this.apiPost('convertOrderToSale', {
+        order_id: ord.order_id,
+        salesPerson: (this.admin && this.admin.name) ? this.admin.name : '現場人員',
+        paymentMethod: this.pickPayment,
+        paymentStatus: '已結清',
+        invoiceType: this.pickInvoiceType,
+        invoiceTaxId: /^\d{8}$/.test(String(ord.matchKey || '')) ? ord.matchKey : '',
+        note: '手機掃碼撿貨核對轉銷'
+      });
+      if (json.status !== 'success') { if (this.handleAuthFailure(json.message)) return; throw new Error(json.message); }
+      this.feedback('ok');
+      this.showToast(`✅ 轉銷成功！單號 ${json.data?.sale_id || ''}`, 'ok');
+      delete this.pickCounts[ord.order_id];
+      this.activeOrderId = '';
+      await this.loadAllData(false);
+    } catch (err) {
+      this.feedback('error');
+      alert('❌ 轉正式銷售失敗：' + err.message);
+    } finally {
+      this.isSubmitting = false;
+      if (btn) btn.disabled = false;
+    }
+  },
+
+  // ================= 5. 模式 2：門市急調支援與跨倉調撥掃碼確認 =================
+
+  renderTransferTab: function() {
+    const root = document.getElementById('m-transfer-root');
+    if (!root) return;
+    root.textContent = '';
+
+    const urgentCount = this.transfers.filter(t => t.status === '待下架確認' && t.type === '門市急調支援').length;
+    if (urgentCount > 0) {
+      const alertCard = document.createElement('div');
+      alertCard.className = 'm-card urgent';
+      alertCard.style.fontWeight = '700';
+      alertCard.style.color = '#9a3412';
+      alertCard.textContent = `🚨 門市急調通知：有 ${urgentCount} 項倉庫訂單急缺商品待門市下架！找到實品後直接點上方「📷 掃碼」刷條碼立即完成撥倉。`;
+      root.appendChild(alertCard);
+    }
+
+    // 工具列：切換待確認／已完成 ＋ 開啟現場快速移倉
+    const bar = document.createElement('div');
+    bar.className = 'm-row-between';
+    bar.style.marginBottom = '10px';
+
+    const leftBtns = document.createElement('div'); leftBtns.style.cssText = 'display:flex; gap:6px;';
+    [{ v: '待下架確認', l: '🟠 待確認' }, { v: '已完成', l: '✅ 已完成' }].forEach(o => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'm-btn m-btn-sm ' + (this.transferStatusFilter === o.v ? 'm-btn-primary' : 'm-btn-outline');
+      b.textContent = o.l;
+      b.addEventListener('click', () => { this.transferStatusFilter = o.v; this.renderTransferTab(); });
+      leftBtns.appendChild(b);
+    });
+
+    const btnQuick = document.createElement('button');
+    btnQuick.type = 'button'; btnQuick.className = 'm-btn m-btn-sm m-btn-blue';
+    btnQuick.textContent = this.quickTrOpen ? '✕ 收合移倉' : '＋ 快速調撥';
+    btnQuick.addEventListener('click', () => { this.quickTrOpen = !this.quickTrOpen; this.renderTransferTab(); });
+
+    bar.appendChild(leftBtns); bar.appendChild(btnQuick);
+    root.appendChild(bar);
+
+    if (this.quickTrOpen) {
+      root.appendChild(this._buildQuickTransferCard());
+    }
+
+    const list = this.transfers
+      .filter(t => t.status === this.transferStatusFilter)
+      .sort((a, b) => (a.type === '門市急調支援' ? 0 : 1) - (b.type === '門市急調支援' ? 0 : 1));
+
+    if (list.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'm-card m-empty';
+      empty.textContent = this.transferStatusFilter === '待下架確認' ? '✅ 目前沒有待確認的跨據點調撥單' : '尚無已完成調撥紀錄';
+      root.appendChild(empty);
+      return;
+    }
+
+    list.forEach(tr => {
+      const isPending = tr.status === '待下架確認';
+      const isUrgent = isPending && tr.type === '門市急調支援';
+      const card = document.createElement('div');
+      card.className = 'm-card' + (isUrgent ? ' urgent' : '');
+
+      const head = document.createElement('div'); head.className = 'm-card-head';
+      const tagWrap = document.createElement('div'); tagWrap.style.cssText = 'display:flex; gap:6px; flex-wrap:wrap;';
+      const tPill = document.createElement('span');
+      tPill.className = 'm-pill ' + (tr.type === '門市急調支援' ? 'm-pill-warn' : 'm-pill-wh');
+      tPill.textContent = tr.type === '門市急調支援' ? '🚨 門市急調' : '⇄ 主動調撥';
+      const dirPill = document.createElement('span');
+      dirPill.className = 'm-pill';
+      dirPill.textContent = `${tr.fromLocation === '門市' ? '🟩門市' : '🟦倉庫'} ➔ ${tr.toLocation === '門市' ? '🟩門市' : '🟦倉庫'}`;
+      tagWrap.appendChild(tPill); tagWrap.appendChild(dirPill);
+
+      const qtyPill = document.createElement('span');
+      qtyPill.className = 'm-pill m-pill-ok';
+      qtyPill.textContent = `× ${tr.qty} 件`;
+      head.appendChild(tagWrap); head.appendChild(qtyPill);
+
+      const title = document.createElement('div');
+      title.style.cssText = 'font-size:14.5px; font-weight:700; margin-bottom:4px;';
+      title.textContent = `[${tr.productId}] ${tr.name}`;
 
       const meta = document.createElement('div');
-      meta.className = 'm-pick-meta';
+      meta.style.cssText = 'font-size:12px; color:#64748b; margin-bottom:10px;';
+      meta.textContent = `${tr.transferId}${tr.relatedOrderId ? ' ｜ 訂單 ' + tr.relatedOrderId : ''} ｜ ${tr.requestedBy} (${tr.requestedAt})`;
 
-      const sku = document.createElement('div');
-      sku.className = 'm-pick-sku';
-      sku.textContent = item.id;
+      card.appendChild(head); card.appendChild(title); card.appendChild(meta);
 
-      const name = document.createElement('div');
-      name.className = 'm-pick-name';
-      name.textContent = item.name;
+      if (isPending) {
+        const acts = document.createElement('div');
+        acts.style.cssText = 'display:grid; grid-template-columns:1fr auto; gap:8px;';
+        const btnOk = document.createElement('button');
+        btnOk.type = 'button'; btnOk.className = 'm-btn m-btn-success';
+        btnOk.textContent = isUrgent ? '✅ 確認下架並撥入倉庫' : '✅ 確認交接完成';
+        btnOk.addEventListener('click', () => this._confirmTransfer(tr, ''));
 
-      meta.appendChild(sku);
-      meta.appendChild(name);
+        const btnCan = document.createElement('button');
+        btnCan.type = 'button'; btnCan.className = 'm-btn m-btn-outline';
+        btnCan.textContent = '取消';
+        btnCan.addEventListener('click', () => this._cancelTransfer(tr));
 
-      const badge = document.createElement('span');
-      badge.className = 'm-pick-badge';
-      badge.textContent = `${isDone ? '✔ ' : ''}${item.picked} / ${item.required}`;
-
-      div.appendChild(meta);
-      div.appendChild(badge);
-      listEl.appendChild(div);
+        acts.appendChild(btnOk); acts.appendChild(btnCan);
+        card.appendChild(acts);
+      }
+      root.appendChild(card);
     });
   },
 
-  finishPickingOrder: function() {
-    const orderVal = this._normalizeCode(document.getElementById('m-order-id-input').value);
-    const orderId = orderVal || this.pickingOrderId || '未命名訂單';
-    alert(
-      `✅ 出貨核對完成紀錄（架構預覽）\n` +
-      `訂單編號：${orderId}\n` +
-      `操作人員：${this.operator.name}\n` +
-      `總計件數：${this.pickingItems.reduce((s, i) => s + i.picked, 0)} 件`
-    );
-    this.pickingItems = [];
-    this.renderPickingList();
-  },
-
-  // ================= 4. 模式二：QR 即時查貨與盤點 =================
-
-  _formatStockSummary: function(prod) {
-    const hasThreeDim = prod['實體庫存'] !== undefined && prod['實體庫存'] !== '';
-    if (hasThreeDim) {
-      const phys = Number(prod['實體庫存']) || 0;
-      const resv = Number(prod['預扣數量']) || 0;
-      const avail = Math.max(0, phys - resv);
-      return `實體 ${phys} ｜ 預扣 ${resv} ｜ 可用 ${avail}`;
-    }
-    const legacyStock = (prod['庫存數量'] !== undefined && prod['庫存數量'] !== '') ? prod['庫存數量'] : '-';
-    return `庫存：${legacyStock}`;
-  },
-
-  processLookupScan: function(code) {
-    const box = document.getElementById('m-lookup-result');
-    if (!box) return;
-
-    const normCode = this._normalizeCode(code);
-    const prod = this.findProductByCode(normCode);
-    box.textContent = '';
-
-    if (!prod) {
-      ScannerEngine.feedback('error');
-      this.showToast(`查無商品編碼：${normCode}`, 'err');
-      const errDiv = document.createElement('div');
-      errDiv.style.color = '#b91c1c';
-      errDiv.textContent = `找不到編號為「${normCode}」的商品`;
-      box.appendChild(errDiv);
-      return;
-    }
-
-    ScannerEngine.feedback('ok');
-    this.showToast(`已查得：[${prod._normId || prod.id}] ${prod.name}`, 'ok');
-
+  _buildQuickTransferCard: function() {
     const card = document.createElement('div');
-    card.className = 'm-lookup-card';
+    card.className = 'm-card';
+    card.style.borderColor = '#93c5fd';
 
-    const safeImg = this._sanitizeImageUrl(prod.image);
-    if (safeImg) {
-      const img = document.createElement('img');
-      img.className = 'm-lookup-img';
-      img.src = safeImg;
-      img.alt = String(prod.name || '');
-      img.decoding = 'async';
-      card.appendChild(img);
-    } else {
-      const noImg = document.createElement('div');
-      noImg.className = 'm-lookup-img';
-      noImg.style.cssText = 'display:flex; align-items:center; justify-content:center; color:#94a3b8; font-size:12px;';
-      noImg.textContent = '尚無圖';
-      card.appendChild(noImg);
-    }
+    const title = document.createElement('div');
+    title.style.cssText = 'font-weight:700; margin-bottom:8px; color:#1e3a8a;';
+    title.textContent = '⇄ 現場立即移倉調撥（免回電腦）';
+    card.appendChild(title);
 
-    const info = document.createElement('div');
-    info.style.cssText = 'flex:1; min-width:0;';
+    const locRow = document.createElement('div'); locRow.className = 'm-loc-toggle';
+    const b1 = document.createElement('button'); b1.type = 'button';
+    b1.className = 'm-loc-opt' + (this.quickTrFrom === '倉庫' ? ' active-wh' : '');
+    b1.textContent = '🟦 倉庫 ➔ 🟩 門市';
+    b1.addEventListener('click', () => { this.quickTrFrom = '倉庫'; this.quickTrTo = '門市'; this.renderTransferTab(); });
 
-    const skuEl = document.createElement('div');
-    skuEl.style.cssText = 'font-size:12px; color:#64748b; font-family:monospace; font-weight:700;';
-    skuEl.textContent = `編號：${prod._normId || prod.id}`;
+    const b2 = document.createElement('button'); b2.type = 'button';
+    b2.className = 'm-loc-opt' + (this.quickTrFrom === '門市' ? ' active-st' : '');
+    b2.textContent = '🟩 門市 ➔ 🟦 倉庫';
+    b2.addEventListener('click', () => { this.quickTrFrom = '門市'; this.quickTrTo = '倉庫'; this.renderTransferTab(); });
+    locRow.appendChild(b1); locRow.appendChild(b2);
+    card.appendChild(locRow);
 
-    const nameEl = document.createElement('div');
-    nameEl.style.cssText = 'font-size:15px; font-weight:700; color:#1e293b; margin:2px 0 6px;';
-    nameEl.textContent = String(prod.name || '');
+    const grid = document.createElement('div');
+    grid.style.cssText = 'display:grid; grid-template-columns:1fr 84px; gap:8px; margin-bottom:8px;';
+    const skuInp = document.createElement('input');
+    skuInp.type = 'text'; skuInp.id = 'm-qtr-sku'; skuInp.className = 'm-input'; skuInp.placeholder = '輸入商品編號';
+    const qtyInp = document.createElement('input');
+    qtyInp.type = 'number'; qtyInp.id = 'm-qtr-qty'; qtyInp.className = 'm-input'; qtyInp.min = '1'; qtyInp.value = '1';
+    grid.appendChild(skuInp); grid.appendChild(qtyInp);
+    card.appendChild(grid);
 
-    const priceEl = document.createElement('div');
-    const priceNum = Number(prod.price || 0);
-    priceEl.style.cssText = 'font-size:16px; font-weight:700; color:#15803d; margin-bottom:6px;';
-    priceEl.textContent = priceNum > 0 ? 'NT$ ' + priceNum.toLocaleString() : '價格洽詢';
-
-    const stockEl = document.createElement('div');
-    stockEl.style.cssText = 'font-size:12px; color:#475569;';
-    stockEl.textContent = `狀態：${prod['狀態'] || '正常'} ｜ ${this._formatStockSummary(prod)}`;
-
-    info.appendChild(skuEl);
-    info.appendChild(nameEl);
-    info.appendChild(priceEl);
-    info.appendChild(stockEl);
-
-    card.appendChild(info);
-    box.appendChild(card);
-  },
-
-  // ================= 5. 模式三：POS 快速收銀草稿 =================
-
-  processPosScan: function(code) {
-    const normCode = this._normalizeCode(code);
-    const prod = this.findProductByCode(normCode);
-    if (!prod) {
-      ScannerEngine.feedback('error');
-      this.showToast(`查無商品編碼：${normCode}`, 'err');
-      return;
-    }
-
-    ScannerEngine.feedback('ok');
-    const prodId = prod._normId || String(prod.id);
-    const existing = this.posCart.find(i => i.id === prodId);
-    if (existing) {
-      existing.qty++;
-    } else {
-      this.posCart.push({
-        id: prodId,
-        name: String(prod.name || ''),
-        price: Number(prod.price || 0),
-        qty: 1
-      });
-    }
-    this.showToast(`＋ 已加入收銀車：[${prodId}] ${prod.name}`, 'ok');
-    this.renderPosCart();
-  },
-
-  renderPosCart: function() {
-    const listEl = document.getElementById('m-pos-cart-list');
-    const totalEl = document.getElementById('m-pos-total-amount');
-    const checkoutBtn = document.getElementById('m-btn-pos-checkout');
-    if (!listEl || !totalEl || !checkoutBtn) return;
-
-    listEl.textContent = '';
-
-    if (this.posCart.length === 0) {
-      const emptyDiv = document.createElement('div');
-      emptyDiv.className = 'm-empty';
-      emptyDiv.textContent = '購物車目前為空，請掃描商品 QR Code 加入';
-      listEl.appendChild(emptyDiv);
-      totalEl.textContent = 'NT$ 0';
-      checkoutBtn.disabled = true;
-      return;
-    }
-
-    let sum = 0;
-    this.posCart.forEach((item, idx) => {
-      const sub = item.price * item.qty;
-      sum += sub;
-
-      const div = document.createElement('div');
-      div.className = 'm-pick-item';
-
-      const meta = document.createElement('div');
-      meta.className = 'm-pick-meta';
-
-      const sku = document.createElement('div');
-      sku.className = 'm-pick-sku';
-      sku.textContent = `${item.id} × ${item.qty}`;
-
-      const name = document.createElement('div');
-      name.className = 'm-pick-name';
-      name.textContent = item.name;
-
-      meta.appendChild(sku);
-      meta.appendChild(name);
-
-      const right = document.createElement('div');
-      right.style.cssText = 'display:flex; align-items:center; gap:6px;';
-
-      const priceStrong = document.createElement('strong');
-      priceStrong.textContent = 'NT$ ' + sub.toLocaleString();
-
-      const rmBtn = document.createElement('button');
-      rmBtn.type = 'button';
-      rmBtn.className = 'm-btn-sm m-btn-outline';
-      rmBtn.textContent = '✕';
-      rmBtn.addEventListener('click', () => {
-        this.posCart.splice(idx, 1);
-        this.renderPosCart();
-      });
-
-      right.appendChild(priceStrong);
-      right.appendChild(rmBtn);
-
-      div.appendChild(meta);
-      div.appendChild(right);
-      listEl.appendChild(div);
+    const btnGo = document.createElement('button');
+    btnGo.type = 'button'; btnGo.className = 'm-btn m-btn-blue m-btn-full';
+    btnGo.textContent = `🚀 立即移倉（${this.quickTrFrom} ➔ ${this.quickTrTo}）`;
+    btnGo.addEventListener('click', async () => {
+      const sku = this.normalizeCode(skuInp.value);
+      const qty = Math.max(1, parseInt(qtyInp.value, 10) || 1);
+      if (!sku) { alert('請輸入要調撥的商品編號'); return; }
+      if (!confirm(`確定立即移倉 [${sku}] × ${qty} 件（${this.quickTrFrom} ➔ ${this.quickTrTo}）？`)) return;
+      try {
+        const json = await this.apiPost('createTransferRequest', {
+          fromLocation: this.quickTrFrom, toLocation: this.quickTrTo,
+          immediate: true, note: '手機現場立即移倉', items: [{ productId: sku, qty: qty }]
+        });
+        if (json.status !== 'success') { if (this.handleAuthFailure(json.message)) return; throw new Error(json.message); }
+        this.feedback('ok');
+        this.showToast('✅ 立即移倉完成！', 'ok');
+        this.quickTrOpen = false;
+        await this.loadAllData(false);
+      } catch (err) {
+        this.feedback('error');
+        alert('❌ 移倉失敗：' + err.message);
+      }
     });
+    card.appendChild(btnGo);
+    return card;
+  },
 
-    totalEl.textContent = 'NT$ ' + sum.toLocaleString();
-    checkoutBtn.disabled = false;
+  handleTransferScan: function(normCode) {
+    const match = this.transfers
+      .filter(t => t.status === '待下架確認' && this.normalizeCode(t.productId) === normCode)
+      .sort((a, b) => (a.type === '門市急調支援' ? 0 : 1) - (b.type === '門市急調支援' ? 0 : 1))[0];
+
+    if (!match) {
+      this.feedback('error');
+      this.showToast(`查無商品 [${normCode}] 的待下架調撥單`, 'warn');
+      return;
+    }
+    this.feedback('ok');
+    this._confirmTransfer(match, normCode);
+  },
+
+  _confirmTransfer: async function(tr, scannedCode) {
+    if (this.isSubmitting) return;
+    if (!confirm(`確定完成調撥交接？\n• [${tr.productId}] ${tr.name} × ${tr.qty} 件\n• ${tr.fromLocation} ➔ ${tr.toLocation}`)) return;
+    this.isSubmitting = true;
+    try {
+      const json = await this.apiPost('confirmTransferReceipt', {
+        transferId: tr.transferId, scannedCode: scannedCode || ''
+      });
+      if (json.status !== 'success') { if (this.handleAuthFailure(json.message)) return; throw new Error(json.message); }
+      this.feedback('ok');
+      this.showToast(`✅ [${tr.productId}] 已交接撥入${tr.toLocation}！`, 'ok');
+      await this.loadAllData(false);
+    } catch (err) {
+      this.feedback('error');
+      alert('❌ 確認交接失敗：' + err.message);
+    } finally {
+      this.isSubmitting = false;
+    }
+  },
+
+  _cancelTransfer: async function(tr) {
+    const reason = prompt(`確定取消調撥單 [${tr.transferId}] 並釋放來源鎖定？備註（選填）：`);
+    if (reason === null) return;
+    try {
+      const json = await this.apiPost('cancelTransferRequest', { transferId: tr.transferId, reason: reason });
+      if (json.status !== 'success') { if (this.handleAuthFailure(json.message)) return; throw new Error(json.message); }
+      this.showToast('✅ 已取消調撥並釋放預扣', 'ok');
+      await this.loadAllData(false);
+    } catch (err) {
+      alert('❌ 取消失敗：' + err.message);
+    }
   }
 };
 
