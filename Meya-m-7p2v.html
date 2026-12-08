@@ -3,160 +3,277 @@
 <html lang="zh-TW">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
   <meta name="robots" content="noindex, nofollow">
   <title>MEYA 手機現場作業專區</title>
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="./css/mobile.css?v=20261207c">
-  <!-- 手機相機純 QR Code 高速解碼套件 -->
-  <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+  <style>
+    :root {
+      --bg: #f1f5f9;
+      --card: #ffffff;
+      --ink: #0f172a;
+      --muted: #64748b;
+      --border: #cbd5e1;
+      --primary: #0f172a;
+      --blue: #2563eb;
+      --green: #15803d;
+      --orange: #c2410c;
+      --red: #dc2626;
+    }
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    html, body {
+      margin: 0; padding: 0; background: var(--bg); color: var(--ink);
+      font-family: "Noto Sans TC", -apple-system, BlinkMacSystemFont, sans-serif;
+      font-size: 14px; overscroll-behavior-y: contain;
+    }
+    input, select, button { font-family: inherit; }
+    /* 16px 防止 iOS Safari 聚焦輸入框時自動放大畫面 */
+    .m-input, .m-select {
+      width: 100%; padding: 10px 12px; font-size: 16px; border: 1px solid var(--border);
+      border-radius: 8px; background: #ffffff; color: var(--ink); outline: none;
+    }
+    .m-input:focus, .m-select:focus { border-color: var(--blue); box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.14); }
+    .m-btn {
+      display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+      min-height: 42px; padding: 8px 14px; border-radius: 8px; border: 1px solid transparent;
+      font-size: 14px; font-weight: 700; cursor: pointer; white-space: nowrap;
+    }
+    .m-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+    .m-btn-primary { background: var(--primary); color: #ffffff; }
+    .m-btn-blue { background: var(--blue); color: #ffffff; }
+    .m-btn-success { background: var(--green); color: #ffffff; }
+    .m-btn-danger { background: var(--red); color: #ffffff; }
+    .m-btn-warning { background: #ea580c; color: #ffffff; }
+    .m-btn-outline { background: #ffffff; color: #334155; border-color: var(--border); }
+    .m-btn-sm { min-height: 34px; padding: 5px 10px; font-size: 12.5px; }
+    .m-btn-full { width: 100%; }
+
+    /* 登入畫面 */
+    .m-login-screen {
+      min-height: 100vh; display: flex; align-items: center; justify-content: center;
+      padding: 20px; background: linear-gradient(180deg, #0f172a 0%, #1e293b 100%);
+    }
+    .m-login-screen.hidden { display: none; }
+    .m-login-card {
+      width: 100%; max-width: 380px; background: #ffffff; border-radius: 14px;
+      padding: 26px 22px; box-shadow: 0 20px 40px rgba(0, 0, 0, 0.25);
+    }
+    .m-login-brand { font-size: 13px; font-weight: 700; letter-spacing: 0.14em; color: var(--muted); text-transform: uppercase; }
+    .m-login-card h1 { font-size: 20px; margin: 4px 0 6px; }
+    .m-login-desc { font-size: 12.5px; color: var(--muted); margin: 0 0 16px; line-height: 1.5; }
+    .m-login-err {
+      margin: 8px 0 10px; padding: 9px 11px; border-radius: 8px;
+      background: #fef2f2; border: 1px solid #fecaca; color: #991b1b; font-size: 12.5px;
+    }
+
+    /* 主容器與頂部固定列 */
+    .m-app { display: none; min-height: 100vh; padding-bottom: calc(74px + env(safe-area-inset-bottom)); }
+    .m-app.unlocked { display: block; }
+    .m-topbar {
+      position: sticky; top: 0; z-index: 30; background: #0f172a; color: #ffffff;
+      padding: 10px 12px; display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    }
+    .m-topbar-left { display: flex; flex-direction: column; min-width: 0; }
+    .m-topbar-title { font-size: 15px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .m-topbar-user { font-size: 11px; color: #94a3b8; }
+    .m-topbar-actions { display: flex; gap: 6px; flex-shrink: 0; }
+    .m-top-btn {
+      background: rgba(255, 255, 255, 0.14); color: #ffffff; border: 1px solid rgba(255, 255, 255, 0.22);
+      border-radius: 7px; padding: 6px 10px; font-size: 12px; font-weight: 600; cursor: pointer;
+    }
+
+    /* 統一雙模掃碼列 */
+    .m-scan-dock {
+      position: sticky; top: 53px; z-index: 25; background: #ffffff;
+      border-bottom: 1px solid #e2e8f0; padding: 9px 12px;
+      display: flex; gap: 8px; align-items: center; box-shadow: 0 2px 6px rgba(15, 23, 42, 0.05);
+    }
+    .m-scan-dock .m-input { padding: 9px 11px; font-size: 15px; }
+    .m-scan-cam-btn { flex-shrink: 0; min-height: 40px; padding: 0 12px; }
+
+    /* 即時操作回饋浮動提示 */
+    .m-toast {
+      position: fixed; left: 12px; right: 12px; top: 118px; z-index: 60;
+      padding: 11px 14px; border-radius: 10px; font-size: 13.5px; font-weight: 700;
+      color: #ffffff; background: #0f172a; box-shadow: 0 10px 24px rgba(0, 0, 0, 0.22);
+      display: none; text-align: center;
+    }
+    .m-toast.show { display: block; }
+    .m-toast.ok { background: #15803d; }
+    .m-toast.err { background: #dc2626; }
+    .m-toast.warn { background: #d97706; }
+
+    /* 內容區與卡片 */
+    .m-content { padding: 12px; max-width: 720px; margin: 0 auto; }
+    .m-tab-panel { display: none; }
+    .m-tab-panel.active { display: block; }
+    .m-card {
+      background: var(--card); border: 1px solid #e2e8f0; border-radius: 12px;
+      padding: 13px; margin-bottom: 12px; box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+    }
+    .m-card.urgent { border-color: #fb923c; background: #fff7ed; }
+    .m-card.done { border-color: #86efac; background: #f0fdf4; }
+    .m-card-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; margin-bottom: 8px; }
+    .m-pill {
+      display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11.5px; font-weight: 700;
+      background: #e2e8f0; color: #334155;
+    }
+    .m-pill-wh { background: #dbeafe; color: #1d4ed8; }
+    .m-pill-st { background: #dcfce7; color: #15803d; }
+    .m-pill-warn { background: #ffedd5; color: #c2410c; }
+    .m-pill-err { background: #fee2e2; color: #991b1b; }
+    .m-pill-ok { background: #dcfce7; color: #166534; }
+    .m-empty { text-align: center; padding: 28px 14px; color: var(--muted); font-size: 13.5px; }
+    .m-row-between { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .m-loc-toggle { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 10px; }
+    .m-loc-opt {
+      padding: 9px 8px; border-radius: 8px; border: 1.5px solid var(--border); background: #ffffff;
+      color: #334155; font-size: 13.5px; font-weight: 700; cursor: pointer; text-align: center;
+    }
+    .m-loc-opt.active-wh { background: #eff6ff; border-color: #3b82f6; color: #1e3a8a; }
+    .m-loc-opt.active-st { background: #f0fdf4; border-color: #22c55e; color: #166534; }
+    .m-progress-bar { height: 7px; border-radius: 999px; background: #e2e8f0; overflow: hidden; margin-top: 6px; }
+    .m-progress-fill { height: 100%; background: var(--blue); transition: width 0.2s ease; }
+    .m-progress-fill.complete { background: var(--green); }
+
+    /* 底部單手導覽列 */
+    .m-bottom-nav {
+      position: fixed; left: 0; right: 0; bottom: 0; z-index: 35;
+      background: #ffffff; border-top: 1px solid #cbd5e1;
+      display: grid; grid-template-columns: repeat(4, 1fr);
+      padding: 6px 4px calc(6px + env(safe-area-inset-bottom));
+      box-shadow: 0 -4px 12px rgba(15, 23, 42, 0.06);
+    }
+    .m-nav-btn {
+      position: relative; background: transparent; border: none; color: #64748b;
+      display: flex; flex-direction: column; align-items: center; justify-content: center;
+      gap: 2px; padding: 4px 2px; font-size: 11.5px; font-weight: 700; cursor: pointer;
+    }
+    .m-nav-btn .m-nav-ico { font-size: 19px; line-height: 1.1; }
+    .m-nav-btn.active { color: #0f172a; }
+    .m-nav-btn.active::after {
+      content: ""; position: absolute; top: -6px; left: 22%; right: 22%; height: 3px;
+      background: #0f172a; border-radius: 999px;
+    }
+    .m-nav-badge {
+      position: absolute; top: 0; right: 16%; min-width: 18px; height: 18px; padding: 0 5px;
+      border-radius: 999px; background: #dc2626; color: #ffffff; font-size: 10.5px;
+      font-weight: 700; display: none; align-items: center; justify-content: center;
+    }
+    .m-nav-badge.show { display: inline-flex; }
+
+    /* 相機掃碼視窗 */
+    .m-cam-modal {
+      position: fixed; inset: 0; z-index: 80; background: rgba(15, 23, 42, 0.92);
+      display: none; flex-direction: column; align-items: center; justify-content: center; padding: 16px;
+    }
+    .m-cam-modal.open { display: flex; }
+    .m-cam-box {
+      width: 100%; max-width: 420px; background: #ffffff; border-radius: 14px; overflow: hidden;
+    }
+    .m-cam-head {
+      padding: 12px 14px; background: #0f172a; color: #ffffff;
+      display: flex; justify-content: space-between; align-items: center; font-weight: 700;
+    }
+    #m-qr-reader { width: 100%; min-height: 260px; background: #000000; }
+    .m-cam-foot { padding: 12px 14px; font-size: 12.5px; color: #475569; text-align: center; }
+  </style>
 </head>
 <body>
 
-  <!-- 手機版登入畫面（保留官方 LINE 驗證空位，關閉即登出） -->
+  <!-- 登入畫面（支援超級管理員與一般人員密碼 ＋ 官方 LINE 2FA 待機插槽） -->
   <div id="m-login-screen" class="m-login-screen">
     <div class="m-login-card">
-      <div class="m-brand">is Meya</div>
+      <div class="m-login-brand">is Meya</div>
       <h1>手機現場作業專區</h1>
-      <p id="m-login-desc" class="m-desc">正在連線驗證模式...</p>
-
-      <!-- 官方 LINE 驗證預留空位（之後接上 LIFF 與 CRM 權限即刻啟用鎖定操作人員） -->
-      <div id="m-line-auth-slot" class="m-line-slot">
-        <span>🛡️ 官方 LINE 人員驗證模組：預留待接軌</span>
-        <small>目前採標準密鑰登入（後端強制驗權・關閉視窗即登出）</small>
-      </div>
+      <p id="m-login-desc" class="m-login-desc">正在連線至驗證伺服器...</p>
 
       <form id="m-login-form">
-        <input type="password" id="m-token-input" class="m-input" placeholder="請輸入管理密鑰 (ADMIN_TOKEN)" autocomplete="current-password">
-        <div id="m-login-error" class="m-error" style="display:none;"></div>
-        <button type="submit" id="m-login-btn" class="m-btn m-btn-primary">🔒 進入手機作業區</button>
+        <input type="password" id="m-login-token" class="m-input" placeholder="請輸入人員或管理員密碼" autocomplete="current-password">
+        <div id="m-login-err" class="m-login-err" style="display:none;"></div>
+        <button type="submit" id="m-btn-login" class="m-btn m-btn-primary m-btn-full" style="margin-top:12px;">🔒 登入現場作業</button>
       </form>
+
+      <div id="m-login-2fa-panel" style="display:none; text-align:center; margin-top:10px;">
+        <div id="m-login-2fa-qr"></div>
+        <p id="m-login-2fa-status" style="font-size:12.5px; color:#1e40af; margin:10px 0;"></p>
+        <button type="button" id="m-btn-cancel-2fa" class="m-btn m-btn-outline m-btn-full">← 返回重輸密碼</button>
+      </div>
     </div>
   </div>
 
-  <!-- 手機主作業區 -->
+  <!-- 主作業畫面 -->
   <div id="m-app" class="m-app">
     <header class="m-topbar">
-      <div>
-        <div class="m-topbar-title">MEYA 現場作業</div>
-        <div id="m-operator-label" class="m-operator-sub">操作人員：待鎖定</div>
+      <div class="m-topbar-left">
+        <div class="m-topbar-title" id="m-topbar-title">📦 倉庫訂單掃碼撿貨</div>
+        <div class="m-topbar-user" id="m-user-label">載入身分中...</div>
       </div>
       <div class="m-topbar-actions">
-        <button id="m-btn-sync" class="m-chip-btn">同步</button>
-        <button id="m-btn-logout" class="m-chip-btn m-chip-danger">登出</button>
+        <button type="button" id="m-btn-sync" class="m-top-btn">🔄 同步</button>
+        <button type="button" id="m-btn-logout" class="m-top-btn">🚪 登出</button>
       </div>
     </header>
 
-    <!-- 共用純 QR 掃碼中樞（鏡頭高速 QR 辨識 ＋ 2D 掃描器待命 ＋ 自動轉大寫英數輸入） -->
-    <section class="m-scanner-card">
-      <div class="m-scanner-head">
-        <span id="m-scan-status" class="m-scan-status">🔵 2D 掃描器待命中（自動轉大寫英數・或點右側開鏡頭）</span>
-        <button id="m-btn-toggle-cam" class="m-btn-sm m-btn-cam">📷 開啟鏡頭</button>
-      </div>
+    <!-- 統一雙模掃碼列：藍牙 2D 掃描器連刷 ＋ 手機鏡頭掃 QR -->
+    <div class="m-scan-dock">
+      <input type="text" id="m-global-scan-input" class="m-input" placeholder="刷入商品 QR Code 或輸入編號按 Enter...">
+      <button type="button" id="m-btn-open-cam" class="m-btn m-btn-blue m-scan-cam-btn">📷 掃碼</button>
+    </div>
 
-      <div id="m-camera-wrap" class="m-camera-wrap" style="display:none;">
-        <div id="m-qr-reader"></div>
-      </div>
+    <div id="m-toast" class="m-toast" role="status" aria-live="polite"></div>
 
-      <form id="m-manual-scan-form" class="m-manual-bar">
-        <input
-          type="text"
-          id="m-manual-input"
-          class="m-input m-input-sm"
-          placeholder="刷入 QR Code 或手動輸入編號（自動轉大寫英數）..."
-          autocomplete="off"
-          autocorrect="off"
-          autocapitalize="characters"
-          spellcheck="false"
-        >
-        <button type="submit" class="m-btn-sm m-btn-dark">送出</button>
-      </form>
-
-      <!-- 掃碼即時紅綠警報回饋橫幅 -->
-      <div id="m-scan-toast" class="m-scan-toast" style="display:none;"></div>
-    </section>
-
-    <!-- 主要工作面板 -->
     <main class="m-content">
-      <!-- 模式 1：出貨掃碼核對撿貨 -->
-      <section id="m-panel-picking" class="m-panel active">
-        <div class="m-card">
-          <div class="m-card-head">
-            <h3>📦 出貨 QR 掃碼核對撿貨</h3>
-            <button id="m-btn-demo-order" class="m-btn-sm m-btn-accent">載入實品測試單</button>
-          </div>
-          <div class="m-order-bar">
-            <input
-              type="text"
-              id="m-order-id-input"
-              class="m-input m-input-sm"
-              placeholder="輸入或掃描訂單編號（如 ORD-20261207）"
-              autocomplete="off"
-              autocorrect="off"
-              autocapitalize="characters"
-              spellcheck="false"
-            >
-            <button id="m-btn-add-pick-sku" class="m-btn-sm m-btn-outline">＋加測試品</button>
-          </div>
-          <div id="m-pick-progress" class="m-pick-progress">尚未載入出貨單（可先點「載入實品測試單」體驗 QR 掃碼核對）</div>
-          <div id="m-pick-list" class="m-list"></div>
-          <button id="m-btn-finish-pick" class="m-btn m-btn-success" style="margin-top:12px;" disabled>✅ 核對完成・標記準備出貨</button>
-        </div>
+      <section id="m-tab-pick" class="m-tab-panel active">
+        <div id="m-pick-root"><div class="m-empty">載入待備貨倉庫訂單中...</div></div>
       </section>
-
-      <!-- 模式 2：即時掃碼查貨與盤點（直連進銷存資料庫全部商品） -->
-      <section id="m-panel-lookup" class="m-panel">
-        <div class="m-card">
-          <div class="m-card-head">
-            <h3>🔍 QR 即時查貨與盤點</h3>
-            <span id="m-db-count-pill" class="m-pill">載入中...</span>
-          </div>
-          <p class="m-hint">鏡頭或 2D 掃描器刷入商品 QR Code，自動轉為大寫純英數並即時顯示售價、庫存與圖片。</p>
-          <div id="m-lookup-result" class="m-lookup-box">
-            等待掃描商品二維碼 (QR Code)...
-          </div>
-        </div>
+      <section id="m-tab-transfer" class="m-tab-panel">
+        <div id="m-transfer-root"><div class="m-empty">載入門市急調與跨倉調撥中...</div></div>
       </section>
-
-      <!-- 模式 3：POS 快速收銀草稿（階段 2-5 正式接軌 DB_POS） -->
-      <section id="m-panel-pos" class="m-panel">
-        <div class="m-card">
-          <div class="m-card-head">
-            <h3>🧾 POS 快速收銀（架構草稿）</h3>
-            <button id="m-btn-clear-cart" class="m-btn-sm m-btn-outline">清空</button>
-          </div>
-          <p class="m-hint">掃描 QR Code 直接加入結帳清單，待階段 2-5 開通 <code>DB_POS</code> 寫入與防負庫存扣帳即可正式結帳。</p>
-          <div id="m-pos-cart-list" class="m-list">
-            <div class="m-empty">購物車目前為空，請掃描商品 QR Code 加入</div>
-          </div>
-          <div class="m-pos-total-bar">
-            <span>合計金額</span>
-            <strong id="m-pos-total-amount">NT$ 0</strong>
-          </div>
-          <button id="m-btn-pos-checkout" class="m-btn m-btn-primary" disabled>確認結帳（階段 2-5 接軌 DB_POS）</button>
-        </div>
+      <section id="m-tab-stock" class="m-tab-panel">
+        <div id="m-stock-root"><div class="m-empty">雙據點查貨與盤點模組載入中...</div></div>
+      </section>
+      <section id="m-tab-pos" class="m-tab-panel">
+        <div id="m-pos-root"><div class="m-empty">手機快速收銀模組載入中...</div></div>
       </section>
     </main>
 
-    <!-- 底部單手切換導覽列 -->
-    <nav class="m-bottom-nav">
-      <button class="m-nav-btn active" data-mode="picking">
-        <span class="m-nav-ico">📦</span>
-        <span>撿貨核對</span>
+    <nav class="m-bottom-nav" aria-label="現場作業模式切換">
+      <button type="button" class="m-nav-btn active" data-mtab="pick">
+        <span class="m-nav-ico">📦</span><span>撿貨</span>
+        <span id="m-badge-pick" class="m-nav-badge">0</span>
       </button>
-      <button class="m-nav-btn" data-mode="lookup">
-        <span class="m-nav-ico">🔍</span>
-        <span>查貨盤點</span>
+      <button type="button" class="m-nav-btn" data-mtab="transfer">
+        <span class="m-nav-ico">🟠</span><span>調撥</span>
+        <span id="m-badge-transfer" class="m-nav-badge">0</span>
       </button>
-      <button class="m-nav-btn" data-mode="pos">
-        <span class="m-nav-ico">🧾</span>
-        <span>快速收銀</span>
+      <button type="button" class="m-nav-btn" data-mtab="stock">
+        <span class="m-nav-ico">📋</span><span>盤點</span>
+      </button>
+      <button type="button" class="m-nav-btn" data-mtab="pos">
+        <span class="m-nav-ico">🧾</span><span>收銀</span>
+        <span id="m-badge-pos" class="m-nav-badge">0</span>
       </button>
     </nav>
   </div>
 
-  <script src="./js/config.js?v=20261207c"></script>
-  <script src="./js/scanner-engine.js?v=20261207c"></script>
-  <script src="./js/mobile-ops.js?v=20261207c"></script>
+  <!-- 手機後鏡頭掃碼視窗 -->
+  <div id="m-cam-modal" class="m-cam-modal">
+    <div class="m-cam-box">
+      <div class="m-cam-head">
+        <span>📷 對準商品 QR Code 掃描</span>
+        <button type="button" id="m-btn-close-cam" class="m-top-btn">✕ 關閉</button>
+      </div>
+      <div id="m-qr-reader"></div>
+      <div id="m-cam-hint" class="m-cam-foot">掃描成功將自動帶入目前作業模式（支援連續掃碼）</div>
+    </div>
+  </div>
+
+  <script src="./js/config.js?v=20261208f"></script>
+  <script src="./js/scanner-engine.js?v=20261208f"></script>
+  <script src="./js/mobile-ops.js?v=20261208f"></script>
+  <script src="./js/mobile-ops-pos.js?v=20261208f"></script>
 </body>
 </html>
