@@ -7,8 +7,8 @@
   <meta name="robots" content="noindex, nofollow">
   <title>MEYA 內部管理專區</title>
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="./css/admin.css?v=20261208">
-  <link rel="stylesheet" href="./css/labels.css?v=20261208">
+  <link rel="stylesheet" href="./css/admin.css?v=20261208b">
+  <link rel="stylesheet" href="./css/labels.css?v=20261208b">
   <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.min.js"></script>
   <style>
@@ -40,15 +40,6 @@
     .nav-accordion-panel { display: none; padding: 2px 0 4px 8px; }
     .nav-accordion-group.open .nav-accordion-panel { display: block; }
     .nav-accordion-panel .nav-item { font-size: 13px; padding: 8px 12px; }
-    .nav-tag-soon {
-      font-size: 10px;
-      padding: 1px 6px;
-      border-radius: 999px;
-      background: rgba(148, 163, 184, 0.22);
-      color: inherit;
-      opacity: 0.78;
-      margin-left: auto;
-    }
     .phase2-placeholder {
       padding: 28px 24px;
       background: #f8fafc;
@@ -59,8 +50,6 @@
       font-size: 13.5px;
     }
     .phase2-placeholder strong { color: #0f172a; }
-    .phase2-spec-list { margin: 10px 0 0 18px; padding: 0; }
-    .phase2-spec-list li { margin-bottom: 4px; }
   </style>
 </head>
 <body>
@@ -191,11 +180,9 @@
         <div class="nav-accordion-panel">
           <div class="nav-item" data-tab="tab-rpt-boss" data-group-label="報表系統">
             <span>老闆業績戰情室</span>
-            <span class="nav-tag-soon">2-6</span>
           </div>
           <div class="nav-item" data-tab="tab-rpt-archive" data-group-label="報表系統">
             <span>6 個月歸檔與會計查帳</span>
-            <span class="nav-tag-soon">2-6</span>
           </div>
         </div>
       </div>
@@ -476,7 +463,7 @@
               <div class="portal-card">
                 <div>
                   <h4>📱 手機掃碼撿貨與盤點專區</h4>
-                  <p>整合手機鏡頭與 2D 掃描器，支援<strong>出貨掃碼撿貨核對</strong>、<strong>即時查貨盤點</strong>與<strong>快速收銀草稿</strong>。</p>
+                  <p>整合手機鏡頭與 2D 掃描器，支援<strong>出貨掃碼撿貨核對</strong>、<strong>即時查貨盤點</strong>與<strong>快速收銀</strong>。</p>
                 </div>
                 <a href="./Meya-m-7p2v.html" target="_blank" rel="noopener noreferrer" class="btn btn-primary">開啟手機作業專區 ↗</a>
               </div>
@@ -737,7 +724,7 @@
           </div>
         </section>
 
-        <!-- ==================== 報表系統群組（階段 2-6B 接入） ==================== -->
+        <!-- ==================== 報表系統群組 ==================== -->
 
         <section id="tab-rpt-boss" class="tab-panel">
           <div class="card" id="rpt-boss-root">
@@ -1162,18 +1149,21 @@
     </div>
   </div>
 
-  <script src="./js/config.js?v=20261208"></script>
-  <script src="./js/scanner-engine.js?v=20261208"></script>
-  <script src="./js/admin/admin-core.js?v=20261208"></script>
-  <script src="./js/admin/admin-products.js?v=20261208"></script>
-  <script src="./js/admin/admin-media-upload.js?v=20261208"></script>
-  <script src="./js/admin/admin-excel.js?v=20261208"></script>
-  <script src="./js/admin/admin-content.js?v=20261208"></script>
-  <script src="./js/admin/inventory/admin-inventory.js?v=20261208"></script>
-  <script src="./js/admin/inventory/admin-labels.js?v=20261208"></script>
-  <script src="./js/admin/crm/admin-crm.js?v=20261208"></script>
-  <script src="./js/admin/crm/admin-crm-modals.js?v=20261208"></script>
-  <script src="./js/admin/pos/admin-pos.js?v=20261208"></script>
-  <script src="./js/admin/admin-site.js?v=20261208"></script>
+  <script src="./js/config.js?v=20261208b"></script>
+  <script src="./js/scanner-engine.js?v=20261208b"></script>
+  <script src="./js/admin/admin-core.js?v=20261208b"></script>
+  <script src="./js/admin/admin-products.js?v=20261208b"></script>
+  <script src="./js/admin/admin-media-upload.js?v=20261208b"></script>
+  <script src="./js/admin/admin-excel.js?v=20261208b"></script>
+  <script src="./js/admin/admin-content.js?v=20261208b"></script>
+  <script src="./js/admin/inventory/admin-inventory.js?v=20261208b"></script>
+  <script src="./js/admin/inventory/admin-labels.js?v=20261208b"></script>
+  <script src="./js/admin/crm/admin-crm.js?v=20261208b"></script>
+  <script src="./js/admin/crm/admin-crm-modals.js?v=20261208b"></script>
+  <script src="./js/admin/pos/admin-pos.js?v=20261208b"></script>
+  <script src="./js/admin/pos/admin-pos-orders.js?v=20261208b"></script>
+  <script src="./js/admin/reports/admin-reports.js?v=20261208b"></script>
+  <script src="./js/admin/reports/admin-archive.js?v=20261208b"></script>
+  <script src="./js/admin/admin-site.js?v=20261208b"></script>
 </body>
 </html>
