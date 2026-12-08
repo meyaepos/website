@@ -11,16 +11,9 @@
   <script src="https://cdn.jsdelivr.net/npm/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
   <style>
     :root {
-      --bg: #f1f5f9;
-      --card: #ffffff;
-      --ink: #0f172a;
-      --muted: #64748b;
-      --border: #cbd5e1;
-      --primary: #0f172a;
-      --blue: #2563eb;
-      --green: #15803d;
-      --orange: #c2410c;
-      --red: #dc2626;
+      --bg: #f1f5f9; --card: #ffffff; --ink: #0f172a; --muted: #64748b;
+      --border: #cbd5e1; --primary: #0f172a; --blue: #2563eb;
+      --green: #15803d; --orange: #c2410c; --red: #dc2626;
     }
     * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
     html, body {
@@ -29,7 +22,6 @@
       font-size: 14px; overscroll-behavior-y: contain;
     }
     input, select, button { font-family: inherit; }
-    /* 16px 防止 iOS Safari 聚焦輸入框時自動放大畫面 */
     .m-input, .m-select {
       width: 100%; padding: 10px 12px; font-size: 16px; border: 1px solid var(--border);
       border-radius: 8px; background: #ffffff; color: var(--ink); outline: none;
@@ -50,7 +42,6 @@
     .m-btn-sm { min-height: 34px; padding: 5px 10px; font-size: 12.5px; }
     .m-btn-full { width: 100%; }
 
-    /* 登入畫面 */
     .m-login-screen {
       min-height: 100vh; display: flex; align-items: center; justify-content: center;
       padding: 20px; background: linear-gradient(180deg, #0f172a 0%, #1e293b 100%);
@@ -68,7 +59,6 @@
       background: #fef2f2; border: 1px solid #fecaca; color: #991b1b; font-size: 12.5px;
     }
 
-    /* 主容器與頂部固定列 */
     .m-app { display: none; min-height: 100vh; padding-bottom: calc(74px + env(safe-area-inset-bottom)); }
     .m-app.unlocked { display: block; }
     .m-topbar {
@@ -84,7 +74,6 @@
       border-radius: 7px; padding: 6px 10px; font-size: 12px; font-weight: 600; cursor: pointer;
     }
 
-    /* 統一雙模掃碼列 */
     .m-scan-dock {
       position: sticky; top: 53px; z-index: 25; background: #ffffff;
       border-bottom: 1px solid #e2e8f0; padding: 9px 12px;
@@ -93,7 +82,6 @@
     .m-scan-dock .m-input { padding: 9px 11px; font-size: 15px; }
     .m-scan-cam-btn { flex-shrink: 0; min-height: 40px; padding: 0 12px; }
 
-    /* 即時操作回饋浮動提示 */
     .m-toast {
       position: fixed; left: 12px; right: 12px; top: 118px; z-index: 60;
       padding: 11px 14px; border-radius: 10px; font-size: 13.5px; font-weight: 700;
@@ -105,7 +93,6 @@
     .m-toast.err { background: #dc2626; }
     .m-toast.warn { background: #d97706; }
 
-    /* 內容區與卡片 */
     .m-content { padding: 12px; max-width: 720px; margin: 0 auto; }
     .m-tab-panel { display: none; }
     .m-tab-panel.active { display: block; }
@@ -138,7 +125,6 @@
     .m-progress-fill { height: 100%; background: var(--blue); transition: width 0.2s ease; }
     .m-progress-fill.complete { background: var(--green); }
 
-    /* 底部單手導覽列 */
     .m-bottom-nav {
       position: fixed; left: 0; right: 0; bottom: 0; z-index: 35;
       background: #ffffff; border-top: 1px solid #cbd5e1;
@@ -164,15 +150,12 @@
     }
     .m-nav-badge.show { display: inline-flex; }
 
-    /* 相機掃碼視窗 */
     .m-cam-modal {
       position: fixed; inset: 0; z-index: 80; background: rgba(15, 23, 42, 0.92);
       display: none; flex-direction: column; align-items: center; justify-content: center; padding: 16px;
     }
     .m-cam-modal.open { display: flex; }
-    .m-cam-box {
-      width: 100%; max-width: 420px; background: #ffffff; border-radius: 14px; overflow: hidden;
-    }
+    .m-cam-box { width: 100%; max-width: 420px; background: #ffffff; border-radius: 14px; overflow: hidden; }
     .m-cam-head {
       padding: 12px 14px; background: #0f172a; color: #ffffff;
       display: flex; justify-content: space-between; align-items: center; font-weight: 700;
@@ -183,7 +166,7 @@
 </head>
 <body>
 
-  <!-- 登入畫面（支援超級管理員與一般人員密碼 ＋ 官方 LINE 2FA 待機插槽） -->
+  <!-- 登入畫面（雙層密碼分權 ＋ 官方 LINE 2FA 待機插槽） -->
   <div id="m-login-screen" class="m-login-screen">
     <div class="m-login-card">
       <div class="m-login-brand">is Meya</div>
@@ -217,7 +200,6 @@
       </div>
     </header>
 
-    <!-- 統一雙模掃碼列：藍牙 2D 掃描器連刷 ＋ 手機鏡頭掃 QR -->
     <div class="m-scan-dock">
       <input type="text" id="m-global-scan-input" class="m-input" placeholder="刷入商品 QR Code 或輸入編號按 Enter...">
       <button type="button" id="m-btn-open-cam" class="m-btn m-btn-blue m-scan-cam-btn">📷 掃碼</button>
@@ -271,9 +253,9 @@
     </div>
   </div>
 
-  <script src="./js/config.js?v=20261208f"></script>
-  <script src="./js/scanner-engine.js?v=20261208f"></script>
-  <script src="./js/mobile-ops.js?v=20261208f"></script>
-  <script src="./js/mobile-ops-pos.js?v=20261208f"></script>
+  <script src="./js/config.js?v=20261208g"></script>
+  <script src="./js/scanner-engine.js?v=20261208g"></script>
+  <script src="./js/mobile/pick-transfer.js?v=20261208g"></script>
+  <script src="./js/mobile/stock-cashier.js?v=20261208g"></script>
 </body>
 </html>
