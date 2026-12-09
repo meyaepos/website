@@ -1,6 +1,6 @@
 /**
  * 檔案路徑：/js/admin/reports/admin-reports.js
- * 模組：老闆業績戰情室（一鍵日／週／月／指定區間查詢 ＋ 完整商品銷售詳表彈窗 ＋ 雙據點庫存水位 ＋ PNG／CSV 匯出）
+ * 模組：業績報表（一鍵日／週／月／指定區間查詢 ＋ 完整商品銷售詳表彈窗 ＋ 雙據點庫存水位 ＋ PNG／CSV 匯出）
  *
  * 內建第一階段基礎資安防護：
  * 1. 全檔採用純 DOM (createElement / createElementNS + textContent) 繪製圖表、詳表與彈窗，零 innerHTML 防 XSS
@@ -20,7 +20,6 @@ window.AdminReports = {
   salespersonFilter: 'ALL',
   includeArchive: false,
 
-  // 銷售詳表彈窗篩選狀態
   detailSearch: '',
   detailCatFilter: 'ALL',
   detailSortBy: 'revenue_desc',
@@ -115,7 +114,7 @@ window.AdminReports = {
 
     const titleWrap = document.createElement('div');
     const h3 = document.createElement('h3');
-    h3.textContent = '老闆業績戰情室（日／週／月一鍵查詢 ＋ 完整商品銷售詳表）';
+    h3.textContent = '業績報表（日／週／月一鍵查詢 ＋ 完整商品銷售詳表）';
     const desc = document.createElement('p');
     desc.className = 'card-desc';
     desc.textContent = '點擊日／週／月或指定區間立即統計淨銷售額、結帳筆數、總件數與退換貨沖銷，並可展開全品項銷售詳表。';
@@ -143,17 +142,15 @@ window.AdminReports = {
     head.appendChild(titleWrap); head.appendChild(tools);
     root.appendChild(head);
 
-    // 一鍵期間按鈕列
     const periodBar = document.createElement('div');
     periodBar.className = 'rpt-period-tabs';
 
-    const periods = [
+    [
       { v: 'today', l: '📅 當日業績' },
       { v: 'week', l: '📆 當週業績' },
       { v: 'month', l: '🗓️ 當月業績' },
       { v: 'custom', l: '🎛️ 指定日期區間' }
-    ];
-    periods.forEach(p => {
+    ].forEach(p => {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'rpt-period-btn' + (this.periodType === p.v ? ' active' : '');
@@ -164,7 +161,6 @@ window.AdminReports = {
     });
     root.appendChild(periodBar);
 
-    // 細部條件與自訂日期區間列
     const filterBar = document.createElement('div');
     filterBar.className = 'rpt-filter-bar';
 
@@ -270,7 +266,7 @@ window.AdminReports = {
       this._syncSalespersonFilter();
       this._renderReportBody();
     } catch (err) {
-      alert('❌ 產生戰情室報表失敗：' + err.message);
+      alert('❌ 產生業績報表失敗：' + err.message);
     } finally {
       this.isLoading = false;
       if (btn) { btn.disabled = false; btn.textContent = '🔄 刷新'; }
@@ -292,7 +288,7 @@ window.AdminReports = {
     });
   },
 
-  // ================= 2. 戰情室主內容渲染 =================
+  // ================= 2. 業績報表主內容渲染 =================
 
   _renderReportBody: function() {
     const body = document.getElementById('rpt-boss-body');
@@ -302,7 +298,7 @@ window.AdminReports = {
     if (!this.reportData) {
       const empty = document.createElement('div');
       empty.className = 'empty-cell';
-      empty.textContent = '切換至此分頁時自動載入老闆業績戰情室報表...';
+      empty.textContent = '切換至此分頁時自動載入業績報表...';
       body.appendChild(empty);
       return;
     }
@@ -311,7 +307,6 @@ window.AdminReports = {
     const k = d.kpis || {};
     const detailCount = Array.isArray(d.productSalesDetails) ? d.productSalesDetails.length : 0;
 
-    // 1. 核心業績 KPI 列
     const kpiGrid = document.createElement('div');
     kpiGrid.className = 'rpt-kpi-grid';
     [
@@ -351,7 +346,6 @@ window.AdminReports = {
     });
     body.appendChild(kpiGrid);
 
-    // 2. 銷售詳表快捷引導橫條
     const ctaBar = document.createElement('div');
     ctaBar.className = 'rpt-detail-cta';
     const ctaText = document.createElement('div');
@@ -374,14 +368,12 @@ window.AdminReports = {
     ctaBar.appendChild(ctaText); ctaBar.appendChild(ctaBtns);
     body.appendChild(ctaBar);
 
-    // 3. 雙圖表：單一主分類業績圓餅圖 ＋ 5 大定價區間銷量柱狀圖
     const chartsGrid = document.createElement('div');
     chartsGrid.className = 'rpt-charts-grid';
     chartsGrid.appendChild(this._buildPieCard(d.categoryPie || []));
     chartsGrid.appendChild(this._buildPriceBandCard(d.priceBandBars || []));
     body.appendChild(chartsGrid);
 
-    // 4. 報表當下各類別雙據點庫存與業績對照表
     const secTitle = document.createElement('div');
     secTitle.className = 'rpt-section-title';
     const stSpan = document.createElement('span');
@@ -402,13 +394,9 @@ window.AdminReports = {
     (d.categoryStockTable || []).forEach(row => {
       const tr = document.createElement('tr');
       [
-        row.category,
-        `${row.soldQty} 件`,
-        this._fmtMoney(row.soldRevenue),
-        `${row.skuCount} 款`,
-        `${row.whAvailableQty ?? row.availableQty} 件`,
-        `${row.stAvailableQty ?? 0} 件`,
-        row.lowOrOutSkus > 0 ? `⚠️ ${row.lowOrOutSkus} 款` : '正常'
+        row.category, `${row.soldQty} 件`, this._fmtMoney(row.soldRevenue),
+        `${row.skuCount} 款`, `${row.whAvailableQty ?? row.availableQty} 件`,
+        `${row.stAvailableQty ?? 0} 件`, row.lowOrOutSkus > 0 ? `⚠️ ${row.lowOrOutSkus} 款` : '正常'
       ].forEach((val, idx) => {
         const td = document.createElement('td');
         if (idx === 0) { const st = document.createElement('strong'); st.textContent = val; td.appendChild(st); }
@@ -540,7 +528,6 @@ window.AdminReports = {
     body.className = 'edit-modal-body';
     body.style.padding = '16px 20px';
 
-    // 篩選與排序列
     const ctrlBar = document.createElement('div');
     ctrlBar.className = 'toolbar-group';
     ctrlBar.style.cssText = 'gap:8px; flex-wrap:wrap; margin-bottom:10px;';
@@ -605,7 +592,7 @@ window.AdminReports = {
   },
 
   openDetailModal: function() {
-    if (!this.reportData) { alert('請先等待報表資料載入完成'); return; }
+    if (!this.reportData) { alert('請先等待業績報表載入完成'); return; }
     this.detailSearch = '';
     this.detailCatFilter = 'ALL';
     this.detailSortBy = 'revenue_desc';
@@ -734,7 +721,7 @@ window.AdminReports = {
   // ================= 4. 高解析 PNG 圖片報表一鍵下載 =================
 
   downloadPngReport: function() {
-    if (!this.reportData) { alert('請先載入戰情室報表資料再下載圖片'); return; }
+    if (!this.reportData) { alert('請先載入業績報表資料再下載圖片'); return; }
     const d = this.reportData;
     const k = d.kpis || {};
     const canvas = document.createElement('canvas');
@@ -747,7 +734,7 @@ window.AdminReports = {
 
     ctx.fillStyle = '#0f172a';
     ctx.font = 'bold 28px "Noto Sans TC", sans-serif';
-    ctx.fillText('MEYA 老闆業績戰情室報表', 40, 52);
+    ctx.fillText('MEYA 業績報表', 40, 52);
 
     ctx.fillStyle = '#475569';
     ctx.font = '15px "Noto Sans TC", sans-serif';
@@ -792,7 +779,6 @@ window.AdminReports = {
       by += 44;
     });
 
-    // 熱銷前 5 名商品摘要
     ctx.fillStyle = '#0f172a';
     ctx.font = 'bold 18px "Noto Sans TC", sans-serif';
     ctx.fillText('熱銷商品 TOP 5（完整品項請於系統開啟「商品銷售詳表」）', 40, 560);
@@ -808,7 +794,7 @@ window.AdminReports = {
 
     const link = document.createElement('a');
     const stamp = (d.generatedAt || '').slice(0, 10) || 'report';
-    link.download = `MEYA_老闆戰情室_${stamp}.png`;
+    link.download = `MEYA_業績報表_${stamp}.png`;
     link.href = canvas.toDataURL('image/png');
     document.body.appendChild(link); link.click(); document.body.removeChild(link);
   }
