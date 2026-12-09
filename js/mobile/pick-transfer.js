@@ -1,12 +1,12 @@
 /**
  * 檔案路徑：/js/mobile/pick-transfer.js
- * 模組：手機現場作業核心中樞（雙密碼登入與 2FA 待機 ＋ 雙模掃碼 ＋ 模式1 倉庫訂單撿貨 ＋ 模式2 門市急調與跨倉調撥）
+ * 模組：手機現場作業核心中樞（雙密碼登入與 2FA 待機 ＋ 雙模掃碼 ＋ 模式1 倉庫撿貨與門市自取交接 ＋ 模式2 急調與調撥）
  *
  * 內建第一階段基礎資安防護：
  * 1. 全檔採用純 DOM (createElement + textContent) 安全建構，零 innerHTML 防 XSS
  * 2. 所有受保護資料與交易一律透過 POST JSON Body 驗證 Session Token，前端零硬編碼密鑰或試算表 ID
  * 3. 登出時主動呼叫後端 adminLogout 註銷憑證，立即停止相機串流並清空記憶體商品、訂單與調撥資料
- * 4. 撿貨防拿錯核對與調撥掃碼二核均採前端防呆＋後端 LockService 原子鎖定雙重保護
+ * 4. 撿貨防拿錯核對、移交門市自取鎖倉與調撥掃碼二核均採前端防呆＋後端 LockService 原子鎖定雙重保護
  */
 window.MobileOps = {
   activeTab: 'pick',
@@ -23,9 +23,9 @@ window.MobileOps = {
   transfers: [],
   transferKpis: null,
 
-  // 模式 1：真實倉庫訂單撿貨狀態
+  // 模式 1：真實倉庫訂單撿貨與門市自取狀態
   activeOrderId: '',
-  pickCounts: {},       // { orderId: { normId: pickedQty } }
+  pickCounts: {},
   pickPayment: '匯款',
   pickInvoiceType: '三聯式',
 
@@ -35,7 +35,6 @@ window.MobileOps = {
   quickTrTo: '門市',
   quickTrOpen: false,
 
-  // 相機與 2FA 輪詢控制
   _html5Qr: null,
   _camRunning: false,
   _lastCamCode: '',
@@ -464,7 +463,7 @@ window.MobileOps = {
     document.getElementById('m-tab-' + this.activeTab)?.classList.add('active');
 
     const titles = {
-      pick: '📦 倉庫訂單掃碼撿貨',
+      pick: '📦 倉庫撿貨與門市自取',
       transfer: '🟠 門市急調支援與調撥',
       stock: '📋 雙據點查貨與實地盤點',
       pos: '🧾 手機現場快速收銀'
@@ -542,7 +541,7 @@ window.MobileOps = {
     else if (this.activeTab === 'pos' && window.MobileStockCashier) MobileStockCashier.handlePosScan(code);
   },
 
-  // ================= 4. 模式 1：真實倉庫訂單掃碼撿貨與一鍵轉銷 =================
+  // ================= 4. 模式 1：真實倉庫訂單撿貨 ＋ 門市自取交接與核銷 =================
 
   renderPickTab: function() {
     const root = document.getElementById('m-pick-root');
@@ -557,52 +556,71 @@ window.MobileOps = {
       if (openOrders.length === 0) {
         const empty = document.createElement('div');
         empty.className = 'm-card m-empty';
-        empty.textContent = '✅ 目前沒有待備貨或警戒中的倉庫訂單！';
+        empty.textContent = '✅ 目前沒有待備貨或待門市自取的訂單！';
         root.appendChild(empty);
         return;
       }
 
       const intro = document.createElement('div');
       intro.style.cssText = 'font-size:12.5px; color:#475569; margin-bottom:8px; font-weight:600;';
-      intro.textContent = `請點選要撿貨核對的倉庫訂單（共 ${openOrders.length} 張待處理）：`;
+      intro.textContent = `請點選要撿貨或辦理門市自取的訂單（共 ${openOrders.length} 張待處理）：`;
       root.appendChild(intro);
 
       openOrders.forEach(ord => {
+        const isArrivedStore = ord.pickupStatus === '已到門市待自取';
+        const isStorePickup = ord.pickupMethod === '門市自取';
         const card = document.createElement('div');
-        card.className = 'm-card' + ((ord.isAlert || ord.storeSupportCount > 0) ? ' urgent' : '');
+        card.className = 'm-card' + (isArrivedStore ? ' done' : ((ord.isAlert || ord.storeSupportCount > 0) ? ' urgent' : ''));
 
         const head = document.createElement('div'); head.className = 'm-card-head';
         const left = document.createElement('div');
         const idEl = document.createElement('strong'); idEl.textContent = ord.order_id;
         const custEl = document.createElement('div'); custEl.style.cssText = 'font-size:13px; color:#334155; margin-top:2px;';
-        custEl.textContent = `${ord.customerName} ｜ ${(ord.items || []).length} 項商品 ｜ ${this.fmtMoney(ord.estimatedTotal)}`;
+        custEl.textContent = `${ord.customerName} ｜ ${(ord.items || []).length} 項 ｜ ${this.fmtMoney(ord.estimatedTotal)}`;
         left.appendChild(idEl); left.appendChild(custEl);
 
         const pill = document.createElement('span');
-        pill.className = 'm-pill ' + (ord.isAlert ? 'm-pill-err' : (ord.storeSupportCount > 0 ? 'm-pill-warn' : 'm-pill-wh'));
+        pill.className = 'm-pill ' + (isArrivedStore ? 'm-pill-ok' : (ord.isAlert ? 'm-pill-err' : (ord.storeSupportCount > 0 ? 'm-pill-warn' : 'm-pill-wh')));
         pill.textContent = ord.status;
         head.appendChild(left); head.appendChild(pill);
+
+        const tags = document.createElement('div');
+        tags.style.cssText = 'display:flex; gap:6px; flex-wrap:wrap; margin-bottom:8px;';
+        const pTag = document.createElement('span');
+        pTag.className = 'm-pill ' + (isStorePickup ? 'm-pill-st' : '');
+        pTag.textContent = (isStorePickup ? '🏪 ' : '🚚 ') + (ord.pickupMethod || '宅配寄送');
+        tags.appendChild(pTag);
+        if (ord.remittanceCode) {
+          const rTag = document.createElement('span');
+          rTag.className = 'm-pill m-pill-wh';
+          rTag.textContent = `💳 匯款後五碼 ${ord.remittanceCode}`;
+          tags.appendChild(rTag);
+        }
 
         const sub = document.createElement('div');
         sub.style.cssText = 'font-size:11.5px; color:#64748b; margin-bottom:10px;';
         sub.textContent = `送單：${ord.createdAt} ｜ ${ord.reserveStatus}`;
 
         const btnStart = document.createElement('button');
-        btnStart.type = 'button'; btnStart.className = 'm-btn m-btn-primary m-btn-full';
-        btnStart.textContent = '📦 開始掃碼撿貨核對 ➔';
+        btnStart.type = 'button';
+        btnStart.className = 'm-btn ' + (isArrivedStore ? 'm-btn-success' : 'm-btn-primary') + ' m-btn-full';
+        btnStart.textContent = isArrivedStore ? '🟢 辦理門市客人取貨核銷 ➔' : '📦 開始掃碼撿貨核對 ➔';
         btnStart.addEventListener('click', () => {
           this.activeOrderId = ord.order_id;
           if (!this.pickCounts[ord.order_id]) this.pickCounts[ord.order_id] = {};
+          this.pickPayment = ord.remittanceCode ? '匯款' : (isArrivedStore ? '現金' : '匯款');
           this.pickInvoiceType = /^\d{8}$/.test(String(ord.matchKey || '')) ? '三聯式' : '二聯式';
           this.renderPickTab();
         });
 
-        card.appendChild(head); card.appendChild(sub); card.appendChild(btnStart);
+        card.appendChild(head); card.appendChild(tags); card.appendChild(sub); card.appendChild(btnStart);
         root.appendChild(card);
       });
       return;
     }
 
+    const isArrivedStore = activeOrd.pickupStatus === '已到門市待自取';
+    const isStorePickup = activeOrd.pickupMethod === '門市自取';
     const counts = this.pickCounts[activeOrd.order_id] || (this.pickCounts[activeOrd.order_id] = {});
     let totalReq = 0, totalPicked = 0;
     (activeOrd.items || []).forEach(it => {
@@ -616,7 +634,7 @@ window.MobileOps = {
     const allDone = totalReq > 0 && totalPicked >= totalReq;
 
     const topCard = document.createElement('div');
-    topCard.className = 'm-card' + (allDone ? ' done' : (activeOrd.storeSupportCount > 0 ? ' urgent' : ''));
+    topCard.className = 'm-card' + ((allDone || isArrivedStore) ? ' done' : (activeOrd.storeSupportCount > 0 ? ' urgent' : ''));
 
     const topRow = document.createElement('div'); topRow.className = 'm-row-between';
     const backBtn = document.createElement('button');
@@ -624,22 +642,29 @@ window.MobileOps = {
     backBtn.addEventListener('click', () => { this.activeOrderId = ''; this.renderPickTab(); });
 
     const progPill = document.createElement('span');
-    progPill.className = 'm-pill ' + (allDone ? 'm-pill-ok' : 'm-pill-wh');
-    progPill.textContent = allDone ? `✅ 全部撿齊 (${totalPicked}/${totalReq})` : `撿貨進度 ${totalPicked} / ${totalReq} 件 (${pct}%)`;
+    progPill.className = 'm-pill ' + ((allDone || isArrivedStore) ? 'm-pill-ok' : 'm-pill-wh');
+    progPill.textContent = isArrivedStore
+      ? '🟢 已到門市・待客自取'
+      : (allDone ? `✅ 全部撿齊 (${totalPicked}/${totalReq})` : `撿貨進度 ${totalPicked} / ${totalReq} 件 (${pct}%)`);
     topRow.appendChild(backBtn); topRow.appendChild(progPill);
 
     const ordTitle = document.createElement('div');
     ordTitle.style.cssText = 'font-size:14.5px; font-weight:700; margin-top:8px;';
     ordTitle.textContent = `${activeOrd.order_id} ｜ ${activeOrd.customerName}`;
 
+    const metaLine = document.createElement('div');
+    metaLine.style.cssText = 'font-size:12px; color:#475569; margin-top:3px;';
+    metaLine.textContent = `取貨：${activeOrd.pickupMethod || '宅配寄送'}` +
+      (activeOrd.remittanceCode ? ` ｜ 💳 匯款後五碼：${activeOrd.remittanceCode}` : '');
+
     const pBar = document.createElement('div'); pBar.className = 'm-progress-bar';
     const pFill = document.createElement('div'); pFill.className = 'm-progress-fill' + (allDone ? ' complete' : '');
     pFill.style.width = pct + '%';
     pBar.appendChild(pFill);
 
-    topCard.appendChild(topRow); topCard.appendChild(ordTitle); topCard.appendChild(pBar);
+    topCard.appendChild(topRow); topCard.appendChild(ordTitle); topCard.appendChild(metaLine); topCard.appendChild(pBar);
 
-    if (activeOrd.storeSupportCount > 0) {
+    if (!isArrivedStore && activeOrd.storeSupportCount > 0) {
       const supNote = document.createElement('div');
       supNote.style.cssText = 'margin-top:8px; font-size:12px; color:#c2410c; font-weight:700;';
       supNote.textContent = '🟠 此單含門市急調支援商品，請先於「調撥」頁確認撥入倉庫再轉銷出貨。';
@@ -660,12 +685,12 @@ window.MobileOps = {
       const idEl = document.createElement('strong'); idEl.textContent = it.productId;
       const stEl = document.createElement('span');
       stEl.className = 'm-pill ' + (isOk ? 'm-pill-ok' : 'm-pill-warn');
-      stEl.textContent = isOk ? `✅ 已撿齊 ${pk}/${req}` : `待撿 ${pk} / ${req} 件`;
+      stEl.textContent = isOk ? `✅ 已核對 ${pk}/${req}` : `待核對 ${pk} / ${req} 件`;
       r1.appendChild(idEl); r1.appendChild(stEl);
 
       const nEl = document.createElement('div');
       nEl.style.cssText = 'font-size:12.5px; color:#475569; margin:4px 0 8px;';
-      nEl.textContent = it.name + (it.stSupportQty > 0 ? `（含門市支援 ${it.stSupportQty} 件）` : '');
+      nEl.textContent = it.name + (!isArrivedStore && it.stSupportQty > 0 ? `（含門市支援 ${it.stSupportQty} 件）` : '');
 
       const ctrl = document.createElement('div'); ctrl.className = 'm-row-between';
       const priceEl = document.createElement('span'); priceEl.style.cssText = 'font-size:12px; color:#64748b;';
@@ -689,16 +714,31 @@ window.MobileOps = {
       root.appendChild(card);
     });
 
+    // 底部交接／結案操作卡
     const shipCard = document.createElement('div'); shipCard.className = 'm-card';
     const sTitle = document.createElement('div'); sTitle.style.cssText = 'font-weight:700; margin-bottom:8px;';
-    sTitle.textContent = '🚚 核對完成：直接轉正式銷售單並扣倉庫庫存';
+    sTitle.textContent = isArrivedStore
+      ? '🟢 門市現場交付：核銷門市專區庫存並結案'
+      : '🚚 核對完成：移交門市自取或倉庫直接轉銷';
     shipCard.appendChild(sTitle);
+
+    if (!isArrivedStore && !activeOrd.isAlert) {
+      const btnSendStore = document.createElement('button');
+      btnSendStore.type = 'button'; btnSendStore.id = 'm-btn-send-store';
+      btnSendStore.className = 'm-btn ' + (isStorePickup ? 'm-btn-blue' : 'm-btn-outline') + ' m-btn-full';
+      btnSendStore.style.marginBottom = '10px';
+      btnSendStore.textContent = isStorePickup
+        ? '🏪 撿齊送往門市自取專區（鎖定門市預扣防誤賣）'
+        : '🏪 改送往門市自取專區';
+      btnSendStore.addEventListener('click', () => this.markActiveOrderReadyForStorePickup(activeOrd));
+      shipCard.appendChild(btnSendStore);
+    }
 
     const grid = document.createElement('div');
     grid.style.cssText = 'display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-bottom:10px;';
 
     const pmSel = document.createElement('select'); pmSel.className = 'm-select';
-    ['匯款', '現金', '刷卡'].forEach(p => {
+    ['現金', '匯款', '刷卡'].forEach(p => {
       const o = document.createElement('option'); o.value = p; o.textContent = '收款：' + p;
       if (this.pickPayment === p) o.selected = true;
       pmSel.appendChild(o);
@@ -719,10 +759,14 @@ window.MobileOps = {
     const btnConvert = document.createElement('button');
     btnConvert.type = 'button'; btnConvert.id = 'm-btn-pick-convert';
     btnConvert.className = 'm-btn m-btn-success m-btn-full';
-    btnConvert.textContent = allDone
-      ? `✅ 確認出貨轉銷售（${this.fmtMoney(activeOrd.estimatedTotal)}）`
-      : `⚠️ 尚餘 ${totalReq - totalPicked} 件未核對（仍可強制轉銷）`;
-    btnConvert.addEventListener('click', () => this.convertActiveOrderToSale(activeOrd, allDone));
+    if (isArrivedStore) {
+      btnConvert.textContent = `🟢 確認客人已取貨（扣門市・${this.fmtMoney(activeOrd.estimatedTotal)}）`;
+    } else {
+      btnConvert.textContent = allDone
+        ? `✅ 倉庫出貨轉銷售（${this.fmtMoney(activeOrd.estimatedTotal)}）`
+        : `⚠️ 尚餘 ${totalReq - totalPicked} 件未核對（仍可強制轉銷）`;
+    }
+    btnConvert.addEventListener('click', () => this.convertActiveOrderToSale(activeOrd, allDone, isArrivedStore));
     shipCard.appendChild(btnConvert);
     root.appendChild(shipCard);
   },
@@ -730,7 +774,7 @@ window.MobileOps = {
   handlePickScan: function(normCode) {
     if (!this.activeOrderId) {
       this.feedback('error');
-      this.showToast('請先點選一張倉庫訂單再開始掃碼撿貨', 'warn');
+      this.showToast('請先點選一張訂單再開始掃碼核對', 'warn');
       return;
     }
     const ord = this.orders.find(o => o.order_id === this.activeOrderId);
@@ -748,7 +792,7 @@ window.MobileOps = {
     const req = Number(item.requestedQty || 0);
     if (cur >= req) {
       this.feedback('error');
-      this.showToast(`⚠️ [${item.productId}] 已撿齊 ${req} 件，請勿多拿！`, 'warn');
+      this.showToast(`⚠️ [${item.productId}] 已核對齊全 ${req} 件，請勿多拿！`, 'warn');
       return;
     }
 
@@ -758,34 +802,65 @@ window.MobileOps = {
     this.renderPickTab();
   },
 
-  convertActiveOrderToSale: async function(ord, allDone) {
+  markActiveOrderReadyForStorePickup: async function(ord) {
     if (this.isSubmitting) return;
-    const warnTxt = allDone ? '' : '⚠️ 注意：尚有商品未掃碼核對完畢！\n';
-    if (!confirm(`${warnTxt}確定將訂單 [${ord.order_id}] 轉為正式銷售單並扣倉庫實體庫存嗎？\n• 客戶：${ord.customerName}\n• 收款：${this.pickPayment} ｜ 發票：${this.pickInvoiceType}`)) return;
+    if (!confirm(`確定將訂單 [${ord.order_id}] 送往「🟩 門市自取專區」並鎖定門市預扣嗎？\n• 客戶：${ord.customerName}\n• 鎖定後門市現場 POS 無法誤賣此預訂品`)) return;
 
     this.isSubmitting = true;
-    const btn = document.getElementById('m-btn-pick-convert');
-    if (btn) { btn.disabled = true; btn.textContent = '⏳ 核銷出貨中...'; }
+    const btn = document.getElementById('m-btn-send-store');
+    if (btn) { btn.disabled = true; btn.textContent = '⏳ 移交鎖倉中...'; }
 
     try {
-      const json = await this.apiPost('convertOrderToSale', {
+      const json = await this.apiPost('markOrderReadyForStorePickup', {
         order_id: ord.order_id,
-        salesPerson: (this.admin && this.admin.name) ? this.admin.name : '現場人員',
-        paymentMethod: this.pickPayment,
-        paymentStatus: '已結清',
-        invoiceType: this.pickInvoiceType,
-        invoiceTaxId: /^\d{8}$/.test(String(ord.matchKey || '')) ? ord.matchKey : '',
-        note: '手機掃碼撿貨核對轉銷'
+        note: '手機撿貨核對完畢送達門市自取專區'
       });
       if (json.status !== 'success') { if (this.handleAuthFailure(json.message)) return; throw new Error(json.message); }
       this.feedback('ok');
-      this.showToast(`✅ 轉銷成功！單號 ${json.data?.sale_id || ''}`, 'ok');
+      this.showToast('✅ 已送往門市自取專區並鎖定預扣！', 'ok');
       delete this.pickCounts[ord.order_id];
       this.activeOrderId = '';
       await this.loadAllData(false);
     } catch (err) {
       this.feedback('error');
-      alert('❌ 轉正式銷售失敗：' + err.message);
+      alert('❌ 移交門市自取失敗：' + err.message);
+    } finally {
+      this.isSubmitting = false;
+      if (btn) btn.disabled = false;
+    }
+  },
+
+  convertActiveOrderToSale: async function(ord, allDone, isArrivedStore) {
+    if (this.isSubmitting) return;
+    const warnTxt = (!isArrivedStore && !allDone) ? '⚠️ 注意：尚有商品未掃碼核對完畢！\n' : '';
+    const titleDesc = isArrivedStore ? '確認門市客人已取貨並扣門市庫存' : '轉為正式銷售單並扣倉庫實體庫存';
+    if (!confirm(`${warnTxt}確定將訂單 [${ord.order_id}] ${titleDesc}嗎？\n• 客戶：${ord.customerName}\n• 收款：${this.pickPayment} ｜ 發票：${this.pickInvoiceType}`)) return;
+
+    this.isSubmitting = true;
+    const btn = document.getElementById('m-btn-pick-convert');
+    if (btn) { btn.disabled = true; btn.textContent = '⏳ 核銷結案中...'; }
+
+    try {
+      const actionName = isArrivedStore ? 'completeStorePickupOrder' : 'convertOrderToSale';
+      const json = await this.apiPost(actionName, {
+        order_id: ord.order_id,
+        salesPerson: (this.admin && this.admin.name) ? this.admin.name : '現場人員',
+        paymentMethod: this.pickPayment,
+        paymentStatus: '已結清',
+        paymentNote: ord.remittanceCode ? (`匯款後五碼:${ord.remittanceCode}`) : '',
+        invoiceType: this.pickInvoiceType,
+        invoiceTaxId: /^\d{8}$/.test(String(ord.matchKey || '')) ? ord.matchKey : '',
+        note: isArrivedStore ? '手機門市自取核銷結案' : '手機掃碼撿貨核對轉銷'
+      });
+      if (json.status !== 'success') { if (this.handleAuthFailure(json.message)) return; throw new Error(json.message); }
+      this.feedback('ok');
+      this.showToast(`✅ ${isArrivedStore ? '門市取貨結案' : '轉銷出貨'}完成！單號 ${json.data?.sale_id || ''}`, 'ok');
+      delete this.pickCounts[ord.order_id];
+      this.activeOrderId = '';
+      await this.loadAllData(false);
+    } catch (err) {
+      this.feedback('error');
+      alert('❌ 核銷結案失敗：' + err.message);
     } finally {
       this.isSubmitting = false;
       if (btn) btn.disabled = false;
