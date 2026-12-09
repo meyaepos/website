@@ -1,11 +1,12 @@
 /**
+ * 檔案路徑：/js/site-common.js
  * is Meya 形象網站全站共用核心引擎（首頁與所有商品頁共用）
- * 負責：公開資料快取同步、頂部無縫跑馬燈、純中文商品規格白名單、商品詳情彈窗（含修復版橫向縮圖列）與 2K 放大燈箱
+ * 負責：公開資料快取同步、頂部無縫跑馬燈、純中文商品規格白名單、商品詳情彈窗（含橫向縮圖列）與單段切換 2K 放大燈箱
  *
  * 內建第一階段基礎資安防護：
  * 1. 零前端機密：僅呼叫公開唯讀 API（?action=getWebsiteInitData），不含任何管理密鑰、Token 或資料庫 ID
  * 2. 最小資料暴露：商品規格採純中文白名單渲染並阻擋物件／陣列與英文內部系統欄位，嚴格遮蔽 NT$ 0
- * 3. 純 DOM 防 XSS：動態文字全面採 createElement ＋ textContent，圖片與連結強制驗證 https:// 與安全站內路徑白名單
+ * 3. 純 DOM 防 XSS：包含燈箱工具列在內全檔採用 createElement ＋ textContent（零 innerHTML），圖片與連結強制驗證 https:// 與安全站內路徑白名單
  */
 window.MeyaSite = (function() {
   const OFFICIAL_LINE_URL = 'https://lin.ee/7gVn9gX';
@@ -305,7 +306,7 @@ window.MeyaSite = (function() {
     }
   };
 
-  // ================= 3. 前台 2K 高清全螢幕放大燈箱 =================
+  // ================= 3. 前台 2K 高清全螢幕放大燈箱（單一放大切換鍵） =================
 
   const FrontLightbox = {
     zoomMode: 'fit',
@@ -321,42 +322,85 @@ window.MeyaSite = (function() {
       const el = document.createElement('div');
       el.id = 'front-hd-lightbox';
       el.className = 'front-lightbox';
-      el.innerHTML = `
-        <div class="front-lightbox-bar">
-          <div id="front-lb-meta" class="front-lightbox-meta"></div>
-          <div class="front-lightbox-controls">
-            <button type="button" class="front-lb-btn front-lb-zoom active" data-zoom="fit">適應螢幕</button>
-            <button type="button" class="front-lb-btn front-lb-zoom" data-zoom="100">100% 細節</button>
-            <button type="button" class="front-lb-btn front-lb-zoom" data-zoom="150">150% 微距</button>
-            <button type="button" id="front-lb-close" class="front-lb-btn front-lb-close">✕ 關閉</button>
-          </div>
-        </div>
-        <div class="front-lightbox-body">
-          <button type="button" id="front-lb-prev" class="front-lb-nav front-lb-prev" aria-label="上一張">‹</button>
-          <div id="front-lb-stage" class="front-lightbox-stage">
-            <img id="front-lb-img" class="front-lightbox-img" src="" alt="商品高清放大圖">
-          </div>
-          <button type="button" id="front-lb-next" class="front-lb-nav front-lb-next" aria-label="下一張">›</button>
-        </div>
-      `;
+
+      // 頂部工具列（純 DOM 建構，僅留單一放大切換鍵與關閉鍵）
+      const bar = document.createElement('div');
+      bar.className = 'front-lightbox-bar';
+
+      const meta = document.createElement('div');
+      meta.id = 'front-lb-meta';
+      meta.className = 'front-lightbox-meta';
+
+      const controls = document.createElement('div');
+      controls.className = 'front-lightbox-controls';
+
+      const zoomToggleBtn = document.createElement('button');
+      zoomToggleBtn.type = 'button';
+      zoomToggleBtn.id = 'front-lb-zoom-toggle';
+      zoomToggleBtn.className = 'front-lb-btn front-lb-zoom';
+      zoomToggleBtn.setAttribute('aria-pressed', 'false');
+      zoomToggleBtn.textContent = '🔍 放大細節';
+
+      const closeBtn = document.createElement('button');
+      closeBtn.type = 'button';
+      closeBtn.id = 'front-lb-close';
+      closeBtn.className = 'front-lb-btn front-lb-close';
+      closeBtn.textContent = '✕ 關閉';
+
+      controls.appendChild(zoomToggleBtn);
+      controls.appendChild(closeBtn);
+      bar.appendChild(meta);
+      bar.appendChild(controls);
+
+      // 主檢視舞台與左右切換鍵
+      const body = document.createElement('div');
+      body.className = 'front-lightbox-body';
+
+      const prevBtn = document.createElement('button');
+      prevBtn.type = 'button';
+      prevBtn.id = 'front-lb-prev';
+      prevBtn.className = 'front-lb-nav front-lb-prev';
+      prevBtn.setAttribute('aria-label', '上一張');
+      prevBtn.textContent = '‹';
+
+      const stage = document.createElement('div');
+      stage.id = 'front-lb-stage';
+      stage.className = 'front-lightbox-stage';
+
+      const imgEl = document.createElement('img');
+      imgEl.id = 'front-lb-img';
+      imgEl.className = 'front-lightbox-img';
+      imgEl.src = '';
+      imgEl.alt = '商品高清放大圖';
+      stage.appendChild(imgEl);
+
+      const nextBtn = document.createElement('button');
+      nextBtn.type = 'button';
+      nextBtn.id = 'front-lb-next';
+      nextBtn.className = 'front-lb-nav front-lb-next';
+      nextBtn.setAttribute('aria-label', '下一張');
+      nextBtn.textContent = '›';
+
+      body.appendChild(prevBtn);
+      body.appendChild(stage);
+      body.appendChild(nextBtn);
+
+      el.appendChild(bar);
+      el.appendChild(body);
       document.body.appendChild(el);
 
-      el.querySelectorAll('.front-lb-zoom').forEach(btn => {
-        btn.addEventListener('click', () => this.applyZoom(btn.dataset.zoom));
-      });
+      zoomToggleBtn.addEventListener('click', () => this.toggleZoom());
+      closeBtn.addEventListener('click', () => this.close());
+      prevBtn.addEventListener('click', () => this.step(-1));
+      nextBtn.addEventListener('click', () => this.step(1));
 
-      document.getElementById('front-lb-close').addEventListener('click', () => this.close());
-      document.getElementById('front-lb-prev').addEventListener('click', () => this.step(-1));
-      document.getElementById('front-lb-next').addEventListener('click', () => this.step(1));
-
-      document.getElementById('front-lb-stage').addEventListener('click', e => {
+      stage.addEventListener('click', e => {
         if (e.target.id === 'front-lb-stage') this.close();
       });
 
-      const imgEl = document.getElementById('front-lb-img');
       imgEl.addEventListener('click', e => {
         e.stopPropagation();
-        this.applyZoom(this.zoomMode === 'fit' ? '100' : 'fit');
+        this.toggleZoom();
       });
 
       document.addEventListener('keydown', e => {
@@ -370,6 +414,10 @@ window.MeyaSite = (function() {
           this.step(1);
         }
       });
+    },
+
+    toggleZoom: function() {
+      this.applyZoom(this.zoomMode === 'fit' ? '100' : 'fit');
     },
 
     open: function() {
@@ -399,22 +447,28 @@ window.MeyaSite = (function() {
       nextBtn.style.display = showNav ? 'flex' : 'none';
 
       imgEl.onload = () => {
-        if (this.zoomMode !== 'fit') this.applyZoom(this.zoomMode);
+        if (this.zoomMode === '100') this.applyZoom('100');
       };
       imgEl.src = hdUrl;
       this.applyZoom('fit');
     },
 
     applyZoom: function(mode) {
-      this.zoomMode = mode;
+      const nextMode = mode === '100' ? '100' : 'fit';
+      this.zoomMode = nextMode;
+
       const imgEl = document.getElementById('front-lb-img');
       const stageEl = document.getElementById('front-lb-stage');
+      const toggleBtn = document.getElementById('front-lb-zoom-toggle');
 
-      document.querySelectorAll('.front-lb-zoom').forEach(btn => {
-        btn.classList.toggle('active', btn.dataset.zoom === mode);
-      });
+      if (toggleBtn) {
+        const isZoomed = nextMode === '100';
+        toggleBtn.classList.toggle('active', isZoomed);
+        toggleBtn.setAttribute('aria-pressed', isZoomed ? 'true' : 'false');
+        toggleBtn.textContent = isZoomed ? '適應螢幕' : '🔍 放大細節';
+      }
 
-      if (mode === 'fit') {
+      if (nextMode === 'fit') {
         imgEl.classList.remove('zoomed');
         imgEl.style.width = '';
         imgEl.style.height = '';
@@ -422,10 +476,9 @@ window.MeyaSite = (function() {
       } else {
         const natW = imgEl.naturalWidth || 1600;
         const natH = imgEl.naturalHeight || 2133;
-        const scale = mode === '150' ? 1.5 : 1;
         imgEl.classList.add('zoomed');
-        imgEl.style.width = Math.round(natW * scale) + 'px';
-        imgEl.style.height = Math.round(natH * scale) + 'px';
+        imgEl.style.width = Math.round(natW) + 'px';
+        imgEl.style.height = Math.round(natH) + 'px';
 
         requestAnimationFrame(() => {
           stageEl.scrollLeft = Math.max(0, (stageEl.scrollWidth - stageEl.clientWidth) / 2);
@@ -448,7 +501,7 @@ window.MeyaSite = (function() {
     }
   };
 
-  // ================= 4. 全站共用商品詳情彈窗（純中文規格 ＋ 修復版多圖橫向縮圖列） =================
+  // ================= 4. 全站共用商品詳情彈窗（純中文規格 ＋ 多圖橫向縮圖列） =================
 
   const ProductModal = {
     currentProduct: null,
