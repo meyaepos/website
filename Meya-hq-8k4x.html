@@ -7,8 +7,8 @@
   <meta name="robots" content="noindex, nofollow">
   <title>MEYA 內部管理專區</title>
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="./css/admin.css?v=20261208e">
-  <link rel="stylesheet" href="./css/labels.css?v=20261208e">
+  <link rel="stylesheet" href="./css/admin.css?v=20261209a">
+  <link rel="stylesheet" href="./css/labels.css?v=20261209a">
   <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.min.js"></script>
   <style>
@@ -176,7 +176,7 @@
         </button>
         <div class="nav-accordion-panel">
           <div class="nav-item" data-tab="tab-rpt-boss" data-group-label="報表系統">
-            <span>老闆業績戰情室</span>
+            <span>業績報表</span>
           </div>
           <div class="nav-item" data-tab="tab-rpt-archive" data-group-label="報表系統">
             <span>6 個月歸檔與會計查帳</span>
@@ -240,14 +240,14 @@
               <div class="portal-card">
                 <div>
                   <h4>📱 手機掃碼撿貨與盤點專區</h4>
-                  <p>整合手機鏡頭與 2D 掃描器，支援<strong>出貨掃碼撿貨核對</strong>、<strong>即時查貨盤點</strong>與<strong>快速收銀</strong>。</p>
+                  <p>整合手機鏡頭與 2D 掃描器，支援<strong>出貨掃碼撿貨核對</strong>、<strong>門市自取交接</strong>、<strong>雙據點盤點</strong>與<strong>快速收銀</strong>。</p>
                 </div>
                 <a href="./Meya-m-7p2v.html" target="_blank" rel="noopener noreferrer" class="btn btn-primary">開啟手機作業專區 ↗</a>
               </div>
               <div class="portal-card">
                 <div>
                   <h4>🛡️ 官方 LINE 掃碼 2FA 與 LIFF_UID 綁定（待機中）</h4>
-                  <p>後端 <code>Auth.gs</code> 與登入畫面皆已完成插槽預留，待官方 LINE LIFF 申請就緒後開啟開關即可全面啟用。</p>
+                  <p>後端 <code>Auth.gs</code>、<code>MemberPortal.gs</code> 與登入畫面皆已完成插槽預留，待官方 LINE LIFF 申請就緒後開啟開關即可全面啟用。</p>
                 </div>
                 <button type="button" class="btn btn-outline" disabled>驗證插槽已就緒</button>
               </div>
@@ -694,7 +694,7 @@
               </div>
               <label class="checkbox-label">
                 <input type="checkbox" id="cfg-cart-enabled">
-                啟用購物車圖示（待會員系統完成後開啟）
+                啟用購物車圖示（已改由經銷會員登入自動解鎖）
               </label>
               <div><button id="btn-save-config" class="btn btn-success">💾 儲存前台設定</button></div>
             </div>
@@ -725,7 +725,7 @@
 
         <section id="tab-rpt-boss" class="tab-panel">
           <div class="card" id="rpt-boss-root">
-            <div class="empty-cell">老闆業績戰情室模組載入中...</div>
+            <div class="empty-cell">業績報表模組載入中...</div>
           </div>
         </section>
 
@@ -1085,25 +1085,25 @@
     </div>
   </div>
 
-  <script src="./js/config.js?v=20261208e"></script>
-  <script src="./js/scanner-engine.js?v=20261208e"></script>
-  <script src="./js/admin/admin-core.js?v=20261208e"></script>
-  <script src="./js/admin/admin-products.js?v=20261208e"></script>
-  <script src="./js/admin/admin-media-upload.js?v=20261208e"></script>
-  <script src="./js/admin/admin-excel.js?v=20261208e"></script>
-  <script src="./js/admin/admin-content.js?v=20261208e"></script>
-  <script src="./js/admin/inventory/admin-inventory.js?v=20261208e"></script>
-  <script src="./js/admin/inventory/admin-inventory-ops.js?v=20261208e"></script>
-  <script src="./js/admin/inventory/admin-transfers.js?v=20261208e"></script>
-  <script src="./js/admin/inventory/admin-labels.js?v=20261208e"></script>
-  <script src="./js/admin/crm/admin-crm.js?v=20261208e"></script>
-  <script src="./js/admin/crm/admin-crm-modals.js?v=20261208e"></script>
-  <script src="./js/admin/pos/admin-pos.js?v=20261208e"></script>
-  <script src="./js/admin/pos/admin-pos-orders.js?v=20261208e"></script>
-  <script src="./js/admin/pos/admin-pos-returns.js?v=20261208e"></script>
-  <script src="./js/admin/pos/admin-pos-cash.js?v=20261208e"></script>
-  <script src="./js/admin/reports/admin-reports.js?v=20261208e"></script>
-  <script src="./js/admin/reports/admin-archive.js?v=20261208e"></script>
-  <script src="./js/admin/admin-site.js?v=20261208e"></script>
+  <script src="./js/config.js?v=20261209a"></script>
+  <script src="./js/scanner-engine.js?v=20261209a"></script>
+  <script src="./js/admin/admin-core.js?v=20261209a"></script>
+  <script src="./js/admin/admin-products.js?v=20261209a"></script>
+  <script src="./js/admin/admin-media-upload.js?v=20261209a"></script>
+  <script src="./js/admin/admin-excel.js?v=20261209a"></script>
+  <script src="./js/admin/admin-content.js?v=20261209a"></script>
+  <script src="./js/admin/inventory/admin-inventory.js?v=20261209a"></script>
+  <script src="./js/admin/inventory/admin-inventory-ops.js?v=20261209a"></script>
+  <script src="./js/admin/inventory/admin-transfers.js?v=20261209a"></script>
+  <script src="./js/admin/inventory/admin-labels.js?v=20261209a"></script>
+  <script src="./js/admin/crm/admin-crm.js?v=20261209a"></script>
+  <script src="./js/admin/crm/admin-crm-modals.js?v=20261209a"></script>
+  <script src="./js/admin/pos/admin-pos.js?v=20261209a"></script>
+  <script src="./js/admin/pos/admin-pos-orders.js?v=20261209a"></script>
+  <script src="./js/admin/pos/admin-pos-returns.js?v=20261209a"></script>
+  <script src="./js/admin/pos/admin-pos-cash.js?v=20261209a"></script>
+  <script src="./js/admin/reports/admin-reports.js?v=20261209a"></script>
+  <script src="./js/admin/reports/admin-archive.js?v=20261209a"></script>
+  <script src="./js/admin/admin-site.js?v=20261209a"></script>
 </body>
 </html>
