@@ -7,8 +7,8 @@
   <meta name="robots" content="noindex, nofollow">
   <title>MEYA 內部管理專區</title>
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="./css/admin.css?v=20261209a">
-  <link rel="stylesheet" href="./css/labels.css?v=20261209a">
+  <link rel="stylesheet" href="./css/admin.css?v=20261209c">
+  <link rel="stylesheet" href="./css/labels.css?v=20261209c">
   <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.min.js"></script>
   <style>
@@ -186,7 +186,6 @@
     </aside>
 
     <div class="main-wrap">
-      <!-- 極簡頂部列：僅保留當前路徑標題、登入人員身份與登出按鍵 -->
       <header class="topbar">
         <div class="topbar-title" id="topbar-title">POS 系統 ／ 現場散客 POS 收銀</div>
         <div class="topbar-tools">
@@ -233,14 +232,14 @@
             <div class="card-head">
               <div>
                 <h3>手機掃碼作業專區與官方 LINE 擴充</h3>
-                <p class="card-desc">獨立單手介面，支援純二維碼（QR Code）高速掃描並自動轉換為大寫純英數編碼。</p>
+                <p class="card-desc">獨立單手介面，支援純二維碼（QR Code）高速掃描、四層儲位動線撿貨並自動轉換為大寫純英數編碼。</p>
               </div>
             </div>
             <div class="portal-cards-grid">
               <div class="portal-card">
                 <div>
                   <h4>📱 手機掃碼撿貨與盤點專區</h4>
-                  <p>整合手機鏡頭與 2D 掃描器，支援<strong>出貨掃碼撿貨核對</strong>、<strong>門市自取交接</strong>、<strong>雙據點盤點</strong>與<strong>快速收銀</strong>。</p>
+                  <p>整合手機鏡頭與 2D 掃描器，支援<strong>四層儲位動線撿貨核對</strong>、<strong>門市自取交接</strong>、<strong>雙據點查貨改儲位與盤點</strong>與<strong>快速收銀</strong>。</p>
                 </div>
                 <a href="./Meya-m-7p2v.html" target="_blank" rel="noopener noreferrer" class="btn btn-primary">開啟手機作業專區 ↗</a>
               </div>
@@ -300,13 +299,13 @@
             <div class="card-head">
               <div>
                 <h3>Excel / CSV / BAS 智慧辨識建庫與對標合併區</h3>
-                <p class="card-desc">匯入與對標合併皆寫入「進銷存資料庫 (DB_INVENTORY) ➔ 商品主檔」，與形象網站公開呈現層隔離，絕不外洩內部架構金額或成本。</p>
+                <p class="card-desc">匯入與對標合併皆寫入「進銷存資料庫 (DB_INVENTORY) ➔ 商品主檔」，與形象網站公開呈現層隔離，絕不外洩內部架構金額、儲位或成本。</p>
               </div>
             </div>
 
             <div id="file-dropzone" class="dropzone">
               <p class="dropzone-title">📂 點擊選擇或直接將 Excel / CSV / BAS 檔案拖曳至此</p>
-              <p class="dropzone-sub">支援「增量導入新商品」、「建立全新分頁」，以及「依商品編號對標補齊空白／人工確認覆蓋」</p>
+              <p class="dropzone-sub">支援「增量導入新商品」、「建立全新分頁」，以及「依商品編號對標補齊空白／人工確認覆蓋（含倉庫儲位與門市儲位）」</p>
               <input type="file" id="local-sheet-input" accept=".xlsx,.xls,.csv,.bas" style="display:none;">
             </div>
 
@@ -1085,25 +1084,26 @@
     </div>
   </div>
 
-  <script src="./js/config.js?v=20261209a"></script>
-  <script src="./js/scanner-engine.js?v=20261209a"></script>
-  <script src="./js/admin/admin-core.js?v=20261209a"></script>
-  <script src="./js/admin/admin-products.js?v=20261209a"></script>
-  <script src="./js/admin/admin-media-upload.js?v=20261209a"></script>
-  <script src="./js/admin/admin-excel.js?v=20261209a"></script>
-  <script src="./js/admin/admin-content.js?v=20261209a"></script>
-  <script src="./js/admin/inventory/admin-inventory.js?v=20261209a"></script>
-  <script src="./js/admin/inventory/admin-inventory-ops.js?v=20261209a"></script>
-  <script src="./js/admin/inventory/admin-transfers.js?v=20261209a"></script>
-  <script src="./js/admin/inventory/admin-labels.js?v=20261209a"></script>
-  <script src="./js/admin/crm/admin-crm.js?v=20261209a"></script>
-  <script src="./js/admin/crm/admin-crm-modals.js?v=20261209a"></script>
-  <script src="./js/admin/pos/admin-pos.js?v=20261209a"></script>
-  <script src="./js/admin/pos/admin-pos-orders.js?v=20261209a"></script>
-  <script src="./js/admin/pos/admin-pos-returns.js?v=20261209a"></script>
-  <script src="./js/admin/pos/admin-pos-cash.js?v=20261209a"></script>
-  <script src="./js/admin/reports/admin-reports.js?v=20261209a"></script>
-  <script src="./js/admin/reports/admin-archive.js?v=20261209a"></script>
-  <script src="./js/admin/admin-site.js?v=20261209a"></script>
+  <script src="./js/config.js?v=20261209c"></script>
+  <script src="./js/scanner-engine.js?v=20261209c"></script>
+  <script src="./js/location-widget.js?v=20261209c"></script>
+  <script src="./js/admin/admin-core.js?v=20261209c"></script>
+  <script src="./js/admin/admin-products.js?v=20261209c"></script>
+  <script src="./js/admin/admin-media-upload.js?v=20261209c"></script>
+  <script src="./js/admin/admin-excel.js?v=20261209c"></script>
+  <script src="./js/admin/admin-content.js?v=20261209c"></script>
+  <script src="./js/admin/inventory/admin-inventory.js?v=20261209c"></script>
+  <script src="./js/admin/inventory/admin-inventory-ops.js?v=20261209c"></script>
+  <script src="./js/admin/inventory/admin-transfers.js?v=20261209c"></script>
+  <script src="./js/admin/inventory/admin-labels.js?v=20261209c"></script>
+  <script src="./js/admin/crm/admin-crm.js?v=20261209c"></script>
+  <script src="./js/admin/crm/admin-crm-modals.js?v=20261209c"></script>
+  <script src="./js/admin/pos/admin-pos.js?v=20261209c"></script>
+  <script src="./js/admin/pos/admin-pos-orders.js?v=20261209c"></script>
+  <script src="./js/admin/pos/admin-pos-returns.js?v=20261209c"></script>
+  <script src="./js/admin/pos/admin-pos-cash.js?v=20261209c"></script>
+  <script src="./js/admin/reports/admin-reports.js?v=20261209c"></script>
+  <script src="./js/admin/reports/admin-archive.js?v=20261209c"></script>
+  <script src="./js/admin/admin-site.js?v=20261209c"></script>
 </body>
 </html>
