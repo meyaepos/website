@@ -1,11 +1,11 @@
 /**
  * 檔案路徑：/js/admin/pos/admin-pos-orders.js
- * 模組：POS 倉庫訂單（含門市急調支援連動）、正式銷售單稽核（含據點與發票資訊）與轉銷／調單彈窗
+ * 模組：POS 倉庫訂單（含門市急調連動 ＋ 倉庫下單門市自取交接 ＋ 匯款後五碼顯示）、正式銷售單稽核與轉銷／調單彈窗
  *
  * 內建第一階段基礎資安防護：
  * 1. 全檔採用純 DOM (createElement + textContent) 安全建構，零 innerHTML 防 XSS
- * 2. 訂單取消、調單、轉銷與作廢沖銷一律經 AdminCore.apiPost 安全通道驗證 Session
- * 3. 轉銷彈窗之整筆折數／折讓與統編載具由後端 POS_DB.gs 強制重算與格式驗證
+ * 2. 移交門市自取、客人取貨核銷、訂單取消、調單與作廢沖銷一律經 AdminCore.apiPost 驗證 Session
+ * 3. 轉銷與取貨核銷彈窗之整筆折扣、特價品防重折與發票格式由後端 POS_DB.gs 強制重算驗證
  */
 window.AdminPosOrders = {
   ordersSubTab: 'orders',
@@ -16,10 +16,12 @@ window.AdminPosOrders = {
   saleSearch: '',
 
   convertingOrder: null,
+  convertingMode: 'WAREHOUSE', // 'WAREHOUSE' | 'STORE_PICKUP'
   adjustingOrder: null,
   adjustingDraftItems: [],
 
   init: function() {
+    this._ensureExtraStyles();
     this._renderOrdersScaffold();
     this._ensureConvertModal();
     this._ensureAdjustModal();
@@ -27,6 +29,7 @@ window.AdminPosOrders = {
 
   resetState: function() {
     this.convertingOrder = null;
+    this.convertingMode = 'WAREHOUSE';
     this.adjustingOrder = null;
     this.adjustingDraftItems = [];
     this.closeAllModals();
@@ -46,6 +49,19 @@ window.AdminPosOrders = {
     this._renderSalesTable();
   },
 
+  _ensureExtraStyles: function() {
+    if (document.getElementById('meya-pos-orders-extra-style')) return;
+    const style = document.createElement('style');
+    style.id = 'meya-pos-orders-extra-style';
+    style.textContent = `
+      .pos-order-card.is-pickup-ready { border-color:#86efac; background:#f0fdf4; }
+      .pos-kpi-box.pickup { background:#f0fdf4; border-color:#86efac; cursor:pointer; }
+      .pos-pill-pickup { background:#dcfce7; color:#15803d; border:1px solid #86efac; }
+      .pos-pill-remit { background:#eff6ff; color:#1d4ed8; border:1px solid #93c5fd; }
+    `;
+    document.head.appendChild(style);
+  },
+
   _renderOrdersScaffold: function() {
     const root = document.getElementById('pos-orders-root');
     if (!root) return;
@@ -55,10 +71,10 @@ window.AdminPosOrders = {
     head.className = 'card-head';
     const titleWrap = document.createElement('div');
     const h3 = document.createElement('h3');
-    h3.textContent = '倉庫訂單管理、門市急調支援確認與正式銷售單稽核';
+    h3.textContent = '倉庫訂單管理、門市自取交接與正式銷售單稽核';
     const desc = document.createElement('p');
     desc.className = 'card-desc';
-    desc.textContent = '支援倉庫預扣＋門市急調鎖定、一鍵轉正式銷售（含整筆折扣與電子發票欄位）及一般人員實名作廢沖銷。';
+    desc.textContent = '支援倉庫預扣、門市急調支援、備妥送往門市自取專區（防誤賣）、匯款後五碼對帳與實名作廢沖銷。';
     titleWrap.appendChild(h3); titleWrap.appendChild(desc);
 
     const tools = document.createElement('div');
@@ -100,7 +116,7 @@ window.AdminPosOrders = {
 
     const btnTabOrders = document.createElement('button');
     btnTabOrders.type = 'button'; btnTabOrders.id = 'btn-pos-sub-orders'; btnTabOrders.className = 'pos-subtab-btn active';
-    btnTabOrders.textContent = '📦 倉庫訂單與預扣轉銷';
+    btnTabOrders.textContent = '📦 倉庫訂單與門市自取交接';
     btnTabOrders.addEventListener('click', () => this._switchOrdersSubTab('orders'));
 
     const btnTabSales = document.createElement('button');
@@ -122,7 +138,9 @@ window.AdminPosOrders = {
     const oStatusSel = document.createElement('select');
     oStatusSel.id = 'pos-order-status-filter'; oStatusSel.className = 'input-ctrl';
     [
-      { v: 'OPEN_ALL', l: '全部待處理訂單（含警戒與急調）' },
+      { v: 'OPEN_ALL', l: '全部待處理訂單（含警戒、急調與自取）' },
+      { v: 'STORE_PICKUP_READY', l: '🟢 只看已到門市・待客自取' },
+      { v: 'STORE_PICKUP_ALL', l: '🏪 只看全部「門市自取」訂單' },
       { v: 'ALERT_ONLY', l: '🚨 只看庫存不足警戒待確認' },
       { v: 'SUPPORT_ONLY', l: '🟠 只看待門市支援調撥' },
       { v: '待備貨', l: '✅ 只看倉庫齊全待備貨' },
@@ -136,7 +154,7 @@ window.AdminPosOrders = {
 
     const oSearchInp = document.createElement('input');
     oSearchInp.type = 'text'; oSearchInp.className = 'input-ctrl'; oSearchInp.style.minWidth = '240px';
-    oSearchInp.placeholder = '搜尋訂單編號、客戶、統編、電話或商品...';
+    oSearchInp.placeholder = '搜尋訂單編號、客戶、統編、匯款後五碼或商品...';
     oSearchInp.addEventListener('input', () => { this.orderSearch = oSearchInp.value; this._renderOrdersTable(); });
 
     oBar.appendChild(oStatusSel); oBar.appendChild(oSearchInp);
@@ -157,7 +175,7 @@ window.AdminPosOrders = {
     sBar.style.cssText = 'margin-bottom:12px; gap:8px; flex-wrap:wrap;';
 
     const sChanSel = document.createElement('select'); sChanSel.className = 'input-ctrl';
-    ['ALL', '現場散客', '倉庫訂單轉銷', '倉庫直接銷售'].forEach(c => {
+    ['ALL', '現場散客', '倉庫訂單轉銷', '倉庫直接銷售', '換貨補單'].forEach(c => {
       const opt = document.createElement('option'); opt.value = c; opt.textContent = c === 'ALL' ? '全部銷售管道' : c; sChanSel.appendChild(opt);
     });
     sChanSel.addEventListener('change', () => { this.saleChannelFilter = sChanSel.value; this._renderSalesTable(); });
@@ -208,12 +226,16 @@ window.AdminPosOrders = {
     if (!row) return;
     row.textContent = '';
 
-    const k = AdminPos.kpis || { alertOrdersCount: 0, pendingOrdersCount: 0, todaySalesCount: 0, todayRevenue: 0 };
-    const supportCount = (AdminPos.orders || []).filter(o => o.status !== '已轉銷售' && o.status !== '已取消' && o.storeSupportCount > 0).length;
+    const k = AdminPos.kpis || { alertOrdersCount: 0, storePickupReadyCount: 0, pendingOrdersCount: 0, todaySalesCount: 0, todayRevenue: 0 };
+    const openOrders = (AdminPos.orders || []).filter(o => o.status !== '已轉銷售' && o.status !== '已取消');
+    const supportCount = openOrders.filter(o => o.storeSupportCount > 0 && o.pickupStatus !== '已到門市待自取').length;
+    const pickupReadyCount = k.storePickupReadyCount !== undefined
+      ? Number(k.storePickupReadyCount)
+      : openOrders.filter(o => o.pickupStatus === '已到門市待自取').length;
 
-    const makeCard = (label, val, sub, isDanger, onClick) => {
+    const makeCard = (label, val, sub, extraClass, onClick) => {
       const box = document.createElement('div');
-      box.className = 'pos-kpi-box' + (isDanger ? ' danger' : '');
+      box.className = 'pos-kpi-box' + (extraClass ? ' ' + extraClass : '');
       const l = document.createElement('div'); l.className = 'pos-kpi-label'; l.textContent = label;
       const v = document.createElement('div'); v.className = 'pos-kpi-val'; v.textContent = val;
       const s = document.createElement('div'); s.className = 'pos-kpi-sub'; s.textContent = sub;
@@ -230,17 +252,17 @@ window.AdminPosOrders = {
       this._renderOrdersTable();
     };
 
-    row.appendChild(makeCard('🚨 庫存警戒待確認', `${k.alertOrdersCount} 張`, k.alertOrdersCount > 0 ? '點擊篩選並確認' : '目前無警戒單', k.alertOrdersCount > 0, () => jumpFilter('ALERT_ONLY')));
-    row.appendChild(makeCard('🟠 門市急調支援中', `${supportCount} 張`, supportCount > 0 ? '等待門市掃碼下架撥倉' : '目前無急調單', supportCount > 0, () => jumpFilter('SUPPORT_ONLY')));
-    row.appendChild(makeCard('📦 待處理總訂單數', `${k.pendingOrdersCount} 張`, '已預扣保留庫存中', false, () => jumpFilter('OPEN_ALL')));
-    row.appendChild(makeCard('💰 今日累計實收業績', AdminPos._fmtMoney(k.todayRevenue), `今日成交 ${k.todaySalesCount} 筆`, false));
+    row.appendChild(makeCard('🚨 庫存警戒待確認', `${k.alertOrdersCount} 張`, k.alertOrdersCount > 0 ? '點擊篩選並確認' : '目前無警戒單', k.alertOrdersCount > 0 ? 'danger' : '', () => jumpFilter('ALERT_ONLY')));
+    row.appendChild(makeCard('🟢 已到門市・待客自取', `${pickupReadyCount} 張`, pickupReadyCount > 0 ? '已鎖門市專區防誤賣' : '目前無待自取單', pickupReadyCount > 0 ? 'pickup' : '', () => jumpFilter('STORE_PICKUP_READY')));
+    row.appendChild(makeCard('🟠 門市急調支援中', `${supportCount} 張`, supportCount > 0 ? '等待門市掃碼下架撥倉' : '目前無急調單', supportCount > 0 ? 'danger' : '', () => jumpFilter('SUPPORT_ONLY')));
+    row.appendChild(makeCard('💰 今日累計實收業績', AdminPos._fmtMoney(k.todayRevenue), `待處理 ${k.pendingOrdersCount} 單 ｜ 今日成交 ${k.todaySalesCount} 筆`, '', null));
 
     if (banner) {
       banner.textContent = '';
       if (k.alertOrdersCount > 0 || supportCount > 0) {
         banner.style.display = 'flex';
         const msg = document.createElement('span');
-        msg.textContent = `🚨 系統提醒：目前有 ${k.alertOrdersCount} 張庫存不足警戒單、${supportCount} 張待門市急調支援單，請優先處理或前往調撥中心掃碼下架！`;
+        msg.textContent = `🚨 系統提醒：目前有 ${k.alertOrdersCount} 張庫存不足警戒單、${supportCount} 張待門市急調支援單，請優先處理！`;
         const grp = document.createElement('div');
         grp.className = 'toolbar-group'; grp.style.gap = '6px';
 
@@ -272,22 +294,34 @@ window.AdminPosOrders = {
     const f = this.orderStatusFilter;
     const list = (AdminPos.orders || []).filter(o => {
       const isClosed = o.status === '已轉銷售' || o.status === '已取消';
+      const isArrivedStore = !isClosed && o.pickupStatus === '已到門市待自取';
+
       if (f === 'OPEN_ALL' && isClosed) return false;
+      if (f === 'STORE_PICKUP_READY' && !isArrivedStore) return false;
+      if (f === 'STORE_PICKUP_ALL' && o.pickupMethod !== '門市自取') return false;
       if (f === 'ALERT_ONLY' && (isClosed || !o.isAlert)) return false;
-      if (f === 'SUPPORT_ONLY' && (isClosed || !(o.storeSupportCount > 0))) return false;
-      if (f === '待備貨' && (isClosed || o.isAlert || o.storeSupportCount > 0)) return false;
+      if (f === 'SUPPORT_ONLY' && (isClosed || !(o.storeSupportCount > 0) || isArrivedStore)) return false;
+      if (f === '待備貨' && (isClosed || o.isAlert || o.storeSupportCount > 0 || isArrivedStore)) return false;
       if (f === '已轉銷售' && o.status !== '已轉銷售') return false;
       if (f === '已取消' && o.status !== '已取消') return false;
+
       if (kw) {
         const itemsText = (o.items || []).map(it => `${it.productId} ${it.name}`).join(' ').toLowerCase();
         const hit = String(o.order_id || '').toLowerCase().includes(kw) ||
           String(o.customerName || '').toLowerCase().includes(kw) ||
-          String(o.matchKey || '').includes(kw) || itemsText.includes(kw);
+          String(o.matchKey || '').includes(kw) ||
+          String(o.remittanceCode || '').includes(kw) || itemsText.includes(kw);
         if (!hit) return false;
       }
       return true;
     }).sort((a, b) => {
-      const rank = x => (x.status === '已轉銷售' || x.status === '已取消') ? 4 : (x.isAlert ? 0 : (x.storeSupportCount > 0 ? 1 : 2));
+      const rank = x => {
+        if (x.status === '已轉銷售' || x.status === '已取消') return 5;
+        if (x.isAlert) return 0;
+        if (x.pickupStatus === '已到門市待自取') return 1;
+        if (x.storeSupportCount > 0) return 2;
+        return 3;
+      };
       return rank(a) - rank(b);
     });
 
@@ -301,22 +335,46 @@ window.AdminPosOrders = {
 
     list.forEach(ord => {
       const isClosed = ord.status === '已轉銷售' || ord.status === '已取消';
-      const hasSupport = !isClosed && ord.storeSupportCount > 0;
+      const isArrivedStore = !isClosed && ord.pickupStatus === '已到門市待自取';
+      const hasSupport = !isClosed && !isArrivedStore && ord.storeSupportCount > 0;
+      const isStorePickup = ord.pickupMethod === '門市自取';
+
       const card = document.createElement('div');
-      card.className = 'pos-order-card' + (!isClosed && ord.isAlert ? ' is-alert' : (hasSupport ? ' is-support' : ''));
+      card.className = 'pos-order-card' + (
+        !isClosed && ord.isAlert ? ' is-alert'
+          : (isArrivedStore ? ' is-pickup-ready' : (hasSupport ? ' is-support' : ''))
+      );
 
       const head = document.createElement('div'); head.className = 'pos-order-card-head';
       const info = document.createElement('div');
 
       const line1 = document.createElement('div');
-      line1.style.cssText = 'display:flex; align-items:center; gap:8px; flex-wrap:wrap;';
+      line1.style.cssText = 'display:flex; align-items:center; gap:6px; flex-wrap:wrap;';
       const idEl = document.createElement('strong'); idEl.style.fontSize = '14.5px'; idEl.textContent = ord.order_id;
+
       const stPill = document.createElement('span');
-      stPill.className = 'pill ' + (ord.status === '已轉銷售' ? 'pill-ok' : (ord.status === '已取消' ? 'pill-off' : ((ord.isAlert || hasSupport) ? 'pill-wait' : 'pill-new')));
+      stPill.className = 'pill ' + (
+        ord.status === '已轉銷售' || isArrivedStore ? 'pill-ok'
+          : (ord.status === '已取消' ? 'pill-off' : ((ord.isAlert || hasSupport) ? 'pill-wait' : 'pill-new'))
+      );
       stPill.textContent = ord.status;
+
+      const pickPill = document.createElement('span');
+      pickPill.className = 'pill ' + (isStorePickup ? 'pos-pill-pickup' : 'pill-off');
+      pickPill.textContent = (isStorePickup ? '🏪 ' : (ord.pickupMethod === '倉庫自取' ? '📦 ' : '🚚 ')) + (ord.pickupMethod || '宅配寄送');
+
+      line1.appendChild(idEl); line1.appendChild(stPill); line1.appendChild(pickPill);
+
+      if (ord.remittanceCode) {
+        const remPill = document.createElement('span');
+        remPill.className = 'pill pos-pill-remit';
+        remPill.textContent = `💳 已報匯款後五碼：${ord.remittanceCode}`;
+        line1.appendChild(remPill);
+      }
+
       const srcPill = document.createElement('span'); srcPill.className = 'pill pill-off';
       srcPill.textContent = `${ord.source || '訂單'} ｜ ${ord.reserveStatus}`;
-      line1.appendChild(idEl); line1.appendChild(stPill); line1.appendChild(srcPill);
+      line1.appendChild(srcPill);
 
       const line2 = document.createElement('div');
       line2.style.cssText = 'font-size:12.5px; color:#334155; margin-top:4px;';
@@ -328,32 +386,51 @@ window.AdminPosOrders = {
       info.appendChild(line1); info.appendChild(line2); info.appendChild(line3);
 
       const actions = document.createElement('div');
-      actions.className = 'toolbar-group'; actions.style.gap = '6px';
+      actions.className = 'toolbar-group'; actions.style.cssText = 'gap:6px; flex-wrap:wrap;';
+
       if (!isClosed) {
-        if (hasSupport) {
-          const bSup = document.createElement('button');
-          bSup.type = 'button'; bSup.className = 'btn btn-warning btn-xs'; bSup.textContent = '🟠 處理門市急調';
-          bSup.addEventListener('click', () => AdminCore.activateTab('tab-inv-transfer'));
-          actions.appendChild(bSup);
+        if (isArrivedStore) {
+          const bTake = document.createElement('button');
+          bTake.type = 'button'; bTake.className = 'btn btn-success btn-xs';
+          bTake.textContent = '🟢 門市客人已取貨（核銷結案）';
+          bTake.addEventListener('click', () => this.openConvertOrderModal(ord, 'STORE_PICKUP'));
+          actions.appendChild(bTake);
+        } else {
+          if (hasSupport) {
+            const bSup = document.createElement('button');
+            bSup.type = 'button'; bSup.className = 'btn btn-warning btn-xs'; bSup.textContent = '🟠 處理門市急調';
+            bSup.addEventListener('click', () => AdminCore.activateTab('tab-inv-transfer'));
+            actions.appendChild(bSup);
+          }
+
+          if (!ord.isAlert) {
+            const bSendStore = document.createElement('button');
+            bSendStore.type = 'button';
+            bSendStore.className = 'btn ' + (isStorePickup ? 'btn-primary' : 'btn-outline') + ' btn-xs';
+            bSendStore.textContent = '🏪 備妥送往門市自取';
+            bSendStore.addEventListener('click', () => this.markReadyForStorePickup(ord));
+            actions.appendChild(bSendStore);
+          }
+
+          const bConv = document.createElement('button');
+          bConv.type = 'button'; bConv.className = 'btn btn-success btn-xs'; bConv.textContent = '✅ 倉庫出貨轉銷';
+          bConv.addEventListener('click', () => this.openConvertOrderModal(ord, 'WAREHOUSE'));
+
+          const bAdj = document.createElement('button');
+          bAdj.type = 'button'; bAdj.className = 'btn btn-info btn-xs'; bAdj.textContent = '✏️ 調整數量';
+          bAdj.addEventListener('click', () => this.openAdjustOrderModal(ord));
+
+          actions.appendChild(bConv); actions.appendChild(bAdj);
         }
-
-        const bConv = document.createElement('button');
-        bConv.type = 'button'; bConv.className = 'btn btn-success btn-xs'; bConv.textContent = '✅ 確認轉正式銷售';
-        bConv.addEventListener('click', () => this.openConvertOrderModal(ord));
-
-        const bAdj = document.createElement('button');
-        bAdj.type = 'button'; bAdj.className = 'btn btn-info btn-xs'; bAdj.textContent = '✏️ 調整數量';
-        bAdj.addEventListener('click', () => this.openAdjustOrderModal(ord));
 
         const bCan = document.createElement('button');
         bCan.type = 'button'; bCan.className = 'btn btn-danger btn-xs'; bCan.textContent = '✕ 取消釋放';
         bCan.addEventListener('click', () => this.cancelOrder(ord));
-
-        actions.appendChild(bConv); actions.appendChild(bAdj); actions.appendChild(bCan);
+        actions.appendChild(bCan);
       } else if (ord.convertedAt) {
         const done = document.createElement('span');
         done.style.cssText = 'font-size:12px; color:#15803d; font-weight:600;';
-        done.textContent = `轉銷時間：${ord.convertedAt}`;
+        done.textContent = `${ord.pickupStatus || '已結案'}：${ord.convertedAt}`;
         actions.appendChild(done);
       }
 
@@ -366,7 +443,7 @@ window.AdminPosOrders = {
         const tbl = document.createElement('table');
         const thead = document.createElement('thead');
         const hTr = document.createElement('tr');
-        ['商品編號', '商品名稱', '單價', '需求數', '預扣（🟦倉 / 🟩門市支援）', '缺貨差額', '小計'].forEach(t => {
+        ['商品編號', '商品名稱', '單價', '需求數', '預扣歸屬', '缺貨差額', '小計'].forEach(t => {
           const th = document.createElement('th'); th.textContent = t; hTr.appendChild(th);
         });
         thead.appendChild(hTr); tbl.appendChild(thead);
@@ -374,9 +451,11 @@ window.AdminPosOrders = {
         const tbody = document.createElement('tbody');
         ord.items.forEach(it => {
           const tr = document.createElement('tr');
-          const resvDesc = it.stSupportQty > 0
-            ? `🟦倉 ${it.whReservedQty || 0} ＋ 🟩急調 ${it.stSupportQty}`
-            : `🟦倉 ${it.reservedQty || 0}`;
+          const resvDesc = isArrivedStore
+            ? `🟩門市自取專區 ${it.reservedQty || it.requestedQty}`
+            : (it.stSupportQty > 0
+                ? `🟦倉 ${it.whReservedQty || 0} ＋ 🟩急調 ${it.stSupportQty}`
+                : `🟦倉 ${it.reservedQty || 0}`);
           const vals = [
             it.productId,
             it.name + (it.isSpecialPrice ? ' [🏷️特價]' : ''),
@@ -389,7 +468,9 @@ window.AdminPosOrders = {
           vals.forEach((cVal, cIdx) => {
             const td = document.createElement('td');
             if (cIdx === 5 && it.shortageQty > 0) td.style.cssText = 'color:#dc2626; font-weight:700;';
-            if (cIdx === 4 && it.stSupportQty > 0) td.style.cssText = 'color:#c2410c; font-weight:700;';
+            if (cIdx === 4 && (it.stSupportQty > 0 || isArrivedStore)) {
+              td.style.cssText = isArrivedStore ? 'color:#15803d; font-weight:700;' : 'color:#c2410c; font-weight:700;';
+            }
             td.textContent = cVal;
             tr.appendChild(td);
           });
@@ -490,8 +571,36 @@ window.AdminPosOrders = {
     });
   },
 
+  markReadyForStorePickup: async function(ord) {
+    if (AdminPos.isSubmitting) return;
+    const msg = [
+      `確定將訂單 [${ord.order_id}]（${ord.customerName}）備妥送往「🟩 門市自取專區」嗎？`,
+      `• 系統將把本單庫存由「🟦 倉庫」移轉並鎖定為「🟩 門市預扣」`,
+      `• 門市現場散客 POS 絕無法誤賣此袋預訂商品`,
+      `• 客人可於會員頁看到狀態更新為「已到門市・待客自取」`
+    ].join('\n');
+    const note = prompt(msg + '\n交接備註（選填，例如袋號或擺放位置）：', '');
+    if (note === null) return;
+
+    AdminPos.isSubmitting = true;
+    try {
+      const json = await AdminCore.apiPost('markOrderReadyForStorePickup', {
+        order_id: ord.order_id,
+        note: note.trim()
+      });
+      if (json.status !== 'success') { if (AdminCore.handleAuthFailure(json.message)) return; throw new Error(json.message); }
+      alert('✅ ' + (json.message || '已送達門市自取專區並鎖定門市預扣！'));
+      await AdminPos.loadBootstrap();
+    } catch (err) {
+      alert('❌ 移交門市自取失敗：' + err.message);
+    } finally {
+      AdminPos.isSubmitting = false;
+    }
+  },
+
   cancelOrder: async function(ord) {
-    const reason = prompt(`確定取消訂單 [${ord.order_id}] 並釋放已預扣庫存？取消原因（選填）：`);
+    const releaseHint = ord.pickupStatus === '已到門市待自取' ? '門市自取專區預扣' : '已預扣庫存';
+    const reason = prompt(`確定取消訂單 [${ord.order_id}] 並釋放${releaseHint}？取消原因（選填）：`);
     if (reason === null) return;
     try {
       const json = await AdminCore.apiPost('cancelWarehouseOrder', { order_id: ord.order_id, reason: reason });
@@ -517,7 +626,7 @@ window.AdminPosOrders = {
     }
   },
 
-  // ================= 訂單轉銷彈窗（含整筆折數／折讓 ＋ 電子發票）與調單彈窗 =================
+  // ================= 訂單轉銷／門市自取核銷彈窗與調單彈窗 =================
 
   _ensureConvertModal: function() {
     if (document.getElementById('pos-convert-modal')) return;
@@ -528,7 +637,8 @@ window.AdminPosOrders = {
     box.className = 'modal-box'; box.style.maxWidth = '580px';
 
     const head = document.createElement('div'); head.className = 'modal-head';
-    const title = document.createElement('span'); title.textContent = '✅ 倉庫訂單轉正式銷售單（核銷預扣並扣倉庫實體）';
+    const title = document.createElement('span'); title.id = 'pos-conv-modal-title';
+    title.textContent = '✅ 倉庫訂單轉正式銷售單';
     const closeX = document.createElement('button'); closeX.type = 'button'; closeX.className = 'btn btn-icon-close'; closeX.textContent = '✕';
     closeX.addEventListener('click', () => overlay.classList.remove('open'));
     head.appendChild(title); head.appendChild(closeX);
@@ -541,7 +651,6 @@ window.AdminPosOrders = {
     body.appendChild(infoBox);
 
     const grid = document.createElement('div'); grid.className = 'edit-fields-grid';
-
     const makeField = (lblTxt, el, full) => {
       const w = document.createElement('div');
       w.className = 'edit-field-item' + (full ? ' full-span' : '');
@@ -576,7 +685,7 @@ window.AdminPosOrders = {
     const pNoteInp = document.createElement('input'); pNoteInp.type = 'text'; pNoteInp.id = 'pos-conv-pay-note'; pNoteInp.className = 'input-ctrl';
     const noteInp = document.createElement('input'); noteInp.type = 'text'; noteInp.id = 'pos-conv-note'; noteInp.className = 'input-ctrl';
 
-    grid.appendChild(makeField('負責銷售人員 *', AdminPos._buildSalespersonSelect('pos-conv-salesperson')));
+    grid.appendChild(makeField('負責經手人員 *', AdminPos._buildSalespersonSelect('pos-conv-salesperson')));
     grid.appendChild(makeField('收款方式 *', pmSel));
     grid.appendChild(makeField('收款狀態', psSel));
     grid.appendChild(makeField('整筆折扣方式（特價品不併用）', dmSel));
@@ -584,7 +693,7 @@ window.AdminPosOrders = {
     grid.appendChild(makeField('電子發票類型', invTypeSel));
     grid.appendChild(makeField('發票統編（選填）', invTaxInp));
     grid.appendChild(makeField('收款備註（匯款後五碼 / 卡號）', pNoteInp, true));
-    grid.appendChild(makeField('出貨與銷售單備註', noteInp, true));
+    grid.appendChild(makeField('出貨／自取備註', noteInp, true));
     body.appendChild(grid);
 
     const previewLine = document.createElement('div');
@@ -596,7 +705,7 @@ window.AdminPosOrders = {
     const tools = document.createElement('div'); tools.className = 'toolbar-group';
     const btnCan = document.createElement('button'); btnCan.type = 'button'; btnCan.className = 'btn btn-outline'; btnCan.textContent = '取消';
     btnCan.addEventListener('click', () => overlay.classList.remove('open'));
-    const btnOk = document.createElement('button'); btnOk.type = 'button'; btnOk.id = 'btn-pos-confirm-convert'; btnOk.className = 'btn btn-success'; btnOk.textContent = '🚀 確認轉正式銷售單並出貨';
+    const btnOk = document.createElement('button'); btnOk.type = 'button'; btnOk.id = 'btn-pos-confirm-convert'; btnOk.className = 'btn btn-success'; btnOk.textContent = '🚀 確認核銷結案';
     btnOk.addEventListener('click', () => this.confirmConvertOrderToSale());
     tools.appendChild(btnCan); tools.appendChild(btnOk);
     foot.appendChild(document.createElement('span')); foot.appendChild(tools);
@@ -619,17 +728,31 @@ window.AdminPosOrders = {
       (fin.discountAmount > 0 ? `・整筆折 -${AdminPos._fmtMoney(fin.discountAmount)}` : '') + '）';
   },
 
-  openConvertOrderModal: function(ord) {
+  openConvertOrderModal: function(ord, mode) {
     this.convertingOrder = ord;
+    this.convertingMode = (mode === 'STORE_PICKUP' || ord.pickupStatus === '已到門市待自取') ? 'STORE_PICKUP' : 'WAREHOUSE';
+    const isStore = this.convertingMode === 'STORE_PICKUP';
+
+    const titleEl = document.getElementById('pos-conv-modal-title');
+    if (titleEl) {
+      titleEl.textContent = isStore
+        ? '🟢 門市客人自取核銷結案（扣門市專區庫存）'
+        : '✅ 倉庫訂單轉正式銷售單（核銷預扣並扣倉庫實體）';
+    }
+
     const infoEl = document.getElementById('pos-conv-info');
     if (infoEl) {
       infoEl.textContent = `訂單編號：${ord.order_id} ｜ 客戶：${ord.customerName} ｜ 預計總額：${AdminPos._fmtMoney(ord.estimatedTotal)}` +
-        (ord.storeSupportCount > 0 ? ' ｜ 🟠 注意：本單曾觸發門市急調，請確認已完成調撥入倉再轉銷' : '');
+        (isStore ? ' ｜ 🟩 將核銷門市自取專區預扣，若現場收「現金」將自動計入當日門市零用金日誌'
+          : (ord.storeSupportCount > 0 ? ' ｜ 🟠 注意：本單曾觸發門市急調，請確認已完成調撥入倉再轉銷' : ''));
     }
+
+    const btnOk = document.getElementById('btn-pos-confirm-convert');
+    if (btnOk) btnOk.textContent = isStore ? '🟢 確認客人已取貨並結案' : '🚀 確認轉正式銷售單並出貨';
 
     const spSel = document.getElementById('pos-conv-salesperson');
     const spCustom = document.getElementById('pos-conv-salesperson-custom');
-    if (spSel && ord.salesPerson) {
+    if (spSel && ord.salesPerson && ord.salesPerson !== '官網自助下單') {
       if (Array.from(spSel.options).some(o => o.value === ord.salesPerson)) {
         spSel.value = ord.salesPerson;
         if (spCustom) spCustom.style.display = 'none';
@@ -639,12 +762,15 @@ window.AdminPosOrders = {
       }
     }
 
+    const pmSel = document.getElementById('pos-conv-payment');
+    if (pmSel) pmSel.value = ord.remittanceCode ? '匯款' : (isStore ? '現金' : '匯款');
+
     document.getElementById('pos-conv-disc-mode').value = 'AMOUNT';
     document.getElementById('pos-conv-disc-val').value = '0';
     const isTaxId = /^\d{8}$/.test(String(ord.matchKey || ''));
     document.getElementById('pos-conv-inv-type').value = isTaxId ? '三聯式' : '二聯式';
     document.getElementById('pos-conv-inv-tax').value = isTaxId ? ord.matchKey : '';
-    document.getElementById('pos-conv-pay-note').value = '';
+    document.getElementById('pos-conv-pay-note').value = ord.remittanceCode ? (`匯款後五碼:${ord.remittanceCode}`) : '';
     document.getElementById('pos-conv-note').value = ord.note || '';
 
     this._refreshConvertPreview();
@@ -654,7 +780,7 @@ window.AdminPosOrders = {
   confirmConvertOrderToSale: async function() {
     if (!this.convertingOrder || AdminPos.isSubmitting) return;
     const salesPerson = AdminPos._readSalespersonValue('pos-conv-salesperson');
-    if (!salesPerson) { alert('請選擇或輸入負責銷售人員！'); return; }
+    if (!salesPerson) { alert('請選擇或輸入負責經手人員！'); return; }
 
     const discMode = document.getElementById('pos-conv-disc-mode').value;
     const discVal = Number(document.getElementById('pos-conv-disc-val').value || 0);
@@ -665,12 +791,15 @@ window.AdminPosOrders = {
       return;
     }
 
+    const isStore = this.convertingMode === 'STORE_PICKUP';
+    const actionName = isStore ? 'completeStorePickupOrder' : 'convertOrderToSale';
+
     AdminPos.isSubmitting = true;
     const btn = document.getElementById('btn-pos-confirm-convert');
-    if (btn) { btn.disabled = true; btn.textContent = '⏳ 核銷預扣轉銷中...'; }
+    if (btn) { btn.disabled = true; btn.textContent = '⏳ 核銷結案中...'; }
 
     try {
-      const json = await AdminCore.apiPost('convertOrderToSale', {
+      const json = await AdminCore.apiPost(actionName, {
         order_id: this.convertingOrder.order_id,
         salesPerson: salesPerson,
         paymentMethod: document.getElementById('pos-conv-payment').value,
@@ -685,14 +814,14 @@ window.AdminPosOrders = {
       });
       if (json.status !== 'success') { if (AdminCore.handleAuthFailure(json.message)) return; throw new Error(json.message); }
       const d = json.data || {};
-      alert(`✅ 訂單已轉為正式銷售單！\n• 銷售單號：${d.sale_id || ''}\n• 實收：${AdminPos._fmtMoney(d.netTotal || 0)}${d.tierUpgrade ? `\n🎉 會員自動升級為【${d.tierUpgrade}】！` : ''}`);
+      alert(`✅ ${isStore ? '門市客人取貨結案完成' : '訂單已轉為正式銷售單'}！\n• 銷售單號：${d.sale_id || ''}（核銷據點：${d.location || (isStore ? '門市' : '倉庫')}）\n• 實收：${AdminPos._fmtMoney(d.netTotal || 0)}${d.tierUpgrade ? `\n🎉 會員自動升級為【${d.tierUpgrade}】！` : ''}`);
       document.getElementById('pos-convert-modal').classList.remove('open');
       await AdminPos.loadBootstrap();
     } catch (err) {
-      alert('❌ 訂單轉銷售失敗：' + err.message);
+      alert('❌ 核銷結案失敗：' + err.message);
     } finally {
       AdminPos.isSubmitting = false;
-      if (btn) { btn.disabled = false; btn.textContent = '🚀 確認轉正式銷售單並出貨'; }
+      if (btn) btn.disabled = false;
     }
   },
 
