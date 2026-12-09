@@ -1,12 +1,12 @@
 /**
  * 檔案路徑：/js/mobile/pick-transfer.js
- * 模組：手機現場作業核心中樞（雙密碼登入與 2FA 待機 ＋ 雙模掃碼 ＋ 模式1 倉庫撿貨與門市自取交接 ＋ 模式2 急調與調撥）
+ * 模組：手機現場作業核心中樞（雙密碼登入與 2FA 待機 ＋ 雙模掃碼 ＋ 四層儲位動線撿貨與門市自取 ＋ 急調與調撥）
  *
  * 內建第一階段基礎資安防護：
  * 1. 全檔採用純 DOM (createElement + textContent) 安全建構，零 innerHTML 防 XSS
- * 2. 所有受保護資料與交易一律透過 POST JSON Body 驗證 Session Token，前端零硬編碼密鑰或試算表 ID
- * 3. 登出時主動呼叫後端 adminLogout 註銷憑證，立即停止相機串流並清空記憶體商品、訂單與調撥資料
- * 4. 撿貨防拿錯核對、移交門市自取鎖倉與調撥掃碼二核均採前端防呆＋後端 LockService 原子鎖定雙重保護
+ * 2. 所有受保護資料、儲位更新與交易一律透過 POST JSON Body 驗證 Session Token，前端零硬編碼密鑰或試算表 ID
+ * 3. 登出時主動呼叫後端 adminLogout 註銷憑證，立即停止相機串流並清空記憶體商品、儲位、訂單與調撥資料
+ * 4. 撿貨防拿錯核對、移交門市自取鎖倉、儲位修改留痕與調撥掃碼二核均採前端防呆＋後端 LockService 原子鎖定雙重保護
  */
 window.MobileOps = {
   activeTab: 'pick',
@@ -51,7 +51,7 @@ window.MobileOps = {
     this.initAuth();
   },
 
-  // ================= 0. 基礎工具與通知 =================
+  // ================= 0. 基礎工具、儲位即時編輯與通知 =================
 
   getSessionToken: function() {
     return sessionStorage.getItem('MEYA_SESSION_TOKEN') || '';
@@ -77,6 +77,79 @@ window.MobileOps = {
     return Number(prod.whAvailable !== undefined ? prod.whAvailable : (prod.available || 0));
   },
 
+  createLocBadge: function(locText, siteType, options) {
+    if (window.MeyaLocationWidget && typeof MeyaLocationWidget.createBadge === 'function') {
+      return MeyaLocationWidget.createBadge(locText, siteType, options);
+    }
+    const span = document.createElement('span');
+    span.className = 'm-pill ' + (siteType === '門市' ? 'm-pill-st' : 'm-pill-wh');
+    span.textContent = `📍 ${siteType === '門市' ? '🟩門：' : '🟦倉：'}${locText || '未設儲位'}`;
+    return span;
+  },
+
+  /**
+   * 全手機端統一快速設定／修改雙據點四層儲位（即時寫入主檔＋儲位異動紀錄並同步畫面）
+   */
+  openLocationEditor: function(prodOrId) {
+    const prod = (typeof prodOrId === 'string') ? this.findProduct(prodOrId) : prodOrId;
+    if (!prod) {
+      this.showToast('找不到該商品主檔資料', 'err');
+      return;
+    }
+    if (!window.MeyaLocationWidget || typeof MeyaLocationWidget.openQuickEditModal !== 'function') {
+      alert('四層儲位元件尚未載入，請重新整理頁面後再試');
+      return;
+    }
+
+    const liveProd = this.productsByNormId[this.normalizeCode(prod.id || prod.productId)] || prod;
+    MeyaLocationWidget.openQuickEditModal({
+      product: liveProd,
+      onSave: async payload => {
+        const json = await this.apiPost('updateProductLocations', {
+          productId: payload.productId,
+          whLocation: payload.whLocation,
+          stLocation: payload.stLocation,
+          note: payload.note || '手機現場更新儲位'
+        });
+        if (json.status !== 'success') {
+          if (this.handleAuthFailure(json.message)) return;
+          throw new Error(json.message || '更新儲位失敗');
+        }
+        const upd = json.data || {};
+        const norm = this.normalizeCode(upd.productId || payload.productId);
+        const whLoc = upd.whLocation !== undefined ? upd.whLocation : payload.whLocation;
+        const stLoc = upd.stLocation !== undefined ? upd.stLocation : payload.stLocation;
+        const whKey = upd.whSortKey || MeyaLocationWidget.buildSortKey(whLoc);
+        const stKey = upd.stSortKey || MeyaLocationWidget.buildSortKey(stLoc);
+
+        if (this.productsByNormId[norm]) {
+          this.productsByNormId[norm].whLocation = whLoc;
+          this.productsByNormId[norm].stLocation = stLoc;
+          this.productsByNormId[norm].whSortKey = whKey;
+          this.productsByNormId[norm].stSortKey = stKey;
+        }
+        this.orders.forEach(ord => {
+          (ord.items || []).forEach(it => {
+            if (this.normalizeCode(it.productId) === norm) {
+              it.whLocation = whLoc;
+              it.stLocation = stLoc;
+              it.whSortKey = whKey;
+              it.stSortKey = stKey;
+            }
+          });
+        });
+
+        this.feedback('ok');
+        this.showToast(`✅ [${payload.productId}] 儲位已更新並記錄異動`, 'ok');
+        this.renderPickTab();
+        this.renderTransferTab();
+        if (window.MobileStockCashier && typeof MobileStockCashier.renderAll === 'function') {
+          MobileStockCashier.renderAll();
+        }
+      }
+    });
+  },
+
   findProduct: function(raw) {
     const norm = this.normalizeCode(raw);
     if (norm && this.productsByNormId[norm]) return this.productsByNormId[norm];
@@ -95,7 +168,9 @@ window.MobileOps = {
       const p = this.products[i];
       if (String(p.id || '').toLowerCase().includes(q) ||
           (qNorm && String(p.normId || '').toLowerCase().includes(qNorm)) ||
-          String(p.name || '').toLowerCase().includes(q)) {
+          String(p.name || '').toLowerCase().includes(q) ||
+          String(p.whLocation || '').toLowerCase().includes(q) ||
+          String(p.stLocation || '').toLowerCase().includes(q)) {
         out.push(p);
         if (out.length >= maxLen) break;
       }
@@ -428,7 +503,7 @@ window.MobileOps = {
       if (window.MobileStockCashier && typeof MobileStockCashier.renderAll === 'function') {
         MobileStockCashier.renderAll();
       }
-      if (showDoneToast) this.showToast('✅ 已同步最新雙據點庫存與單據', 'ok');
+      if (showDoneToast) this.showToast('✅ 已同步最新雙據點庫存、儲位與單據', 'ok');
       return true;
     } catch (err) {
       if (!silentAuthCheck) this.showToast('❌ 同步失敗：' + err.message, 'err');
@@ -465,13 +540,13 @@ window.MobileOps = {
     const titles = {
       pick: '📦 倉庫撿貨與門市自取',
       transfer: '🟠 門市急調支援與調撥',
-      stock: '📋 雙據點查貨與實地盤點',
+      stock: '📋 雙據點查貨、儲位與盤點',
       pos: '🧾 手機現場快速收銀'
     };
     const placeholders = {
       pick: '刷入商品 QR 核對本張訂單（防拿錯）...',
       transfer: '刷入實品 QR 自動比對待下架調撥單...',
-      stock: '刷入商品 QR 查雙據點庫存或加入盤點...',
+      stock: '刷入商品 QR 查庫存／改儲位或加入盤點...',
       pos: '刷入商品 QR 加入收銀籃（連刷 +1）...'
     };
     const tEl = document.getElementById('m-topbar-title');
@@ -541,7 +616,7 @@ window.MobileOps = {
     else if (this.activeTab === 'pos' && window.MobileStockCashier) MobileStockCashier.handlePosScan(code);
   },
 
-  // ================= 4. 模式 1：真實倉庫訂單撿貨 ＋ 門市自取交接與核銷 =================
+  // ================= 4. 模式 1：四層儲位動線撿貨 ＋ 門市自取交接與核銷 =================
 
   renderPickTab: function() {
     const root = document.getElementById('m-pick-root');
@@ -604,7 +679,7 @@ window.MobileOps = {
         const btnStart = document.createElement('button');
         btnStart.type = 'button';
         btnStart.className = 'm-btn ' + (isArrivedStore ? 'm-btn-success' : 'm-btn-primary') + ' m-btn-full';
-        btnStart.textContent = isArrivedStore ? '🟢 辦理門市客人取貨核銷 ➔' : '📦 開始掃碼撿貨核對 ➔';
+        btnStart.textContent = isArrivedStore ? '🟢 辦理門市客人取貨核銷 ➔' : '📦 依儲位動線開始掃碼撿貨 ➔';
         btnStart.addEventListener('click', () => {
           this.activeOrderId = ord.order_id;
           if (!this.pickCounts[ord.order_id]) this.pickCounts[ord.order_id] = {};
@@ -623,7 +698,21 @@ window.MobileOps = {
     const isStorePickup = activeOrd.pickupMethod === '門市自取';
     const counts = this.pickCounts[activeOrd.order_id] || (this.pickCounts[activeOrd.order_id] = {});
     let totalReq = 0, totalPicked = 0;
-    (activeOrd.items || []).forEach(it => {
+
+    // 依四層儲位動線排序（未到門市前按「倉庫儲位」走道排序；已到門市按「門市儲位」參考）
+    const rawItems = (activeOrd.items || []).map(it => {
+      const liveProd = this.productsByNormId[this.normalizeCode(it.productId)];
+      return {
+        ...it,
+        whLocation: (liveProd && liveProd.whLocation) || it.whLocation || '',
+        stLocation: (liveProd && liveProd.stLocation) || it.stLocation || ''
+      };
+    });
+    const sortedItems = (window.MeyaLocationWidget && typeof MeyaLocationWidget.sortByRoute === 'function')
+      ? MeyaLocationWidget.sortByRoute(rawItems, isArrivedStore ? 'stLocation' : 'whLocation')
+      : rawItems;
+
+    sortedItems.forEach(it => {
       const norm = this.normalizeCode(it.productId);
       const req = Number(it.requestedQty || 0);
       const pk = Math.min(req, Math.max(0, Number(counts[norm] || 0)));
@@ -672,7 +761,14 @@ window.MobileOps = {
     }
     root.appendChild(topCard);
 
-    (activeOrd.items || []).forEach(it => {
+    if (!isArrivedStore) {
+      const routeBanner = document.createElement('div');
+      routeBanner.className = 'm-route-banner';
+      routeBanner.textContent = '🧭 已自動依「🟦 倉庫儲位（道 ➔ 架 ➔ 層 ➔ 格）」由小到大排列，順著走道一路撿齊免折返';
+      root.appendChild(routeBanner);
+    }
+
+    sortedItems.forEach((it, idx) => {
       const norm = this.normalizeCode(it.productId);
       const req = Number(it.requestedQty || 0);
       const pk = Number(counts[norm] || 0);
@@ -682,15 +778,42 @@ window.MobileOps = {
       card.className = 'm-card' + (isOk ? ' done' : '');
 
       const r1 = document.createElement('div'); r1.className = 'm-row-between';
-      const idEl = document.createElement('strong'); idEl.textContent = it.productId;
+      const idEl = document.createElement('strong'); idEl.textContent = `${idx + 1}. ${it.productId}`;
       const stEl = document.createElement('span');
       stEl.className = 'm-pill ' + (isOk ? 'm-pill-ok' : 'm-pill-warn');
       stEl.textContent = isOk ? `✅ 已核對 ${pk}/${req}` : `待核對 ${pk} / ${req} 件`;
       r1.appendChild(idEl); r1.appendChild(stEl);
 
+      // 大字顯性四層儲位列（方便新人一眼看懂「幾道幾架幾層幾格」）
+      const locRow = document.createElement('div');
+      locRow.className = 'm-loc-row';
+      const badges = document.createElement('div');
+      badges.className = 'm-loc-badges';
+      if (isArrivedStore) {
+        const spBadge = document.createElement('span');
+        spBadge.className = 'm-pill m-pill-ok';
+        spBadge.textContent = '🏪 門市自取專區已鎖定';
+        badges.appendChild(spBadge);
+        if (it.stLocation) badges.appendChild(this.createLocBadge(it.stLocation, '門市'));
+      } else {
+        badges.appendChild(this.createLocBadge(it.whLocation, '倉庫', { large: true }));
+        if (it.stSupportQty > 0 || it.stLocation) {
+          badges.appendChild(this.createLocBadge(it.stLocation, '門市'));
+        }
+      }
+
+      const btnEditLoc = document.createElement('button');
+      btnEditLoc.type = 'button';
+      btnEditLoc.className = 'm-btn m-btn-outline m-btn-xs';
+      btnEditLoc.textContent = it.whLocation ? '✏️ 儲位' : '＋ 補儲位';
+      btnEditLoc.addEventListener('click', () => this.openLocationEditor(it.productId));
+
+      locRow.appendChild(badges);
+      locRow.appendChild(btnEditLoc);
+
       const nEl = document.createElement('div');
-      nEl.style.cssText = 'font-size:12.5px; color:#475569; margin:4px 0 8px;';
-      nEl.textContent = it.name + (!isArrivedStore && it.stSupportQty > 0 ? `（含門市支援 ${it.stSupportQty} 件）` : '');
+      nEl.style.cssText = 'font-size:12.5px; color:#475569; margin-bottom:8px;';
+      nEl.textContent = it.name + (!isArrivedStore && it.stSupportQty > 0 ? `（含門市急調 ${it.stSupportQty} 件）` : '');
 
       const ctrl = document.createElement('div'); ctrl.className = 'm-row-between';
       const priceEl = document.createElement('span'); priceEl.style.cssText = 'font-size:12px; color:#64748b;';
@@ -710,7 +833,7 @@ window.MobileOps = {
       btnGrp.appendChild(bMinus); btnGrp.appendChild(bPlus);
       ctrl.appendChild(priceEl); ctrl.appendChild(btnGrp);
 
-      card.appendChild(r1); card.appendChild(nEl); card.appendChild(ctrl);
+      card.appendChild(r1); card.appendChild(locRow); card.appendChild(nEl); card.appendChild(ctrl);
       root.appendChild(card);
     });
 
@@ -867,7 +990,7 @@ window.MobileOps = {
     }
   },
 
-  // ================= 5. 模式 2：門市急調支援與跨倉調撥 =================
+  // ================= 5. 模式 2：門市急調支援與跨倉調撥（附雙據點儲位動線） =================
 
   openQuickTransferForProduct: function(prod, fromLoc, toLoc) {
     this.quickTrFrom = fromLoc || '倉庫';
@@ -890,7 +1013,7 @@ window.MobileOps = {
       const alertCard = document.createElement('div');
       alertCard.className = 'm-card urgent';
       alertCard.style.cssText = 'font-weight:700; color:#9a3412;';
-      alertCard.textContent = `🚨 門市急調通知：有 ${urgentCount} 項倉庫訂單急缺商品待門市下架！找到實品後直接點上方「📷 掃碼」刷條碼立即完成撥倉。`;
+      alertCard.textContent = `🚨 門市急調通知：有 ${urgentCount} 項倉庫訂單急缺商品待門市下架！請依卡片上的「門市儲位」取貨並點上方「📷 掃碼」立即完成撥倉。`;
       root.appendChild(alertCard);
     }
 
@@ -918,9 +1041,18 @@ window.MobileOps = {
 
     if (this.quickTrOpen) root.appendChild(this._buildQuickTransferCard());
 
+    const getSortKey = tr => {
+      const p = this.productsByNormId[this.normalizeCode(tr.productId)];
+      if (!p) return 'ZZZZ';
+      return tr.fromLocation === '門市' ? (p.stSortKey || 'ZZZZ') : (p.whSortKey || 'ZZZZ');
+    };
+
     const list = this.transfers
       .filter(t => t.status === this.transferStatusFilter)
-      .sort((a, b) => (a.type === '門市急調支援' ? 0 : 1) - (b.type === '門市急調支援' ? 0 : 1));
+      .sort((a, b) =>
+        ((a.type === '門市急調支援' ? 0 : 1) - (b.type === '門市急調支援' ? 0 : 1)) ||
+        String(getSortKey(a)).localeCompare(String(getSortKey(b)))
+      );
 
     if (list.length === 0) {
       const empty = document.createElement('div');
@@ -933,6 +1065,10 @@ window.MobileOps = {
     list.forEach(tr => {
       const isPending = tr.status === '待下架確認';
       const isUrgent = isPending && tr.type === '門市急調支援';
+      const liveProd = this.productsByNormId[this.normalizeCode(tr.productId)] || null;
+      const fromLocText = liveProd ? (tr.fromLocation === '門市' ? liveProd.stLocation : liveProd.whLocation) : '';
+      const toLocText = liveProd ? (tr.toLocation === '門市' ? liveProd.stLocation : liveProd.whLocation) : '';
+
       const card = document.createElement('div');
       card.className = 'm-card' + (isUrgent ? ' urgent' : '');
 
@@ -955,11 +1091,29 @@ window.MobileOps = {
       title.style.cssText = 'font-size:14.5px; font-weight:700; margin-bottom:4px;';
       title.textContent = `[${tr.productId}] ${tr.name}`;
 
+      // 雙據點儲位導引列：取貨儲位 ➔ 放貨儲位
+      const locRow = document.createElement('div');
+      locRow.className = 'm-loc-row';
+      const locBadges = document.createElement('div');
+      locBadges.className = 'm-loc-badges';
+      locBadges.appendChild(this.createLocBadge(fromLocText, tr.fromLocation, { large: isPending }));
+      const arrow = document.createElement('span');
+      arrow.style.cssText = 'font-weight:700; color:#64748b;';
+      arrow.textContent = '➔';
+      locBadges.appendChild(arrow);
+      locBadges.appendChild(this.createLocBadge(toLocText, tr.toLocation));
+
+      const btnLoc = document.createElement('button');
+      btnLoc.type = 'button'; btnLoc.className = 'm-btn m-btn-outline m-btn-xs';
+      btnLoc.textContent = '✏️ 儲位';
+      btnLoc.addEventListener('click', () => this.openLocationEditor(tr.productId));
+      locRow.appendChild(locBadges); locRow.appendChild(btnLoc);
+
       const meta = document.createElement('div');
       meta.style.cssText = 'font-size:12px; color:#64748b; margin-bottom:10px;';
       meta.textContent = `${tr.transferId}${tr.relatedOrderId ? ' ｜ 訂單 ' + tr.relatedOrderId : ''} ｜ ${tr.requestedBy} (${tr.requestedAt})`;
 
-      card.appendChild(head); card.appendChild(title); card.appendChild(meta);
+      card.appendChild(head); card.appendChild(title); card.appendChild(locRow); card.appendChild(meta);
 
       if (isPending) {
         const acts = document.createElement('div');
