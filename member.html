@@ -1,0 +1,300 @@
+<!-- 檔案路徑：/member.html -->
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="robots" content="noindex, nofollow">
+  <title>經銷會員專區｜is Meya</title>
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --bg: #faf8f5;
+      --surface: #ffffff;
+      --surface-soft: #f5f1eb;
+      --ink: #2c2825;
+      --muted: #78716c;
+      --border: #e7e0d6;
+      --accent: #8c735b;
+      --accent-dark: #6f5944;
+      --ok-bg: #eef7f0;
+      --ok-ink: #1e6b3a;
+      --warn-bg: #fff6eb;
+      --warn-ink: #b45309;
+      --err-bg: #fef2f2;
+      --err-ink: #b91c1c;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0; padding: 0; background: var(--bg); color: var(--ink);
+      font-family: "Noto Sans TC", -apple-system, BlinkMacSystemFont, sans-serif;
+      font-size: 14px; line-height: 1.6;
+    }
+    a { color: inherit; text-decoration: none; }
+    input, select, textarea, button { font-family: inherit; }
+
+    /* 頂部品牌列 */
+    .mp-header {
+      position: sticky; top: 0; z-index: 30;
+      background: rgba(255, 255, 255, 0.94); backdrop-filter: blur(8px);
+      border-bottom: 1px solid var(--border);
+      padding: 12px 20px; display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    }
+    .mp-brand { display: flex; align-items: baseline; gap: 10px; }
+    .mp-brand-logo { font-size: 20px; font-weight: 700; letter-spacing: 0.08em; color: var(--ink); }
+    .mp-brand-sub { font-size: 12px; color: var(--muted); letter-spacing: 0.06em; }
+    .mp-head-links { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+    /* 按鈕與表單控制項 */
+    .mp-btn {
+      display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+      padding: 9px 16px; border-radius: 8px; border: 1px solid transparent;
+      font-size: 13.5px; font-weight: 600; cursor: pointer; transition: all 0.15s ease;
+    }
+    .mp-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+    .mp-btn-primary { background: var(--ink); color: #ffffff; }
+    .mp-btn-primary:hover:not(:disabled) { background: #1c1917; }
+    .mp-btn-accent { background: var(--accent); color: #ffffff; }
+    .mp-btn-accent:hover:not(:disabled) { background: var(--accent-dark); }
+    .mp-btn-outline { background: #ffffff; color: var(--ink); border-color: var(--border); }
+    .mp-btn-outline:hover:not(:disabled) { border-color: var(--accent); color: var(--accent-dark); }
+    .mp-btn-danger { background: #ffffff; color: var(--err-ink); border-color: #fecaca; }
+    .mp-btn-danger:hover:not(:disabled) { background: var(--err-bg); }
+    .mp-btn-sm { padding: 6px 12px; font-size: 12.5px; }
+    .mp-btn-full { width: 100%; }
+
+    .mp-input, .mp-select, .mp-textarea {
+      width: 100%; padding: 10px 12px; border-radius: 8px; border: 1px solid var(--border);
+      background: #ffffff; color: var(--ink); font-size: 15px; outline: none;
+    }
+    .mp-input:focus, .mp-select:focus, .mp-textarea:focus {
+      border-color: var(--accent); box-shadow: 0 0 0 2px rgba(140, 115, 91, 0.16);
+    }
+    .mp-field { margin-bottom: 13px; }
+    .mp-label { display: block; font-size: 12.5px; font-weight: 600; color: #44403c; margin-bottom: 5px; }
+
+    /* 主容器 */
+    .mp-container { max-width: 980px; margin: 0 auto; padding: 26px 16px 64px; }
+
+    /* 提示橫幅與標籤 */
+    .mp-notice {
+      padding: 11px 14px; border-radius: 8px; background: var(--surface-soft);
+      border: 1px solid var(--border); color: #57534e; font-size: 13px; line-height: 1.6;
+      margin-bottom: 16px;
+    }
+    .mp-notice strong { color: var(--ink); }
+    .mp-msg {
+      padding: 10px 12px; border-radius: 8px; font-size: 13px; margin-bottom: 12px; display: none;
+    }
+    .mp-msg.show { display: block; }
+    .mp-msg.err { background: var(--err-bg); border: 1px solid #fecaca; color: var(--err-ink); }
+    .mp-msg.ok { background: var(--ok-bg); border: 1px solid #bbf7d0; color: var(--ok-ink); }
+
+    .mp-pill {
+      display: inline-block; padding: 2px 9px; border-radius: 999px; font-size: 11.5px; font-weight: 600;
+      background: var(--surface-soft); color: #57534e; border: 1px solid var(--border);
+    }
+    .mp-pill-ok { background: var(--ok-bg); color: var(--ok-ink); border-color: #bbf7d0; }
+    .mp-pill-warn { background: var(--warn-bg); color: var(--warn-ink); border-color: #fed7aa; }
+    .mp-pill-err { background: var(--err-bg); color: var(--err-ink); border-color: #fecaca; }
+
+    /* 未登入卡片（統編驗證 ＋ 經銷申請） */
+    .mp-auth-wrap { max-width: 480px; margin: 16px auto 0; }
+    .mp-card {
+      background: var(--surface); border: 1px solid var(--border); border-radius: 14px;
+      padding: 24px 22px; box-shadow: 0 4px 18px rgba(44, 40, 37, 0.04); margin-bottom: 16px;
+    }
+    .mp-auth-tabs {
+      display: grid; grid-template-columns: 1fr 1fr; gap: 6px; padding: 4px;
+      background: var(--surface-soft); border-radius: 10px; margin-bottom: 18px;
+    }
+    .mp-auth-tab {
+      padding: 9px 8px; border: none; border-radius: 7px; background: transparent;
+      color: var(--muted); font-size: 13.5px; font-weight: 700; cursor: pointer;
+    }
+    .mp-auth-tab.active { background: #ffffff; color: var(--ink); box-shadow: 0 1px 4px rgba(0, 0, 0, 0.08); }
+
+    /* 已登入專區 */
+    .mp-profile-bar {
+      display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px;
+      background: var(--surface); border: 1px solid var(--border); border-radius: 14px;
+      padding: 18px 20px; margin-bottom: 16px;
+    }
+    .mp-profile-title { font-size: 18px; font-weight: 700; color: var(--ink); }
+    .mp-profile-meta { font-size: 12.5px; color: var(--muted); margin-top: 3px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+
+    .mp-dash-tabs { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 16px; }
+    .mp-dash-tab {
+      padding: 9px 16px; border-radius: 999px; border: 1px solid var(--border);
+      background: #ffffff; color: #57534e; font-size: 13.5px; font-weight: 600; cursor: pointer;
+    }
+    .mp-dash-tab.active { background: var(--ink); color: #ffffff; border-color: var(--ink); }
+
+    .mp-panel { display: none; }
+    .mp-panel.active { display: block; }
+
+    /* 購物車與訂單卡片 */
+    .mp-cart-grid { display: grid; grid-template-columns: 1.45fr 1fr; gap: 16px; align-items: start; }
+    @media (max-width: 820px) { .mp-cart-grid { grid-template-columns: 1fr; } }
+
+    .mp-cart-item {
+      display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap;
+      padding: 12px 0; border-bottom: 1px solid #f0ebe3;
+    }
+    .mp-cart-item:last-child { border-bottom: none; }
+    .mp-qty-ctrl { display: inline-flex; align-items: center; gap: 6px; }
+    .mp-qty-input { width: 56px; text-align: center; padding: 5px 6px; font-size: 14px; }
+
+    .mp-order-card {
+      background: var(--surface); border: 1px solid var(--border); border-radius: 12px;
+      padding: 16px 18px; margin-bottom: 12px;
+    }
+    .mp-order-head { display: flex; justify-content: space-between; align-items: flex-start; flex-wrap: wrap; gap: 10px; }
+    .mp-order-items {
+      margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--border);
+      font-size: 13px; color: #44403c;
+    }
+    .mp-order-item-row { display: flex; justify-content: space-between; gap: 10px; padding: 3px 0; }
+    .mp-empty { text-align: center; padding: 36px 16px; color: var(--muted); font-size: 14px; }
+
+    .mp-toast {
+      position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%); z-index: 80;
+      padding: 10px 18px; border-radius: 999px; background: var(--ink); color: #ffffff;
+      font-size: 13px; font-weight: 600; box-shadow: 0 10px 24px rgba(0, 0, 0, 0.2);
+      display: none; max-width: 92vw; text-align: center;
+    }
+    .mp-toast.show { display: block; }
+  </style>
+</head>
+<body>
+
+  <header class="mp-header">
+    <div class="mp-brand">
+      <a href="./index.html" class="mp-brand-logo">is Meya</a>
+      <span class="mp-brand-sub">經銷會員專區</span>
+    </div>
+    <div class="mp-head-links">
+      <a href="./products.html" class="mp-btn mp-btn-outline mp-btn-sm">🛍️ 瀏覽商品目錄</a>
+      <a href="./index.html" class="mp-btn mp-btn-outline mp-btn-sm">← 返回首頁</a>
+      <button type="button" id="mp-btn-logout-top" class="mp-btn mp-btn-danger mp-btn-sm" style="display:none;">登出</button>
+    </div>
+  </header>
+
+  <main class="mp-container">
+
+    <!-- ==================== 未登入區：經銷統編登入 ／ 申請成為經銷會員 ==================== -->
+    <section id="mp-auth-section" class="mp-auth-wrap">
+      <div class="mp-card">
+        <div class="mp-auth-tabs" role="tablist">
+          <button type="button" id="mp-tab-btn-login" class="mp-auth-tab active" role="tab" aria-selected="true">經銷統編登入</button>
+          <button type="button" id="mp-tab-btn-apply" class="mp-auth-tab" role="tab" aria-selected="false">申請成為會員</button>
+        </div>
+
+        <div id="mp-auth-notice" class="mp-notice">
+          <strong>經銷專區說明：</strong>目前僅開放經銷會員申請，消費者歡迎至線下門市參觀選購。
+        </div>
+
+        <!-- 子分頁 1：統編對標登入 -->
+        <form id="mp-login-form">
+          <div class="mp-field">
+            <label for="mp-login-taxid" class="mp-label">公司統一編號（8 碼數字）*</label>
+            <input type="text" id="mp-login-taxid" class="mp-input" inputmode="numeric" maxlength="8" placeholder="請輸入 8 碼公司統編" autocomplete="username">
+          </div>
+
+          <div id="mp-login-phone4-wrap" class="mp-field" style="display:none;">
+            <label for="mp-login-phone4" class="mp-label">登記聯絡電話末 4 碼 *</label>
+            <input type="password" id="mp-login-phone4" class="mp-input" inputmode="numeric" maxlength="4" placeholder="請輸入登記電話後四碼">
+          </div>
+
+          <div id="mp-login-msg" class="mp-msg"></div>
+
+          <button type="submit" id="mp-btn-login-submit" class="mp-btn mp-btn-primary mp-btn-full">
+            驗證統編並解鎖經銷批價
+          </button>
+
+          <p style="font-size:12px; color:var(--muted); text-align:center; margin:14px 0 0;">
+            登入後回到首頁與商品目錄將自動顯示專屬批價與加入購物車功能。<br>
+            還不是合作經銷夥伴？
+            <button type="button" id="mp-btn-jump-apply" style="background:none; border:none; color:var(--accent-dark); font-weight:700; cursor:pointer; text-decoration:underline; padding:0;">點此申請成為經銷會員</button>
+          </p>
+        </form>
+
+        <!-- 子分頁 2：申請成為經銷會員 -->
+        <form id="mp-apply-form" style="display:none;">
+          <div class="mp-field">
+            <label for="mp-app-company" class="mp-label">公司行號／店面名稱 *</label>
+            <input type="text" id="mp-app-company" class="mp-input" maxlength="120" placeholder="例：〇〇精品服飾商行">
+          </div>
+          <div class="mp-field">
+            <label for="mp-app-taxid" class="mp-label">公司統一編號（8 碼）*</label>
+            <input type="text" id="mp-app-taxid" class="mp-input" inputmode="numeric" maxlength="8" placeholder="請輸入 8 碼統一編號">
+          </div>
+          <div class="mp-field">
+            <label for="mp-app-contact" class="mp-label">主要聯絡人姓名 *</label>
+            <input type="text" id="mp-app-contact" class="mp-input" maxlength="60" placeholder="請輸入聯絡窗口姓名">
+          </div>
+          <div class="mp-field">
+            <label for="mp-app-phone" class="mp-label">聯絡電話 *</label>
+            <input type="tel" id="mp-app-phone" class="mp-input" maxlength="15" placeholder="例：0912345678 或市話">
+          </div>
+          <div class="mp-field">
+            <label for="mp-app-address" class="mp-label">常用寄送地址（選填）</label>
+            <input type="text" id="mp-app-address" class="mp-input" maxlength="200" placeholder="宅配寄送地址">
+          </div>
+          <div class="mp-field">
+            <label for="mp-app-note" class="mp-label">合作備註（選填）</label>
+            <textarea id="mp-app-note" class="mp-textarea" rows="3" maxlength="240" placeholder="例：實體門市位置、主要選品方向或官方 LINE 名稱"></textarea>
+          </div>
+
+          <div id="mp-apply-msg" class="mp-msg"></div>
+
+          <button type="submit" id="mp-btn-apply-submit" class="mp-btn mp-btn-accent mp-btn-full">
+            送出經銷會員申請
+          </button>
+        </form>
+      </div>
+    </section>
+
+    <!-- ==================== 已登入區：經銷會員儀表板 ==================== -->
+    <section id="mp-dashboard-section" style="display:none;">
+      <div class="mp-profile-bar">
+        <div>
+          <div id="mp-profile-name" class="mp-profile-title">經銷會員載入中...</div>
+          <div id="mp-profile-meta" class="mp-profile-meta"></div>
+        </div>
+        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          <a href="./products.html" class="mp-btn mp-btn-accent mp-btn-sm">🛍️ 前往商品目錄選購（已解鎖批價）</a>
+          <button type="button" id="mp-btn-refresh" class="mp-btn mp-btn-outline mp-btn-sm">🔄 重新整理</button>
+        </div>
+      </div>
+
+      <div class="mp-dash-tabs" role="tablist">
+        <button type="button" class="mp-dash-tab active" data-panel="cart" id="mp-dtab-cart">🛒 經銷購物車 (0)</button>
+        <button type="button" class="mp-dash-tab" data-panel="orders" id="mp-dtab-orders">📦 我的訂單進度 (0)</button>
+        <button type="button" class="mp-dash-tab" data-panel="history" id="mp-dtab-history">📜 歷史成交與一鍵復購 (0)</button>
+      </div>
+
+      <!-- 面板 1：經銷購物車與送單 -->
+      <div id="mp-panel-cart" class="mp-panel active">
+        <div id="mp-cart-root"></div>
+      </div>
+
+      <!-- 面板 2：我的訂單進度與匯款後五碼回報 -->
+      <div id="mp-panel-orders" class="mp-panel">
+        <div id="mp-orders-root"></div>
+      </div>
+
+      <!-- 面板 3：歷史成交紀錄與一鍵復購 -->
+      <div id="mp-panel-history" class="mp-panel">
+        <div id="mp-history-root"></div>
+      </div>
+    </section>
+
+  </main>
+
+  <div id="mp-toast" class="mp-toast" role="status" aria-live="polite"></div>
+
+  <script src="./js/config.js?v=20261209a"></script>
+  <script src="./js/member/portal.js?v=20261209a"></script>
+</body>
+</html>
