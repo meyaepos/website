@@ -1,11 +1,11 @@
 /**
  * 檔案路徑：/js/admin/inventory/admin-inventory.js
- * 模組：雙據點多維庫存總覽（🟦 倉庫 ／ 🟩 門市 色塊隔離 ＋ 🏷️ 特價品標記 ＋ 不可竄改異動流水帳）
+ * 模組：雙據點多維庫存總覽（🟦 倉庫 ／ 🟩 門市 色塊隔離 ＋ 四層次儲位 道－架－層－格 ＋ 🏷️ 特價品標記 ＋ 不可竄改異動流水帳）
  *
  * 內建第一階段基礎資安防護：
  * 1. 全檔採用純 DOM (createElement + textContent) 安全渲染，零未消毒 innerHTML 防 XSS
- * 2. 所有讀寫請求一律走 AdminCore.apiPost（POST JSON Body 驗證 Session），前端零硬編碼機密或試算表 ID
- * 3. 匯出補貨 CSV 強制防試算表公式注入消毒 (=、+、-、@ 與控制字元)，登出時清空記憶體進價與批價
+ * 2. 所有庫存與儲位讀寫請求一律走 AdminCore.apiPost（POST JSON Body 驗證 inventory 權限），前端零硬編碼機密或試算表 ID
+ * 3. 匯出補貨 CSV 強制防試算表公式注入消毒 (=、+、-、@ 與控制字元)，登出時清空記憶體進價、批價與儲位資料
  */
 window.AdminInventory = {
   PAGE_SIZE: 50,
@@ -19,10 +19,14 @@ window.AdminInventory = {
   recentLedger: [],
   recentPurchases: [],
   recentStocktakes: [],
+  locationAisles: { wh: [], st: [] },
+  locationSummary: null,
 
   stockSubTab: 'overview',
   stockPage: 1,
   stockFilter: 'ALL',
+  stockAisleFilter: 'ALL',
+  stockSortMode: 'ALERT_FIRST', // 'ALERT_FIRST' | 'WH_ROUTE' | 'ST_ROUTE'
   stockSearch: '',
   ledgerTypeFilter: 'ALL',
   ledgerLocFilter: 'ALL',
@@ -64,8 +68,11 @@ window.AdminInventory = {
     this.recentLedger = [];
     this.recentPurchases = [];
     this.recentStocktakes = [];
+    this.locationAisles = { wh: [], st: [] };
+    this.locationSummary = null;
     this.editingItem = null;
     this.closeSettingsModal();
+    this._syncAisleFilterOptions();
     this._renderStockOverviewTable();
     this._renderLedgerTable();
     if (window.AdminInventoryOps && typeof AdminInventoryOps.resetDrafts === 'function') {
@@ -86,7 +93,7 @@ window.AdminInventory = {
     }
   },
 
-  // ================= 0. 共用工具：掃碼解譯、安全消毒與雙據點色塊樣式 =================
+  // ================= 0. 共用工具：掃碼解譯、儲位輔助、安全消毒與樣式 =================
 
   _normalizeCode: function(raw) {
     if (window.ScannerEngine && typeof ScannerEngine.normalizeCode === 'function') {
@@ -109,6 +116,114 @@ window.AdminInventory = {
     return '"' + s.replace(/"/g, '""') + '"';
   },
 
+  _extractAisleLabel: function(locText) {
+    if (window.MeyaLocationWidget && typeof MeyaLocationWidget.extractAisle === 'function') {
+      return MeyaLocationWidget.extractAisle(locText);
+    }
+    const m = String(locText || '').toUpperCase().match(/([A-Z0-9]+)\s*道/);
+    return m ? (m[1] + '道') : '';
+  },
+
+  _buildLocSortKey: function(locText) {
+    if (window.MeyaLocationWidget && typeof MeyaLocationWidget.buildSortKey === 'function') {
+      return MeyaLocationWidget.buildSortKey(locText);
+    }
+    return String(locText || '').trim() || 'ZZZZ-ZZZZ-ZZZZ-ZZZZ';
+  },
+
+  createLocBadge: function(locText, siteType, options) {
+    if (window.MeyaLocationWidget && typeof MeyaLocationWidget.createBadge === 'function') {
+      return MeyaLocationWidget.createBadge(locText, siteType, options);
+    }
+    const isStore = siteType === '門市' || siteType === 'st';
+    const span = document.createElement('span');
+    span.className = 'pill ' + (locText ? (isStore ? 'inv-loc-pill-st' : 'inv-loc-pill-wh') : 'pill-off');
+    span.textContent = `📍 ${locText || '未設儲位'}`;
+    return span;
+  },
+
+  /**
+   * 電腦後台共用：單筆快速設定／修改雙據點四層儲位（寫入主檔＋儲位異動紀錄並同步畫面）
+   */
+  openLocationEditor: function(itemOrId, onUpdated) {
+    const item = typeof itemOrId === 'string' ? this.findItemByQuery(itemOrId) : itemOrId;
+    if (!item) {
+      alert('找不到該商品主檔資料');
+      return;
+    }
+    if (!window.MeyaLocationWidget || typeof MeyaLocationWidget.openQuickEditModal !== 'function') {
+      alert('四層儲位元件尚未載入，請確認 Meya-hq-8k4x.html 已掛載 location-widget.js 並強制重新整理。');
+      return;
+    }
+
+    MeyaLocationWidget.openQuickEditModal({
+      product: item,
+      onSave: async payload => {
+        const json = await AdminCore.apiPost('updateProductLocations', {
+          productId: payload.productId,
+          whLocation: payload.whLocation,
+          stLocation: payload.stLocation,
+          note: payload.note || '後台進銷存更新儲位'
+        });
+        if (json.status !== 'success') {
+          if (AdminCore.handleAuthFailure(json.message)) return;
+          throw new Error(json.message || '更新儲位失敗');
+        }
+        const upd = json.data || {};
+        const whLoc = upd.whLocation !== undefined ? upd.whLocation : payload.whLocation;
+        const stLoc = upd.stLocation !== undefined ? upd.stLocation : payload.stLocation;
+        const whKey = upd.whSortKey || this._buildLocSortKey(whLoc);
+        const stKey = upd.stSortKey || this._buildLocSortKey(stLoc);
+
+        const targetNorm = this._normalizeCode(item.id);
+        this.items.forEach(row => {
+          if (row.normId === targetNorm) {
+            row.whLocation = whLoc;
+            row.stLocation = stLoc;
+            row.whSortKey = whKey;
+            row.stSortKey = stKey;
+          }
+        });
+
+        this._rebuildLocationStatsFromItems();
+        this._syncAisleFilterOptions();
+        this._renderStockKpis();
+        this._renderStockOverviewTable();
+        if (window.AdminInventoryOps && typeof AdminInventoryOps.renderAll === 'function') {
+          AdminInventoryOps.renderAll();
+        }
+        if (typeof onUpdated === 'function') onUpdated({ whLocation: whLoc, stLocation: stLoc });
+      }
+    });
+  },
+
+  _rebuildLocationStatsFromItems: function() {
+    const whSet = {};
+    const stSet = {};
+    let whCount = 0;
+    let stCount = 0;
+    this.items.forEach(it => {
+      if (it.whLocation) {
+        whCount++;
+        const a = this._extractAisleLabel(it.whLocation);
+        if (a) whSet[a] = true;
+      }
+      if (it.stLocation) {
+        stCount++;
+        const a = this._extractAisleLabel(it.stLocation);
+        if (a) stSet[a] = true;
+      }
+    });
+    this.locationAisles = { wh: Object.keys(whSet).sort(), st: Object.keys(stSet).sort() };
+    this.locationSummary = {
+      totalSkus: this.items.length,
+      whSetCount: whCount,
+      whUnsetCount: Math.max(0, this.items.length - whCount),
+      stSetCount: stCount,
+      stUnsetCount: Math.max(0, this.items.length - stCount)
+    };
+  },
+
   findItemByQuery: function(rawQuery) {
     const norm = this._normalizeCode(rawQuery);
     if (!norm) return null;
@@ -128,8 +243,9 @@ window.AdminInventory = {
       const normLow = String(it.normId || '').toLowerCase();
       const nameLow = String(it.name || '').toLowerCase();
       const supLow = String(it.supplier || '').toLowerCase();
+      const locLow = `${it.whLocation || ''} ${it.stLocation || ''}`.toLowerCase();
       if (qNorm && normLow === qNorm) exact.push(it);
-      else if (idLow.includes(q) || (qNorm && normLow.includes(qNorm)) || nameLow.includes(q) || supLow.includes(q)) partial.push(it);
+      else if (idLow.includes(q) || (qNorm && normLow.includes(qNorm)) || nameLow.includes(q) || supLow.includes(q) || locLow.includes(q)) partial.push(it);
       if (exact.length + partial.length >= maxLen * 2) break;
     }
     return exact.concat(partial).slice(0, maxLen);
@@ -189,9 +305,12 @@ window.AdminInventory = {
       .inv-kpi-label { font-size:12px; color:#475569; margin-bottom:4px; font-weight:600; }
       .inv-kpi-val { font-size:20px; font-weight:700; color:#0f172a; }
       .inv-kpi-sub { font-size:11.5px; color:#64748b; margin-top:2px; }
+      .inv-loc-stack { display:flex; flex-direction:column; gap:4px; align-items:flex-start; }
       .inv-loc-block { display:inline-flex; flex-direction:column; gap:2px; padding:5px 8px; border-radius:6px; font-size:11.5px; min-width:118px; line-height:1.4; }
       .inv-loc-wh { background:#eff6ff; border:1px solid #bfdbfe; color:#1e3a8a; }
       .inv-loc-st { background:#f0fdf4; border:1px solid #bbf7d0; color:#166534; }
+      .inv-loc-click { cursor:pointer; background:transparent; border:none; padding:0; text-align:left; }
+      .inv-loc-click:hover { opacity:0.84; }
       .inv-loc-pill-wh { background:#dbeafe; color:#1d4ed8; border:1px solid #93c5fd; }
       .inv-loc-pill-st { background:#dcfce7; color:#15803d; border:1px solid #86efac; }
       .inv-special-pill { background:#fff7ed; color:#c2410c; border:1px solid #fdba74; margin-left:4px; }
@@ -214,7 +333,7 @@ window.AdminInventory = {
     document.head.appendChild(style);
   },
 
-  // ================= 1. 載入雙據點進銷存總覽 =================
+  // ================= 1. 並行載入雙據點進銷存與四層儲位總覽 =================
 
   loadOverview: async function() {
     if (this.isLoading) return;
@@ -222,20 +341,39 @@ window.AdminInventory = {
     this._setReloadBtnBusy(true);
 
     try {
-      const json = await AdminCore.apiPost('getInventoryOverview', { ledgerLimit: 120 });
+      const [json, locJson] = await Promise.all([
+        AdminCore.apiPost('getInventoryOverview', { ledgerLimit: 120 }),
+        AdminCore.apiPost('getLocationMap', {}).catch(() => null)
+      ]);
       if (json.status !== 'success') {
         if (AdminCore.handleAuthFailure(json.message)) return;
         throw new Error(json.message || '讀取進銷存資料失敗');
       }
 
       const d = json.data || {};
+      const locData = (locJson && locJson.status === 'success' && locJson.data) ? locJson.data : null;
+      const locByNorm = (locData && locData.byNormId) ? locData.byNormId : {};
+
       this.kpis = d.kpis || null;
-      this.items = Array.isArray(d.items) ? d.items : [];
+      this.items = (Array.isArray(d.items) ? d.items : []).map(it => {
+        const loc = locByNorm[it.normId] || {};
+        const whLoc = loc.whLocation || '';
+        const stLoc = loc.stLocation || '';
+        return {
+          ...it,
+          whLocation: whLoc,
+          stLocation: stLoc,
+          whSortKey: loc.whSortKey || this._buildLocSortKey(whLoc),
+          stSortKey: loc.stSortKey || this._buildLocSortKey(stLoc)
+        };
+      });
       this.recentLedger = Array.isArray(d.recentLedger) ? d.recentLedger : [];
       this.recentPurchases = Array.isArray(d.recentPurchases) ? d.recentPurchases : [];
       this.recentStocktakes = Array.isArray(d.recentStocktakes) ? d.recentStocktakes : [];
+      this._rebuildLocationStatsFromItems();
       this.loaded = true;
 
+      this._syncAisleFilterOptions();
       this._renderStockKpis();
       this._renderStockOverviewTable();
       this._renderLedgerTable();
@@ -260,17 +398,19 @@ window.AdminInventory = {
   },
 
   runInitSchema: async function() {
-    if (!confirm('確定要檢查並非破壞性補齊「商品主檔」🟦 倉庫／🟩 門市雙據點與特價品欄位嗎？\n（既有庫存會安全繼承至倉庫端，絕不清除）')) return;
+    if (!confirm('確定要檢查並非破壞性補齊「商品主檔」雙據點庫存、特價品與四層儲位（倉庫儲位／門市儲位）欄位嗎？\n（既有庫存與儲位資料絕不清除）')) return;
     const btn = document.getElementById('btn-inv-init-schema');
     if (btn) { btn.disabled = true; btn.textContent = '⏳ 檢查補欄中...'; }
     try {
-      const json = await AdminCore.apiPost('initInventorySchema', {});
-      if (json.status !== 'success') {
-        if (AdminCore.handleAuthFailure(json.message)) return;
-        throw new Error(json.message);
+      const invRes = await AdminCore.apiPost('initInventorySchema', {});
+      if (invRes.status !== 'success') {
+        if (AdminCore.handleAuthFailure(invRes.message)) return;
+        throw new Error(invRes.message);
       }
-      const d = json.data || {};
-      alert(`✅ 雙據點進銷存欄位檢查完成！\n• 掃描主檔分頁：${d.masterSheetsScanned || 1} 張\n• 轉換列數：${d.migratedRowsCount || 0} 筆`);
+      const locRes = await AdminCore.apiPost('initLocationSchema', {}).catch(() => null);
+      const d = invRes.data || {};
+      const locNote = (locRes && locRes.status === 'success') ? '已確認（倉庫儲位／門市儲位＋儲位異動紀錄）' : '尚未於 GAS 部署 LocationEngine.gs';
+      alert(`✅ 雙據點進銷存與儲位欄位檢查完成！\n• 掃描主檔分頁：${d.masterSheetsScanned || 1} 張\n• 儲位架構：${locNote}`);
       await this.loadOverview();
     } catch (err) {
       alert('❌ 初始化失敗：' + err.message);
@@ -279,7 +419,7 @@ window.AdminInventory = {
     }
   },
 
-  // ================= 2. 雙據點庫存總覽與流水帳骨架 (`tab-inv-stock`) =================
+  // ================= 2. 雙據點庫存與儲位總覽骨架 (`tab-inv-stock`) =================
 
   _renderStockRootScaffold: function() {
     const root = document.getElementById('inv-stock-root');
@@ -290,10 +430,10 @@ window.AdminInventory = {
     head.className = 'card-head';
     const titleWrap = document.createElement('div');
     const h3 = document.createElement('h3');
-    h3.textContent = '雙據點庫存總覽（🟦 倉庫 ／ 🟩 門市）與不可竄改流水帳';
+    h3.textContent = '雙據點庫存與四層儲位總覽（🟦 倉庫 ／ 🟩 門市）';
     const desc = document.createElement('p');
     desc.className = 'card-desc';
-    desc.textContent = '倉庫與門市獨立核算「實體 − 預扣 ＝ 可用」，杜絕跨據點誤賣；同步管理安全警戒與特價品標記。';
+    desc.textContent = '倉庫與門市獨立核算「實體 − 預扣 ＝ 可用」，並以「道－架－層－格」管理雙據點儲位，點擊任一儲位標籤即可快速修改。';
     titleWrap.appendChild(h3);
     titleWrap.appendChild(desc);
 
@@ -304,7 +444,7 @@ window.AdminInventory = {
     const btnExportLow = document.createElement('button');
     btnExportLow.type = 'button';
     btnExportLow.className = 'btn btn-info';
-    btnExportLow.textContent = '⬇️ 匯出低庫存補貨表';
+    btnExportLow.textContent = '⬇️ 匯出補貨與儲位表';
     btnExportLow.addEventListener('click', () => this.exportLowStockCsv());
 
     const btnInit = document.createElement('button');
@@ -340,7 +480,7 @@ window.AdminInventory = {
     btnSubOverview.type = 'button';
     btnSubOverview.id = 'btn-inv-sub-overview';
     btnSubOverview.className = 'inv-subtab-btn active';
-    btnSubOverview.textContent = '📦 雙據點庫存與批價總表';
+    btnSubOverview.textContent = '📦 雙據點庫存、儲位與批價總表';
     btnSubOverview.addEventListener('click', () => this._switchStockSubTab('overview'));
 
     const btnSubLedger = document.createElement('button');
@@ -367,7 +507,7 @@ window.AdminInventory = {
     searchInp.id = 'inv-stock-search';
     searchInp.className = 'input-ctrl';
     searchInp.style.minWidth = '230px';
-    searchInp.placeholder = '刷入 QR 或輸入商品編號、品名、供應商...';
+    searchInp.placeholder = '刷入 QR 或輸入編號、品名、供應商、儲位...';
     this.bindHybridScanInput(
       searchInp,
       code => { searchInp.value = code; this.stockSearch = code; this.stockPage = 1; this._renderStockOverviewTable(); },
@@ -397,6 +537,35 @@ window.AdminInventory = {
       this._renderStockOverviewTable();
     });
 
+    const aisleSel = document.createElement('select');
+    aisleSel.id = 'inv-stock-aisle-filter';
+    aisleSel.className = 'input-ctrl';
+    aisleSel.title = '依四層儲位走道或未設儲位篩選';
+    aisleSel.addEventListener('change', () => {
+      this.stockAisleFilter = aisleSel.value;
+      this.stockPage = 1;
+      this._renderStockOverviewTable();
+    });
+
+    const sortSel = document.createElement('select');
+    sortSel.id = 'inv-stock-sort';
+    sortSel.className = 'input-ctrl';
+    [
+      { v: 'ALERT_FIRST', l: '排序：預警優先' },
+      { v: 'WH_ROUTE', l: '🧭 依倉庫儲位動線 (道➔架➔層➔格)' },
+      { v: 'ST_ROUTE', l: '🧭 依門市儲位動線 (道➔架➔層➔格)' }
+    ].forEach(o => {
+      const opt = document.createElement('option');
+      opt.value = o.v;
+      opt.textContent = o.l;
+      sortSel.appendChild(opt);
+    });
+    sortSel.addEventListener('change', () => {
+      this.stockSortMode = sortSel.value;
+      this.stockPage = 1;
+      this._renderStockOverviewTable();
+    });
+
     const summaryPill = document.createElement('span');
     summaryPill.id = 'inv-stock-count-pill';
     summaryPill.className = 'pill pill-off';
@@ -404,6 +573,8 @@ window.AdminInventory = {
 
     filterBar.appendChild(searchInp);
     filterBar.appendChild(filterSel);
+    filterBar.appendChild(aisleSel);
+    filterBar.appendChild(sortSel);
     filterBar.appendChild(summaryPill);
     panelOverview.appendChild(filterBar);
 
@@ -412,7 +583,7 @@ window.AdminInventory = {
     const tbl = document.createElement('table');
     const thead = document.createElement('thead');
     const headTr = document.createElement('tr');
-    ['商品編號 / 標籤', '商品名稱 / 供應商', '🟦 倉庫庫存', '🟩 門市庫存', '全館可用 (安全線)', '定價 / 進價 / 批價', '操作'].forEach(txt => {
+    ['商品編號 / 標籤', '商品名稱 / 供應商', '🟦 倉庫庫存 / 儲位', '🟩 門市庫存 / 儲位', '全館可用 (安全線)', '定價 / 進價 / 批價', '操作'].forEach(txt => {
       const th = document.createElement('th');
       th.textContent = txt;
       headTr.appendChild(th);
@@ -468,8 +639,8 @@ window.AdminInventory = {
     lTypeSel.className = 'input-ctrl';
     [
       'ALL', '進貨入庫', '訂單預扣', '警戒部分預扣', '門市急調支援鎖定', '調撥鎖定',
-      '跨倉調出', '跨倉調入', '門市支援撥出', '門市支援入倉鎖定', '取消調撥釋放',
-      '釋放預扣', '訂單轉銷出貨', '現場散客銷售', '倉庫直銷出貨', '盤盈調整', '盤虧調整', '盤點確認', '作廢回補'
+      '跨倉調出', '跨倉調入', '門市支援撥出', '門市支援入倉鎖定', '自取調出門市', '自取入店鎖定',
+      '取消調撥釋放', '釋放預扣', '訂單轉銷出貨', '現場散客銷售', '倉庫直銷出貨', '盤盈調整', '盤虧調整', '盤點確認', '作廢回補'
     ].forEach(t => {
       const opt = document.createElement('option');
       opt.value = t;
@@ -509,6 +680,32 @@ window.AdminInventory = {
     lWrap.appendChild(lTbl);
     panelLedger.appendChild(lWrap);
     root.appendChild(panelLedger);
+
+    this._syncAisleFilterOptions();
+  },
+
+  _syncAisleFilterOptions: function() {
+    const sel = document.getElementById('inv-stock-aisle-filter');
+    if (!sel) return;
+    const prev = this.stockAisleFilter || 'ALL';
+    sel.textContent = '';
+
+    const addOpt = (val, label) => {
+      const opt = document.createElement('option');
+      opt.value = val;
+      opt.textContent = label;
+      if (val === prev) opt.selected = true;
+      sel.appendChild(opt);
+    };
+
+    addOpt('ALL', '📍 全部儲位與走道');
+    addOpt('UNSET_WH_STOCK', '⚠️ 倉庫有貨・未設倉庫儲位');
+    addOpt('UNSET_ST_STOCK', '⚠️ 門市有貨・未設門市儲位');
+    addOpt('UNSET_WH_ALL', '⬜ 全部未設倉庫儲位');
+    addOpt('UNSET_ST_ALL', '⬜ 全部未設門市儲位');
+
+    (this.locationAisles.wh || []).forEach(a => addOpt('WH:' + a, `🟦 倉庫走道：${a}`));
+    (this.locationAisles.st || []).forEach(a => addOpt('ST:' + a, `🟩 門市分區：${a}`));
   },
 
   _switchStockSubTab: function(tab) {
@@ -534,30 +731,37 @@ window.AdminInventory = {
       stPhysical: 0, stReserved: 0, stAvailable: 0,
       totalReserved: 0, specialPriceCount: 0, lowStockCount: 0, outOfStockCount: 0
     };
+    const locSum = this.locationSummary || { whSetCount: 0, stSetCount: 0 };
+    const whStockUnset = this.items.filter(it => (it.whPhysical ?? it.physical ?? 0) > 0 && !it.whLocation).length;
 
-    const makeCard = (label, valText, subText, filterTarget, extraClass) => {
+    const makeCard = (label, valText, subText, onClick, extraClass) => {
       const box = document.createElement('div');
       box.className = 'inv-kpi-box' + (extraClass ? ' ' + extraClass : '');
       const lEl = document.createElement('div'); lEl.className = 'inv-kpi-label'; lEl.textContent = label;
       const vEl = document.createElement('div'); vEl.className = 'inv-kpi-val'; vEl.textContent = valText;
       const sEl = document.createElement('div'); sEl.className = 'inv-kpi-sub'; sEl.textContent = subText;
       box.appendChild(lEl); box.appendChild(vEl); box.appendChild(sEl);
-      box.addEventListener('click', () => {
-        this._switchStockSubTab('overview');
-        this.stockFilter = filterTarget;
-        this.stockPage = 1;
-        const sel = document.getElementById('inv-stock-filter');
-        if (sel) sel.value = filterTarget;
-        this._renderStockOverviewTable();
-      });
+      if (typeof onClick === 'function') box.addEventListener('click', onClick);
       return box;
     };
 
+    const jumpFilter = (filterVal, aisleVal) => {
+      this._switchStockSubTab('overview');
+      this.stockFilter = filterVal || 'ALL';
+      this.stockAisleFilter = aisleVal || 'ALL';
+      this.stockPage = 1;
+      const fSel = document.getElementById('inv-stock-filter');
+      const aSel = document.getElementById('inv-stock-aisle-filter');
+      if (fSel) fSel.value = this.stockFilter;
+      if (aSel) aSel.value = this.stockAisleFilter;
+      this._renderStockOverviewTable();
+    };
+
     const alertTotal = (k.lowStockCount || 0) + (k.outOfStockCount || 0);
-    row.appendChild(makeCard('🟦 倉庫可用庫存', `${Number(k.whAvailable || 0).toLocaleString()} 件`, `實體 ${k.whPhysical || 0} ｜ 預扣 ${k.whReserved || 0}`, 'WH_HAS', 'wh-card'));
-    row.appendChild(makeCard('🟩 門市可用庫存', `${Number(k.stAvailable || 0).toLocaleString()} 件`, `實體 ${k.stPhysical || 0} ｜ 預扣 ${k.stReserved || 0}`, 'ST_HAS', 'st-card'));
-    row.appendChild(makeCard('🔒 全館預扣 / 🏷️ 特價品', `${k.totalReserved || 0} 件 / ${k.specialPriceCount || 0} 款`, `全館共 ${k.totalSkus || 0} 個商品 SKU`, 'SPECIAL', ''));
-    row.appendChild(makeCard('⚠️ 補貨與缺貨預警', `${alertTotal} 項`, `低庫存 ${k.lowStockCount || 0} ｜ 缺貨 ${k.outOfStockCount || 0}`, 'ALERT', alertTotal > 0 ? 'alert-card' : ''));
+    row.appendChild(makeCard('🟦 倉庫可用庫存', `${Number(k.whAvailable || 0).toLocaleString()} 件`, `實體 ${k.whPhysical || 0} ｜ 已設儲位 ${locSum.whSetCount} 款`, () => jumpFilter('WH_HAS', 'ALL'), 'wh-card'));
+    row.appendChild(makeCard('🟩 門市可用庫存', `${Number(k.stAvailable || 0).toLocaleString()} 件`, `實體 ${k.stPhysical || 0} ｜ 已設儲位 ${locSum.stSetCount} 款`, () => jumpFilter('ST_HAS', 'ALL'), 'st-card'));
+    row.appendChild(makeCard('📍 倉庫現貨未設儲位', `${whStockUnset} 款`, whStockUnset > 0 ? '點擊立即篩選並補齊儲位' : '全部現貨皆已設四層儲位', () => jumpFilter('ALL', 'UNSET_WH_STOCK'), whStockUnset > 0 ? 'alert-card' : ''));
+    row.appendChild(makeCard('⚠️ 補貨與缺貨預警', `${alertTotal} 項`, `低庫存 ${k.lowStockCount || 0} ｜ 缺貨 ${k.outOfStockCount || 0} ｜ 特價 ${k.specialPriceCount || 0}`, () => jumpFilter('ALERT', 'ALL'), alertTotal > 0 ? 'alert-card' : ''));
   },
 
   _renderStockTableError: function(msg) {
@@ -570,7 +774,15 @@ window.AdminInventory = {
     tr.appendChild(td); tbody.appendChild(tr);
   },
 
-  _buildLocBlock: function(isStore, phys, resv, avail) {
+  _buildLocStockCell: function(item, isStore) {
+    const wrap = document.createElement('div');
+    wrap.className = 'inv-loc-stack';
+
+    const phys = isStore ? (item.stPhysical ?? 0) : (item.whPhysical ?? item.physical ?? 0);
+    const resv = isStore ? (item.stReserved ?? 0) : (item.whReserved ?? item.reserved ?? 0);
+    const avail = isStore ? (item.stAvailable ?? 0) : (item.whAvailable ?? item.available ?? 0);
+    const locStr = isStore ? item.stLocation : item.whLocation;
+
     const box = document.createElement('div');
     box.className = 'inv-loc-block ' + (isStore ? 'inv-loc-st' : 'inv-loc-wh');
     const line1 = document.createElement('div');
@@ -583,7 +795,20 @@ window.AdminInventory = {
     line2.textContent = `實 ${phys} / 扣 ${resv}`;
     box.appendChild(line1);
     box.appendChild(line2);
-    return box;
+    wrap.appendChild(box);
+
+    const locBtn = document.createElement('button');
+    locBtn.type = 'button';
+    locBtn.className = 'inv-loc-click';
+    locBtn.title = `點擊設定或修改${isStore ? '門市' : '倉庫'}四層儲位`;
+    locBtn.appendChild(this.createLocBadge(locStr, isStore ? '門市' : '倉庫', {
+      noPrefix: true,
+      emptyText: '📍 未設儲位（點此設定）'
+    }));
+    locBtn.addEventListener('click', () => this.openLocationEditor(item));
+    wrap.appendChild(locBtn);
+
+    return wrap;
   },
 
   _renderStockOverviewTable: function() {
@@ -594,6 +819,7 @@ window.AdminInventory = {
     const kw = String(this.stockSearch || '').trim().toLowerCase();
     const kwNorm = this._normalizeCode(this.stockSearch).toLowerCase();
     const f = this.stockFilter;
+    const af = this.stockAisleFilter || 'ALL';
 
     const filtered = this.items.filter(it => {
       if (f === 'ALERT' && it.stockAlert === 'OK') return false;
@@ -602,18 +828,34 @@ window.AdminInventory = {
       if (f === 'ST_HAS' && (it.stAvailable || 0) <= 0) return false;
       if (f === 'RESERVED' && (it.reserved || 0) <= 0) return false;
       if (f === 'SPECIAL' && !it.isSpecialPrice) return false;
+
+      if (af === 'UNSET_WH_STOCK' && !((it.whPhysical ?? it.physical ?? 0) > 0 && !it.whLocation)) return false;
+      if (af === 'UNSET_ST_STOCK' && !((it.stPhysical ?? 0) > 0 && !it.stLocation)) return false;
+      if (af === 'UNSET_WH_ALL' && Boolean(it.whLocation)) return false;
+      if (af === 'UNSET_ST_ALL' && Boolean(it.stLocation)) return false;
+      if (af.startsWith('WH:') && this._extractAisleLabel(it.whLocation) !== af.slice(3)) return false;
+      if (af.startsWith('ST:') && this._extractAisleLabel(it.stLocation) !== af.slice(3)) return false;
+
       if (kw) {
         const hit = String(it.id || '').toLowerCase().includes(kw) ||
           (kwNorm && String(it.normId || '').toLowerCase().includes(kwNorm)) ||
           String(it.name || '').toLowerCase().includes(kw) ||
-          String(it.supplier || '').toLowerCase().includes(kw);
+          String(it.supplier || '').toLowerCase().includes(kw) ||
+          String(it.whLocation || '').toLowerCase().includes(kw) ||
+          String(it.stLocation || '').toLowerCase().includes(kw);
         if (!hit) return false;
       }
       return true;
     });
 
-    const alertRank = it => it.stockAlert === 'OVER_RESERVED' ? 0 : (it.stockAlert === 'OUT' ? 1 : (it.stockAlert === 'LOW' ? 2 : (it.reserved > 0 ? 3 : 4)));
-    filtered.sort((a, b) => (alertRank(a) - alertRank(b)) || String(a.id).localeCompare(String(b.id)));
+    if (this.stockSortMode === 'WH_ROUTE') {
+      filtered.sort((a, b) => String(a.whSortKey || 'ZZZZ').localeCompare(String(b.whSortKey || 'ZZZZ')) || String(a.id).localeCompare(String(b.id)));
+    } else if (this.stockSortMode === 'ST_ROUTE') {
+      filtered.sort((a, b) => String(a.stSortKey || 'ZZZZ').localeCompare(String(b.stSortKey || 'ZZZZ')) || String(a.id).localeCompare(String(b.id)));
+    } else {
+      const alertRank = it => it.stockAlert === 'OVER_RESERVED' ? 0 : (it.stockAlert === 'OUT' ? 1 : (it.stockAlert === 'LOW' ? 2 : (it.reserved > 0 ? 3 : 4)));
+      filtered.sort((a, b) => (alertRank(a) - alertRank(b)) || String(a.id).localeCompare(String(b.id)));
+    }
 
     const total = filtered.length;
     const totalPages = Math.max(1, Math.ceil(total / this.PAGE_SIZE));
@@ -627,7 +869,7 @@ window.AdminInventory = {
       const tr = document.createElement('tr');
       const td = document.createElement('td');
       td.colSpan = 7; td.className = 'empty-cell';
-      td.textContent = this.loaded ? '沒有符合篩選條件的商品' : '正在載入雙據點庫存資料...';
+      td.textContent = this.loaded ? '沒有符合篩選條件的商品' : '正在載入雙據點庫存與儲位資料...';
       tr.appendChild(td); tbody.appendChild(tr);
       this._renderStockPagination(0, 1);
       return;
@@ -668,10 +910,10 @@ window.AdminInventory = {
       }
 
       const tdWh = document.createElement('td');
-      tdWh.appendChild(this._buildLocBlock(false, it.whPhysical ?? it.physical, it.whReserved ?? it.reserved, it.whAvailable ?? it.available));
+      tdWh.appendChild(this._buildLocStockCell(it, false));
 
       const tdSt = document.createElement('td');
-      tdSt.appendChild(this._buildLocBlock(true, it.stPhysical ?? 0, it.stReserved ?? 0, it.stAvailable ?? 0));
+      tdSt.appendChild(this._buildLocStockCell(it, true));
 
       const tdAvail = document.createElement('td');
       const availStrong = document.createElement('strong');
@@ -693,8 +935,13 @@ window.AdminInventory = {
       const tdAct = document.createElement('td');
       tdAct.style.whiteSpace = 'nowrap';
 
+      const btnLoc = document.createElement('button');
+      btnLoc.type = 'button'; btnLoc.className = 'btn btn-primary btn-xs'; btnLoc.textContent = '📍 儲位';
+      btnLoc.style.marginRight = '4px';
+      btnLoc.addEventListener('click', () => this.openLocationEditor(it));
+
       const btnEdit = document.createElement('button');
-      btnEdit.type = 'button'; btnEdit.className = 'btn btn-outline btn-xs'; btnEdit.textContent = '⚙️ 參數/特價';
+      btnEdit.type = 'button'; btnEdit.className = 'btn btn-outline btn-xs'; btnEdit.textContent = '⚙️ 參數';
       btnEdit.style.marginRight = '4px';
       btnEdit.addEventListener('click', () => this.openSettingsModal(it));
 
@@ -730,7 +977,7 @@ window.AdminInventory = {
         this.queryStockLedgerFromServer();
       });
 
-      tdAct.appendChild(btnEdit); tdAct.appendChild(btnTrans); tdAct.appendChild(btnIn); tdAct.appendChild(btnLog);
+      tdAct.appendChild(btnLoc); tdAct.appendChild(btnEdit); tdAct.appendChild(btnTrans); tdAct.appendChild(btnIn); tdAct.appendChild(btnLog);
 
       tr.appendChild(tdId); tr.appendChild(tdName); tr.appendChild(tdWh); tr.appendChild(tdSt);
       tr.appendChild(tdAvail); tr.appendChild(tdPrice); tr.appendChild(tdAct);
@@ -766,17 +1013,20 @@ window.AdminInventory = {
   },
 
   exportLowStockCsv: function() {
-    const lowItems = this.items.filter(it => it.stockAlert !== 'OK');
+    const lowItems = this.items
+      .filter(it => it.stockAlert !== 'OK')
+      .sort((a, b) => String(a.whSortKey || 'ZZZZ').localeCompare(String(b.whSortKey || 'ZZZZ')) || String(a.id).localeCompare(String(b.id)));
     if (lowItems.length === 0) { alert('✅ 目前全館所有商品可用庫存皆高於安全線！'); return; }
 
-    const headers = ['商品編號', '商品名稱', '警戒狀態', '特價品', '預設供應商', '倉庫實體', '倉庫可用', '門市實體', '門市可用', '全館可用', '安全庫存', '建議補貨下限', '最近進價'];
+    const headers = ['商品編號', '商品名稱', '倉庫儲位', '門市儲位', '警戒狀態', '特價品', '預設供應商', '倉庫實體', '倉庫可用', '門市實體', '門市可用', '全館可用', '安全庫存', '建議補貨下限', '最近進價'];
     const lines = [headers.map(h => this._sanitizeCsvCell(h)).join(',')];
 
     lowItems.forEach(it => {
       const suggestQty = Math.max(1, (it.safetyStock * 2) - it.available);
       const alertLabel = it.stockAlert === 'OVER_RESERVED' ? '預扣超額' : (it.stockAlert === 'OUT' ? '缺貨' : '低庫存');
       const row = [
-        it.id, it.name, alertLabel, it.isSpecialPrice ? '是' : '否', it.supplier || '',
+        it.id, it.name, it.whLocation || '', it.stLocation || '',
+        alertLabel, it.isSpecialPrice ? '是' : '否', it.supplier || '',
         it.whPhysical ?? it.physical, it.whAvailable ?? it.available,
         it.stPhysical ?? 0, it.stAvailable ?? 0, it.available, it.safetyStock, suggestQty,
         it.lastCost !== '' ? it.lastCost : ''
@@ -788,7 +1038,7 @@ window.AdminInventory = {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `MEYA_雙據點補貨建議_${new Date().toISOString().slice(0, 10)}.csv`;
+    a.download = `MEYA_雙據點補貨與儲位清單_${new Date().toISOString().slice(0, 10)}.csv`;
     document.body.appendChild(a); a.click(); document.body.removeChild(a);
     URL.revokeObjectURL(url);
   },
@@ -968,7 +1218,11 @@ window.AdminInventory = {
     const bannerEl = document.getElementById('inv-set-readonly-stock');
     if (titleEl) titleEl.textContent = `⚙️ 補貨、特價與批價設定：[${item.id}] ${item.name}`;
     if (bannerEl) {
-      bannerEl.textContent = `🟦 倉庫：實 ${item.whPhysical ?? item.physical} / 扣 ${item.whReserved ?? item.reserved} / 可用 ${item.whAvailable ?? item.available}　｜　🟩 門市：實 ${item.stPhysical ?? 0} / 扣 ${item.stReserved ?? 0} / 可用 ${item.stAvailable ?? 0}`;
+      bannerEl.textContent =
+        `🟦 倉庫：實 ${item.whPhysical ?? item.physical} / 扣 ${item.whReserved ?? item.reserved} / 可用 ${item.whAvailable ?? item.available}` +
+        `（${item.whLocation || '未設儲位'}）｜` +
+        `🟩 門市：實 ${item.stPhysical ?? 0} / 扣 ${item.stReserved ?? 0} / 可用 ${item.stAvailable ?? 0}` +
+        `（${item.stLocation || '未設儲位'}）`;
     }
     const setVal = (id, v) => { const el = document.getElementById(id); if (el) el.value = (v === '' || v === null || v === undefined) ? '' : String(v); };
     setVal('inv-set-safety', item.safetyStock);
