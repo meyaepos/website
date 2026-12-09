@@ -1,12 +1,12 @@
 /**
  * 檔案路徑：/js/admin/pos/admin-pos.js
- * 模組：POS 系統核心主控（雙據點扣倉 ＋ 多層折扣／特價品防重折 ＋ 電子發票預埋 ＋ 現場散客與倉庫直銷）
+ * 模組：POS 系統核心主控（門市 POS 鎖定 🟩 門市扣倉 ＋ 倉庫 POS 鎖定 🟦 倉庫扣倉 ＋ 多層折扣／特價品防重折 ＋ 電子發票預埋）
  *
  * 內建第一階段基礎資安防護：
  * 1. 全檔採用純 DOM (createElement + textContent) 安全建構，零 innerHTML 防 XSS
- * 2. 所有讀寫與結帳請求一律經 AdminCore.apiPost（POST JSON Body 驗證 Session），前端零硬編碼密鑰或試算表 ID
- * 3. 前端預檢所選據點可用庫存、統編與手機條碼載具格式；實收金額與特價品防重折由後端 POS_DB.gs 二次權威重算
- * 4. 登出時主動清空記憶體商品庫存、會員名單、訂單與購物車，防止共用裝置殘留敏感資訊
+ * 2. 所有讀寫與結帳請求一律經 AdminCore.apiPost（POST JSON Body 驗證 pos Session），前端零硬編碼密鑰或試算表 ID
+ * 3. 門市 POS 嚴格鎖定「門市」扣倉、倉庫 POS 嚴格鎖定「倉庫」扣倉，防止現場誤切扣錯倉；實收金額與特價品防重折由後端 POS_DB.gs 二次權威重算
+ * 4. 登出時主動清空記憶體商品庫存、會員名單、訂單、銷售紀錄與購物車，防止共用裝置殘留敏感資訊
  */
 window.AdminPos = {
   loaded: false,
@@ -24,13 +24,13 @@ window.AdminPos = {
   sales: [],
   kpis: null,
 
-  // 現場散客 POS 狀態（現階段預設 🟦 倉庫出貨，未來開店可隨時切換 🟩 門市）
-  retailLocation: '倉庫',
+  // 門市 POS 狀態（嚴格鎖定 🟩 門市扣倉，不可切換至倉庫）
+  retailLocation: '門市',
   retailMember: null,
-  retailCart: [], // [{ productId, normId, name, isSpecialPrice, retailPrice, baseUnitPrice, itemDiscountRate, unitPrice, qty, whAvailable, stAvailable }]
+  retailCart: [],
   retailPayment: '現金',
   retailDiscountMode: 'AMOUNT', // 'RATE' | 'AMOUNT'
-  retailDiscountRate: 100,      // 1~100（100 = 不折，85 = 85折）
+  retailDiscountRate: 100,
   retailDiscountAmount: 0,
   retailCashReceived: '',
   retailInvoiceType: '二聯式',
@@ -38,7 +38,7 @@ window.AdminPos = {
   retailCarrierType: '紙本',
   retailCarrierCode: '',
 
-  // 倉庫直接銷售狀態
+  // 倉庫 POS 狀態（嚴格鎖定 🟦 倉庫扣倉，不可切換至門市）
   directLocation: '倉庫',
   directMember: null,
   directCart: [],
@@ -63,8 +63,9 @@ window.AdminPos = {
 
     if (window.AdminCore && typeof AdminCore.onTabActivated === 'function') {
       AdminCore.onTabActivated('tab-pos-retail', () => this._onTabEnter('retail'));
-      AdminCore.onTabActivated('tab-pos-orders', () => this._onTabEnter('orders'));
       AdminCore.onTabActivated('tab-pos-direct', () => this._onTabEnter('direct'));
+      AdminCore.onTabActivated('tab-pos-orders', () => this._onTabEnter('orders'));
+      AdminCore.onTabActivated('tab-pos-sales', () => this._onTabEnter('sales'));
     }
 
     this._watchAdminUnlockForBadges();
@@ -142,6 +143,7 @@ window.AdminPos = {
 
   _resetCheckoutDraft: function(mode) {
     if (mode === 'retail') {
+      this.retailLocation = '門市';
       this.retailMember = null;
       this.retailCart = [];
       this.retailDiscountMode = 'AMOUNT';
@@ -153,6 +155,7 @@ window.AdminPos = {
       this.retailCarrierType = '紙本';
       this.retailCarrierCode = '';
     } else {
+      this.directLocation = '倉庫';
       this.directMember = null;
       this.directCart = [];
       this.directDiscountMode = 'AMOUNT';
@@ -169,12 +172,12 @@ window.AdminPos = {
     if (!AdminCore.getSessionToken()) return;
     if (!this.loaded && !this.isLoading) {
       this.loadBootstrap();
-    } else if (tabName === 'orders') {
+    } else if (tabName === 'orders' || tabName === 'sales') {
       this.refreshOrdersAndSales();
     }
   },
 
-  // ================= 0. 共用工具、雙據點庫存解析、批價與折扣引擎 =================
+  // ================= 0. 共用工具、鎖倉檢核、批價與折扣引擎 =================
 
   _normalizeCode: function(raw) {
     if (window.ScannerEngine && typeof ScannerEngine.normalizeCode === 'function') {
@@ -196,9 +199,11 @@ window.AdminPos = {
     return Number(prod.whAvailable !== undefined ? prod.whAvailable : (prod.available || 0));
   },
 
-  /**
-   * 計算單品基礎價（特價品固定以原價／特價呈現，不疊加批價折扣；正價品對標商品主檔 priceMap）
-   */
+  _getLocStorageLabel: function(prod, loc) {
+    if (!prod) return '';
+    return loc === '門市' ? String(prod.stLocation || '').trim() : String(prod.whLocation || '').trim();
+  },
+
   _resolveBasePriceForMember: function(prod, memberObj) {
     const retail = Number(prod ? prod.price : 0) || 0;
     if (!prod || prod.isSpecialPrice || !memberObj) return retail;
@@ -217,9 +222,6 @@ window.AdminPos = {
     return retail;
   },
 
-  /**
-   * 切換會員時自動帶入預設整單折數（仍可隨時手動調整）與三聯統編
-   */
   _applyMemberDefaultsToCheckout: function(mode, memberObj) {
     const isRetail = mode === 'retail';
     const cart = isRetail ? this.retailCart : this.directCart;
@@ -233,11 +235,8 @@ window.AdminPos = {
       const extraDisc = (Number(memberObj.extraDiscount) > 0 && Number(memberObj.extraDiscount) < 1)
         ? Number(memberObj.extraDiscount) : 1;
 
-      if (extraDisc < 1) {
-        defaultRatePct = Math.round(extraDisc * 100);
-      } else if (pField === 'price' && tierDisc < 1) {
-        defaultRatePct = Math.round(tierDisc * 100);
-      }
+      if (extraDisc < 1) defaultRatePct = Math.round(extraDisc * 100);
+      else if (pField === 'price' && tierDisc < 1) defaultRatePct = Math.round(tierDisc * 100);
     }
 
     cart.forEach(item => {
@@ -276,9 +275,6 @@ window.AdminPos = {
     }
   },
 
-  /**
-   * 前端即時拆算金額（完全對標後端 POS_DB._computeOrderFinancials：特價品嚴格排除於整筆折扣外）
-   */
   _calcFinancialSummary: function(cart, discMode, discRatePct, discAmt) {
     let specialSubtotal = 0;
     let discountableSubtotal = 0;
@@ -398,11 +394,16 @@ window.AdminPos = {
         left.appendChild(spTag);
       }
 
+      const locText = this._getLocStorageLabel(p, activeLoc);
       const right = document.createElement('span');
       const unitP = this._resolveBasePriceForMember(p, memberObj);
       const locAvail = this._getLocAvail(p, activeLoc);
+      const otherLoc = activeLoc === '門市' ? '倉庫' : '門市';
+      const otherAvail = this._getLocAvail(p, otherLoc);
       right.style.cssText = 'font-size:11.5px; white-space:nowrap; font-weight:600; color:' + (locAvail > 0 ? '#15803d' : '#dc2626');
-      right.textContent = `${this._fmtMoney(unitP)} ｜ 🟦倉${p.whAvailable ?? p.available} 🟩門${p.stAvailable ?? 0}`;
+      right.textContent = `${this._fmtMoney(unitP)} ｜ ${activeLoc}可用 ${locAvail}` +
+        (locText ? `（📍${locText}）` : '') +
+        (locAvail <= 0 && otherAvail > 0 ? ` ｜ ${otherLoc}有 ${otherAvail}` : '');
 
       row.appendChild(left);
       row.appendChild(right);
@@ -427,13 +428,16 @@ window.AdminPos = {
       @media (max-width: 1080px) { .pos-grid-2col { grid-template-columns:1fr; } }
       .pos-box { border:1px solid #e2e8f0; border-radius:8px; padding:14px; background:#ffffff; }
       .pos-checkout-panel { border:1px solid #cbd5e1; border-radius:8px; padding:15px; background:#f8fafc; }
-      .pos-loc-bar { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-bottom:10px; padding:8px 10px; background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; }
-      .pos-loc-btn { padding:6px 12px; border-radius:6px; border:1px solid #cbd5e1; background:#ffffff; color:#334155; font-size:12.5px; font-weight:700; cursor:pointer; }
-      .pos-loc-btn.active-wh { background:#dbeafe; color:#1e3a8a; border-color:#3b82f6; }
-      .pos-loc-btn.active-st { background:#dcfce7; color:#166534; border-color:#22c55e; }
+      .pos-lock-banner {
+        display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;
+        margin-bottom:12px; padding:9px 12px; border-radius:8px; font-size:12.5px; font-weight:700;
+      }
+      .pos-lock-banner.lock-st { background:#f0fdf4; border:1px solid #86efac; color:#166534; }
+      .pos-lock-banner.lock-wh { background:#eff6ff; border:1px solid #93c5fd; color:#1e3a8a; }
+      .pos-lock-sub { font-size:11.5px; font-weight:500; opacity:0.88; }
       .pos-special-tag { background:#fff7ed; color:#c2410c; border:1px solid #fdba74; font-size:10.5px; margin-left:4px; padding:1px 6px; }
-      .pos-loc-chip-wh { background:#dbeafe; color:#1d4ed8; border:1px solid #93c5fd; font-size:11px; padding:1px 6px; border-radius:4px; display:inline-block; }
-      .pos-loc-chip-st { background:#dcfce7; color:#15803d; border:1px solid #86efac; font-size:11px; padding:1px 6px; border-radius:4px; display:inline-block; }
+      .pos-loc-chip-wh { background:#dbeafe; color:#1d4ed8; border:1px solid #93c5fd; font-size:11px; padding:1px 6px; border-radius:4px; display:inline-block; font-weight:600; }
+      .pos-loc-chip-st { background:#dcfce7; color:#15803d; border:1px solid #86efac; font-size:11px; padding:1px 6px; border-radius:4px; display:inline-block; font-weight:600; }
       .pos-pay-group { display:grid; grid-template-columns:repeat(3, 1fr); gap:8px; margin-top:4px; }
       .pos-pay-btn { padding:8px 6px; border-radius:6px; border:1px solid #cbd5e1; background:#ffffff; color:#334155; font-size:13px; font-weight:700; cursor:pointer; text-align:center; }
       .pos-pay-btn.active { background:#0f172a; color:#ffffff; border-color:#0f172a; }
@@ -447,9 +451,6 @@ window.AdminPos = {
       .pos-ac-list.open { display:block; }
       .pos-ac-item { display:flex; justify-content:space-between; align-items:center; gap:8px; padding:8px 12px; border-bottom:1px solid #f1f5f9; cursor:pointer; font-size:12.5px; }
       .pos-ac-item:hover { background:#eff6ff; }
-      .pos-subtabs { display:flex; gap:8px; flex-wrap:wrap; margin-bottom:14px; border-bottom:1px solid #e2e8f0; padding-bottom:10px; }
-      .pos-subtab-btn { padding:7px 14px; border-radius:6px; border:1px solid #cbd5e1; background:#ffffff; color:#334155; font-size:13px; font-weight:600; cursor:pointer; }
-      .pos-subtab-btn.active { background:#0f172a; color:#ffffff; border-color:#0f172a; }
       .pos-order-card { border:1px solid #e2e8f0; border-radius:8px; padding:12px 14px; margin-bottom:12px; background:#ffffff; }
       .pos-order-card.is-alert { border-color:#fca5a5; background:#fef2f2; }
       .pos-order-card.is-support { border-color:#fdba74; background:#fff7ed; }
@@ -489,8 +490,8 @@ window.AdminPos = {
       this.loaded = true;
 
       this._updateAlertNavBadge();
-      this._refreshCartAvailableStocks(this.retailCart, this.retailLocation);
-      this._refreshCartAvailableStocks(this.directCart, this.directLocation);
+      this._refreshCartAvailableStocks(this.retailCart, '門市');
+      this._refreshCartAvailableStocks(this.directCart, '倉庫');
 
       this._renderRetailWorkspace();
       this._renderDirectWorkspace();
@@ -530,13 +531,15 @@ window.AdminPos = {
       item.isSpecialPrice = Boolean(prod.isSpecialPrice);
       item.whAvailable = Number(prod.whAvailable !== undefined ? prod.whAvailable : (prod.available || 0));
       item.stAvailable = Number(prod.stAvailable || 0);
+      item.whLocation = prod.whLocation || '';
+      item.stLocation = prod.stLocation || '';
       const locAvail = activeLoc === '門市' ? item.stAvailable : item.whAvailable;
       if (item.qty > locAvail && locAvail > 0) item.qty = locAvail;
     });
   },
 
   _setReloadBusy: function(busy) {
-    ['btn-pos-reload-retail', 'btn-pos-reload-orders', 'btn-pos-reload-direct'].forEach(id => {
+    ['btn-pos-reload-retail', 'btn-pos-reload-orders', 'btn-pos-reload-direct', 'btn-pos-reload-sales'].forEach(id => {
       const btn = document.getElementById(id);
       if (!btn) return;
       btn.disabled = busy;
@@ -609,14 +612,14 @@ window.AdminPos = {
   },
 
   /**
-   * 加入收銀籃（依所選據點檢核庫存；若該據點為 0 但另一據點有貨，提示一鍵跳調撥）
+   * 加入收銀籃（嚴格依本頁鎖定據點檢核庫存；若本據點為 0 但另一據點有貨，提示一鍵跳調撥）
    */
   _addProductToPosCart: function(mode, prod, onDone) {
     const isRetail = mode === 'retail';
     const targetCart = isRetail ? this.retailCart : this.directCart;
     const memberObj = isRetail ? this.retailMember : this.directMember;
-    const activeLoc = isRetail ? this.retailLocation : this.directLocation;
-    const otherLoc = activeLoc === '門市' ? '倉庫' : '門市';
+    const activeLoc = isRetail ? '門市' : '倉庫';
+    const otherLoc = isRetail ? '倉庫' : '門市';
 
     const locAvail = this._getLocAvail(prod, activeLoc);
     const otherAvail = this._getLocAvail(prod, otherLoc);
@@ -626,7 +629,7 @@ window.AdminPos = {
       if (otherAvail > 0) {
         const goTransfer = confirm(
           `⚠️ 【${activeLoc}】目前可用庫存為 0 件，但【${otherLoc}】尚有 ${otherAvail} 件可用！\n\n` +
-          `是否立即前往「倉庫⇄門市調撥週轉」為商品 [${prod.id}] 建立調貨單？`
+          `本頁為【${isRetail ? '門市 POS' : '倉庫 POS'}】僅扣除${activeLoc}庫存；是否前往「倉庫⇄門市調撥週轉」調撥 [${prod.id}]？`
         );
         if (goTransfer) {
           AdminCore.activateTab('tab-inv-transfer');
@@ -635,7 +638,7 @@ window.AdminPos = {
           }
         }
       } else {
-        alert(`🚨 雙據點皆缺貨！商品 [${prod.id}] ${prod.name} 倉庫與門市可用庫存均為 0 件，不可負庫存結帳。`);
+        alert(`🚨 雙據點皆缺貨！商品 [${prod.id}] ${prod.name} 門市與倉庫可用庫存均為 0 件，不可負庫存結帳。`);
       }
       return;
     }
@@ -663,7 +666,9 @@ window.AdminPos = {
         unitPrice: basePrice,
         qty: 1,
         whAvailable: Number(prod.whAvailable !== undefined ? prod.whAvailable : (prod.available || 0)),
-        stAvailable: Number(prod.stAvailable || 0)
+        stAvailable: Number(prod.stAvailable || 0),
+        whLocation: prod.whLocation || '',
+        stLocation: prod.stLocation || ''
       });
     }
 
@@ -671,48 +676,34 @@ window.AdminPos = {
     if (typeof onDone === 'function') onDone();
   },
 
-  // ================= 2. 現場散客與倉庫直銷共用左欄（據點切換 ＋ 掃碼 ＋ 單品折扣表） =================
+  // ================= 2. 門市 POS ／ 倉庫 POS 共用左欄（鎖定據點識別條 ＋ 掃碼 ＋ 單品折扣表） =================
 
   _buildCartLeftColumn: function(mode) {
     const isRetail = mode === 'retail';
     const cart = isRetail ? this.retailCart : this.directCart;
     const memberObj = isRetail ? this.retailMember : this.directMember;
-    const activeLoc = isRetail ? this.retailLocation : this.directLocation;
+    const activeLoc = isRetail ? '門市' : '倉庫';
     const inputId = isRetail ? 'pos-retail-scan-input' : 'pos-direct-scan-input';
     const rerender = () => isRetail ? this._renderRetailWorkspace() : this._renderDirectWorkspace();
 
     const leftBox = document.createElement('div');
     leftBox.className = 'pos-box';
 
-    // 雙據點出貨選擇列
-    const locBar = document.createElement('div');
-    locBar.className = 'pos-loc-bar';
-    const locLbl = document.createElement('strong');
-    locLbl.style.fontSize = '12.5px';
-    locLbl.textContent = '出貨扣帳據點：';
-
-    const btnWh = document.createElement('button');
-    btnWh.type = 'button';
-    btnWh.className = 'pos-loc-btn' + (activeLoc === '倉庫' ? ' active-wh' : '');
-    btnWh.textContent = '🟦 倉庫出貨';
-    btnWh.addEventListener('click', () => {
-      if (isRetail) this.retailLocation = '倉庫'; else this.directLocation = '倉庫';
-      rerender();
-    });
-
-    const btnSt = document.createElement('button');
-    btnSt.type = 'button';
-    btnSt.className = 'pos-loc-btn' + (activeLoc === '門市' ? ' active-st' : '');
-    btnSt.textContent = '🟩 門市出貨';
-    btnSt.addEventListener('click', () => {
-      if (isRetail) this.retailLocation = '門市'; else this.directLocation = '門市';
-      rerender();
-    });
-
-    locBar.appendChild(locLbl);
-    locBar.appendChild(btnWh);
-    locBar.appendChild(btnSt);
-    leftBox.appendChild(locBar);
+    // 唯讀鎖倉識別條（不提供跨據點切換鈕，徹底避免人員誤切扣錯倉）
+    const lockBar = document.createElement('div');
+    lockBar.className = 'pos-lock-banner ' + (isRetail ? 'lock-st' : 'lock-wh');
+    const lockLeft = document.createElement('span');
+    lockLeft.textContent = isRetail
+      ? '🟩 扣帳據點已鎖定：門市庫存（門市 POS 專用）'
+      : '🟦 扣帳據點已鎖定：倉庫庫存（倉庫 POS 專用）';
+    const lockRight = document.createElement('span');
+    lockRight.className = 'pos-lock-sub';
+    lockRight.textContent = isRetail
+      ? '若需從倉庫出貨請改由左側「倉庫 POS」作業'
+      : '若為門市現場零售請改由左側「門市 POS」作業';
+    lockBar.appendChild(lockLeft);
+    lockBar.appendChild(lockRight);
+    leftBox.appendChild(lockBar);
 
     // 掃碼與商品搜尋列
     const scanBar = document.createElement('div');
@@ -725,7 +716,7 @@ window.AdminPos = {
     scanInp.type = 'text';
     scanInp.id = inputId;
     scanInp.className = 'input-ctrl full-width';
-    scanInp.placeholder = '📷 刷入商品 QR Code（連刷自動 +1）或輸入編號／品名...';
+    scanInp.placeholder = `📷 刷入商品 QR Code（扣${activeLoc}庫存・連刷 +1）或輸入編號／品名...`;
     const acList = document.createElement('div');
     acList.className = 'pos-ac-list';
     acWrap.appendChild(scanInp);
@@ -766,13 +757,13 @@ window.AdminPos = {
     scanBar.appendChild(clearBtn);
     leftBox.appendChild(scanBar);
 
-    // 結帳購物籃表格（含雙據點庫存提示 ＋ 單品折數％ ＋ 單價）
+    // 結帳購物籃表格
     const tWrap = document.createElement('div');
     tWrap.className = 'table-wrap';
     const tbl = document.createElement('table');
     const thead = document.createElement('thead');
     const hTr = document.createElement('tr');
-    ['商品編號 / 品名', '雙據點可用', '單品折(%)', '成交單價', '數量', '小計', '刪'].forEach(txt => {
+    ['商品編號 / 品名 / 儲位', `${activeLoc}可用`, '單品折(%)', '成交單價', '數量', '小計', '刪'].forEach(txt => {
       const th = document.createElement('th');
       th.textContent = txt;
       hTr.appendChild(th);
@@ -786,12 +777,14 @@ window.AdminPos = {
       const td = document.createElement('td');
       td.colSpan = 7;
       td.className = 'empty-cell';
-      td.textContent = `目前出貨據點：【${activeLoc}】— 請刷入商品 QR Code 或輸入關鍵字加入`;
+      td.textContent = `【${isRetail ? '門市 POS' : '倉庫 POS'}】已鎖定扣除 ${activeLoc} 庫存 — 請刷入商品 QR Code 或輸入關鍵字加入`;
       tr.appendChild(td);
       tbody.appendChild(tr);
     } else {
       cart.forEach((item, idx) => {
-        const locAvail = activeLoc === '門市' ? item.stAvailable : item.whAvailable;
+        const locAvail = isRetail ? item.stAvailable : item.whAvailable;
+        const otherAvail = isRetail ? item.whAvailable : item.stAvailable;
+        const locLabel = isRetail ? item.stLocation : item.whLocation;
         const isExceed = item.qty > locAvail;
         const tr = document.createElement('tr');
 
@@ -809,18 +802,23 @@ window.AdminPos = {
         nameEl.style.cssText = 'font-size:12px; color:#475569; margin-top:2px;';
         nameEl.textContent = item.name;
         tdProd.appendChild(nameEl);
+        if (locLabel) {
+          const locDiv = document.createElement('div');
+          locDiv.style.cssText = 'font-size:11px; color:#1e40af; margin-top:2px; font-weight:600;';
+          locDiv.textContent = `📍 ${locLabel}`;
+          tdProd.appendChild(locDiv);
+        }
 
         const tdStock = document.createElement('td');
         tdStock.style.whiteSpace = 'nowrap';
-        const cWh = document.createElement('div');
-        cWh.className = 'pos-loc-chip-wh';
-        cWh.textContent = `🟦倉 ${item.whAvailable}`;
-        const cSt = document.createElement('div');
-        cSt.className = 'pos-loc-chip-st';
-        cSt.style.marginTop = '3px';
-        cSt.textContent = `🟩門 ${item.stAvailable}`;
-        tdStock.appendChild(cWh);
-        tdStock.appendChild(cSt);
+        const mainChip = document.createElement('div');
+        mainChip.className = isRetail ? 'pos-loc-chip-st' : 'pos-loc-chip-wh';
+        mainChip.textContent = `${isRetail ? '🟩門' : '🟦倉'} ${locAvail}`;
+        tdStock.appendChild(mainChip);
+        const subRef = document.createElement('div');
+        subRef.style.cssText = 'font-size:10.5px; color:#64748b; margin-top:2px;';
+        subRef.textContent = `${isRetail ? '倉' : '門'}餘 ${otherAvail}`;
+        tdStock.appendChild(subRef);
         if (isExceed) {
           const warn = document.createElement('div');
           warn.style.cssText = 'font-size:11px; color:#dc2626; font-weight:700; margin-top:2px;';
@@ -940,7 +938,6 @@ window.AdminPos = {
       box.appendChild(rowSp);
     }
 
-    // 整筆折扣切換（整筆折數 % vs 整筆折讓金額 $）
     const rowDisc = document.createElement('div');
     rowDisc.className = 'pos-total-row';
     const modeSel = document.createElement('select');
@@ -1001,7 +998,7 @@ window.AdminPos = {
     const rowGrand = document.createElement('div');
     rowGrand.className = 'pos-total-grand';
     const grL = document.createElement('span');
-    grL.textContent = isRetail ? '實收總金額' : '直銷實收總額';
+    grL.textContent = isRetail ? '門市實收總金額' : '倉庫實收總金額';
     const grR = document.createElement('span');
     grR.style.color = '#15803d';
     grR.textContent = this._fmtMoney(fin.netTotal);
@@ -1088,7 +1085,7 @@ window.AdminPos = {
     return box;
   },
 
-  // ================= 4. 分頁一：現場散客 POS (`tab-pos-retail`) =================
+  // ================= 4. 分頁一：門市 POS (`tab-pos-retail`・嚴格鎖定 🟩 門市扣倉) =================
 
   _renderRetailScaffold: function() {
     const root = document.getElementById('pos-retail-root');
@@ -1099,10 +1096,10 @@ window.AdminPos = {
     head.className = 'card-head';
     const titleWrap = document.createElement('div');
     const h3 = document.createElement('h3');
-    h3.textContent = '現場散客 POS 快速收銀（雙據點扣倉・多層折扣・特價品防重折）';
+    h3.textContent = '門市 POS（鎖定 🟩 門市扣倉・多層折扣・特價品防重折）';
     const desc = document.createElement('p');
     desc.className = 'card-desc';
-    desc.textContent = '支援 2D 掃描器連刷、雙據點庫存檢核、單品折數／整筆打折／折讓、特價品鎖定不併用整折與電子發票預埋。';
+    desc.textContent = '門市櫃檯專用收銀介面，支援 2D 掃描器連刷、現金找零、單品與整筆折扣、特價品鎖定及電子發票預埋。';
     titleWrap.appendChild(h3); titleWrap.appendChild(desc);
 
     const btnReload = document.createElement('button');
@@ -1133,12 +1130,12 @@ window.AdminPos = {
 
     const custLbl = document.createElement('label');
     custLbl.className = 'field-label';
-    custLbl.textContent = '客戶身分（預設散客・選會員自動帶入等級批價與預設折數）';
+    custLbl.textContent = '客戶身分（預設門市一般客・選會員自動帶入等級批價與折數）';
     const custSel = document.createElement('select');
     custSel.className = 'input-ctrl full-width';
     custSel.style.marginBottom = '10px';
     const walkinOpt = document.createElement('option');
-    walkinOpt.value = ''; walkinOpt.textContent = '🚶 現場散客（免會員・依定價）';
+    walkinOpt.value = ''; walkinOpt.textContent = '🛍️ 門市一般客（免會員・依定價）';
     custSel.appendChild(walkinOpt);
 
     this.members.forEach(m => {
@@ -1157,7 +1154,7 @@ window.AdminPos = {
     rightBox.appendChild(custLbl); rightBox.appendChild(custSel);
 
     const spLbl = document.createElement('label');
-    spLbl.className = 'field-label'; spLbl.textContent = '負責銷售人員 *';
+    spLbl.className = 'field-label'; spLbl.textContent = '負責門市人員 *';
     const spNode = this._buildSalespersonSelect('pos-retail-salesperson');
     spNode.style.marginBottom = '10px';
     rightBox.appendChild(spLbl); rightBox.appendChild(spNode);
@@ -1216,16 +1213,16 @@ window.AdminPos = {
 
     const noteInp = document.createElement('input');
     noteInp.type = 'text'; noteInp.id = 'pos-retail-note'; noteInp.className = 'input-ctrl full-width'; noteInp.style.marginBottom = '10px';
-    noteInp.placeholder = '選填交易備註';
+    noteInp.placeholder = '選填門市交易備註';
     rightBox.appendChild(noteInp);
 
-    const hasExceed = this.retailCart.some(it => it.qty > (this.retailLocation === '門市' ? it.stAvailable : it.whAvailable));
+    const hasExceed = this.retailCart.some(it => it.qty > it.stAvailable);
     const checkoutBtn = document.createElement('button');
     checkoutBtn.type = 'button'; checkoutBtn.id = 'btn-pos-retail-checkout';
     checkoutBtn.className = 'btn btn-success full-width';
     checkoutBtn.style.cssText = 'padding:12px; font-size:15px; font-weight:700;';
     checkoutBtn.disabled = this.retailCart.length === 0 || hasExceed;
-    checkoutBtn.textContent = `✅ 確認結帳（${this.retailLocation}・${this.retailPayment} ${this._fmtMoney(fin.netTotal)}）`;
+    checkoutBtn.textContent = `✅ 門市 POS 結帳（🟩 扣門市・${this.retailPayment} ${this._fmtMoney(fin.netTotal)}）`;
     checkoutBtn.addEventListener('click', () => this.submitDirectSale('retail'));
     rightBox.appendChild(checkoutBtn);
 
@@ -1233,7 +1230,7 @@ window.AdminPos = {
     ws.appendChild(grid);
   },
 
-  // ================= 5. 分頁三：倉庫直接銷售出貨 (`tab-pos-direct`) =================
+  // ================= 5. 分頁二：倉庫 POS (`tab-pos-direct`・嚴格鎖定 🟦 倉庫扣倉) =================
 
   _renderDirectScaffold: function() {
     const root = document.getElementById('pos-direct-root');
@@ -1242,9 +1239,9 @@ window.AdminPos = {
 
     const head = document.createElement('div'); head.className = 'card-head';
     const titleWrap = document.createElement('div');
-    const h3 = document.createElement('h3'); h3.textContent = '倉庫直接銷售出貨（雙據點扣倉・批價＋多層折扣）';
+    const h3 = document.createElement('h3'); h3.textContent = '倉庫 POS（鎖定 🟦 倉庫扣倉・批價＋多層折扣）';
     const desc = document.createElement('p'); desc.className = 'card-desc';
-    desc.textContent = '選經銷商自動套用商品主檔對應批價與預設折數，特價品自動鎖定不併用整筆折扣，結帳即時扣庫存。';
+    desc.textContent = '倉庫現場批發與直接出貨專用介面，選經銷商自動套用商品主檔對應批價，結帳即時扣除倉庫庫存。';
     titleWrap.appendChild(h3); titleWrap.appendChild(desc);
 
     const btnReload = document.createElement('button');
@@ -1301,7 +1298,7 @@ window.AdminPos = {
       rightBox.appendChild(tierInfo);
     }
 
-    const spLbl = document.createElement('label'); spLbl.className = 'field-label'; spLbl.textContent = '負責銷售人員 *';
+    const spLbl = document.createElement('label'); spLbl.className = 'field-label'; spLbl.textContent = '負責倉庫人員 *';
     const spNode = this._buildSalespersonSelect('pos-direct-salesperson');
     spNode.style.marginBottom = '10px';
     rightBox.appendChild(spLbl); rightBox.appendChild(spNode);
@@ -1343,13 +1340,13 @@ window.AdminPos = {
     noteInp.placeholder = '出貨單備註（例：黑貓宅配、現場點交）';
     rightBox.appendChild(noteInp);
 
-    const hasExceed = this.directCart.some(it => it.qty > (this.directLocation === '門市' ? it.stAvailable : it.whAvailable));
+    const hasExceed = this.directCart.some(it => it.qty > it.whAvailable);
     const submitBtn = document.createElement('button');
     submitBtn.type = 'button'; submitBtn.id = 'btn-pos-direct-checkout';
     submitBtn.className = 'btn btn-success full-width';
     submitBtn.style.cssText = 'padding:12px; font-size:15px; font-weight:700;';
     submitBtn.disabled = this.directCart.length === 0 || hasExceed;
-    submitBtn.textContent = `🚚 確認直銷出貨（${this.directLocation}・${this.directPayment} ${this._fmtMoney(fin.netTotal)}）`;
+    submitBtn.textContent = `🚚 倉庫 POS 結帳（🟦 扣倉庫・${this.directPayment} ${this._fmtMoney(fin.netTotal)}）`;
     submitBtn.addEventListener('click', () => this.submitDirectSale('direct'));
     rightBox.appendChild(submitBtn);
 
@@ -1363,9 +1360,10 @@ window.AdminPos = {
     const cart = isRetail ? this.retailCart : this.directCart;
     if (cart.length === 0) return;
 
-    const location = isRetail ? this.retailLocation : this.directLocation;
+    const location = isRetail ? '門市' : '倉庫';
+    const channelLabel = isRetail ? '門市 POS' : '倉庫 POS';
     const salesPerson = this._readSalespersonValue(isRetail ? 'pos-retail-salesperson' : 'pos-direct-salesperson');
-    if (!salesPerson) { alert('請選擇或填寫負責「銷售人員」！'); return; }
+    if (!salesPerson) { alert('請選擇或填寫負責人員！'); return; }
 
     const invoiceType = isRetail ? this.retailInvoiceType : this.directInvoiceType;
     const invoiceTaxId = isRetail ? this.retailInvoiceTaxId : this.directInvoiceTaxId;
@@ -1392,9 +1390,9 @@ window.AdminPos = {
 
     const fin = this._calcFinancialSummary(cart, discMode, discRate, discAmt);
     const confirmLines = [
-      `確定完成【${isRetail ? '現場散客 POS' : '倉庫直接銷售'}】結帳？`,
-      `• 出貨據點：${location}`,
-      `• 客戶：${memberObj ? memberObj.name : '現場客戶'} ｜ 銷售：${salesPerson}`,
+      `確定完成【${channelLabel}】結帳？`,
+      `• 鎖定扣帳據點：${location}`,
+      `• 客戶：${memberObj ? memberObj.name : (isRetail ? '門市一般客' : '倉庫批發客戶')} ｜ 經手：${salesPerson}`,
       `• 收款：${paymentMethod}（${paymentStatus}） ｜ 發票：${invoiceType}`,
       fin.discountAmount > 0 ? `• 整筆折扣：-${this._fmtMoney(fin.discountAmount)}（特價品不併用）` : '',
       `• 實收總額：${this._fmtMoney(fin.netTotal)}`
@@ -1407,7 +1405,7 @@ window.AdminPos = {
 
     try {
       const json = await AdminCore.apiPost('createDirectSale', {
-        channel: isRetail ? '現場散客' : '倉庫直接銷售',
+        channel: channelLabel,
         location: location,
         salesPerson: salesPerson,
         paymentMethod: paymentMethod,
@@ -1416,7 +1414,7 @@ window.AdminPos = {
         note: noteEl ? noteEl.value.trim() : '',
         member_id: memberObj ? memberObj.member_id : '',
         matchKey: memberObj ? memberObj.matchKey : '',
-        customerName: memberObj ? memberObj.name : (isRetail ? '現場散客' : '倉庫批發客戶'),
+        customerName: memberObj ? memberObj.name : (isRetail ? '門市一般客' : '倉庫批發客戶'),
         orderDiscountMode: discMode,
         orderDiscountRate: discRate / 100,
         discountAmount: discAmt,
@@ -1436,7 +1434,7 @@ window.AdminPos = {
 
       const d = json.data || {};
       alert(
-        `✅ 結帳完成！單號：${d.sale_id || ''}\n` +
+        `✅ ${channelLabel} 結帳完成！單號：${d.sale_id || ''}\n` +
         `• 出貨據點：${d.location || location}\n` +
         `• 實收金額：${this._fmtMoney(d.netTotal ?? fin.netTotal)}` +
         (d.discountAmount > 0 ? `（已折 -${this._fmtMoney(d.discountAmount)}）` : '') +
