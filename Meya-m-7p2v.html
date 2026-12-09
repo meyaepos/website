@@ -40,6 +40,7 @@
     .m-btn-warning { background: #ea580c; color: #ffffff; }
     .m-btn-outline { background: #ffffff; color: #334155; border-color: var(--border); }
     .m-btn-sm { min-height: 34px; padding: 5px 10px; font-size: 12.5px; }
+    .m-btn-xs { min-height: 28px; padding: 3px 8px; font-size: 11.5px; }
     .m-btn-full { width: 100%; }
 
     .m-login-screen {
@@ -114,6 +115,12 @@
     .m-pill-ok { background: #dcfce7; color: #166534; }
     .m-empty { text-align: center; padding: 28px 14px; color: var(--muted); font-size: 13.5px; }
     .m-row-between { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .m-loc-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap; margin: 6px 0 8px; }
+    .m-loc-badges { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+    .m-route-banner {
+      padding: 8px 11px; border-radius: 8px; background: #eff6ff; border: 1px solid #bfdbfe;
+      color: #1e3a8a; font-size: 12px; font-weight: 600; margin-bottom: 10px;
+    }
     .m-loc-toggle { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 10px; }
     .m-loc-opt {
       padding: 9px 8px; border-radius: 8px; border: 1.5px solid var(--border); background: #ffffff;
@@ -191,7 +198,7 @@
   <div id="m-app" class="m-app">
     <header class="m-topbar">
       <div class="m-topbar-left">
-        <div class="m-topbar-title" id="m-topbar-title">📦 倉庫訂單掃碼撿貨</div>
+        <div class="m-topbar-title" id="m-topbar-title">📦 倉庫撿貨與門市自取</div>
         <div class="m-topbar-user" id="m-user-label">載入身分中...</div>
       </div>
       <div class="m-topbar-actions">
@@ -253,9 +260,10 @@
     </div>
   </div>
 
-  <script src="./js/config.js?v=20261208g"></script>
-  <script src="./js/scanner-engine.js?v=20261208g"></script>
-  <script src="./js/mobile/pick-transfer.js?v=20261208g"></script>
-  <script src="./js/mobile/stock-cashier.js?v=20261208g"></script>
+  <script src="./js/config.js?v=20261209c"></script>
+  <script src="./js/scanner-engine.js?v=20261209c"></script>
+  <script src="./js/location-widget.js?v=20261209c"></script>
+  <script src="./js/mobile/pick-transfer.js?v=20261209c"></script>
+  <script src="./js/mobile/stock-cashier.js?v=20261209c"></script>
 </body>
 </html>
