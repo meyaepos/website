@@ -1,10 +1,11 @@
 /**
  * 檔案路徑：/js/admin/inventory/admin-inventory-ops.js
- * 模組：分據點進貨入庫單（連動 QR 待印）與分據點實地盤點作業子模組
+ * 模組：分據點進貨入庫單（原儲位歸放提示 ＋ 新品當場補設四層儲位 ＋ QR 待印連動）與分據點實地盤點（支援整道載入與動線排序）
  *
  * 內建第一階段基礎資安防護：
  * 1. 全檔採用純 DOM (createElement + textContent) 安全建構，零 innerHTML 防 XSS
- * 2. 所有入庫與盤點送出皆走 AdminCore.apiPost 安全通道驗證 Session，並鎖定對應據點防混帳
+ * 2. 所有入庫、批量寫入儲位與盤點送出皆走 AdminCore.apiPost（POST JSON Body 驗證 inventory Session），並鎖定對應據點防混帳
+ * 3. 行內四格儲位即時過濾危險字首（= + - @）並經 MeyaLocationWidget.tryFormat 預檢，送出後由後端 LocationEngine 二次消毒與原子鎖定寫入
  */
 window.AdminInventoryOps = {
   opsSubTab: 'purchase',
@@ -19,6 +20,7 @@ window.AdminInventoryOps = {
   isSubmittingStocktake: false,
 
   init: function() {
+    this._ensureOpsStyles();
     this._renderOpsRootScaffold();
     this.renderAll();
   },
@@ -30,10 +32,33 @@ window.AdminInventoryOps = {
   },
 
   renderAll: function() {
+    this._syncStocktakeAisleOptions();
     this._renderPurchaseDraft();
     this._renderPurchaseHistory();
     this._renderStocktakeDraft();
     this._renderStocktakeHistory();
+  },
+
+  _ensureOpsStyles: function() {
+    if (document.getElementById('meya-inv-ops-loc-style')) return;
+    const style = document.createElement('style');
+    style.id = 'meya-inv-ops-loc-style';
+    style.textContent = `
+      .ops-loc-existing { display:flex; flex-direction:column; gap:4px; align-items:flex-start; }
+      .ops-loc-putback-hint { font-size:11.5px; font-weight:700; color:#15803d; }
+      .ops-loc-inline-grid { display:inline-flex; align-items:center; gap:3px; flex-wrap:nowrap; }
+      .ops-loc-mini-inp {
+        width:38px; padding:4px 3px; font-size:12.5px; font-weight:700; text-align:center;
+        border:1px solid #cbd5e1; border-radius:5px; color:#0f172a; background:#ffffff; outline:none;
+      }
+      .ops-loc-mini-inp:focus { border-color:#2563eb; box-shadow:0 0 0 2px rgba(37, 99, 235, 0.14); }
+      .ops-loc-mini-unit { font-size:11.5px; font-weight:700; color:#475569; margin-right:2px; }
+      .ops-loc-inline-status { font-size:11px; margin-top:3px; font-weight:600; }
+      .ops-loc-inline-status.ok { color:#1d4ed8; }
+      .ops-loc-inline-status.err { color:#dc2626; }
+      .ops-loc-inline-status.muted { color:#b45309; }
+    `;
+    document.head.appendChild(style);
   },
 
   switchOpsSubTab: function(tab) {
@@ -61,6 +86,23 @@ window.AdminInventoryOps = {
     };
   },
 
+  _getItemLocStr: function(item, loc) {
+    if (!item) return '';
+    return loc === '門市' ? String(item.stLocation || '').trim() : String(item.whLocation || '').trim();
+  },
+
+  _formatPartsSafe: function(parts) {
+    if (window.MeyaLocationWidget && typeof MeyaLocationWidget.tryFormat === 'function') {
+      return MeyaLocationWidget.tryFormat(parts);
+    }
+    return { ok: true, value: '', error: '' };
+  },
+
+  _hasAnyPart: function(parts) {
+    if (!parts) return false;
+    return Boolean(parts.aisle || parts.rack || parts.level || parts.bin);
+  },
+
   _renderOpsRootScaffold: function() {
     const root = document.getElementById('inv-ops-root');
     if (!root) return;
@@ -70,10 +112,10 @@ window.AdminInventoryOps = {
     head.className = 'card-head';
     const titleWrap = document.createElement('div');
     const h3 = document.createElement('h3');
-    h3.textContent = '分據點進貨入庫單（連動 QR 標籤）與 QR 實地盤點';
+    h3.textContent = '分據點進貨入庫單（原位歸放 ＋ 補設儲位）與 QR 實地盤點';
     const desc = document.createElement('p');
     desc.className = 'card-desc';
-    desc.textContent = '預設作業據點為 🟦 倉庫，店面啟用後可隨時切換 🟩 門市獨立入庫或盤點；全程支援 2D 掃描器連刷。';
+    desc.textContent = '入庫掃碼即時提示既有品項之「道－架－層－格」方便放回同位；尚未設儲位的新品可於入庫當場填寫，盤點支援依走道整批載入。';
     titleWrap.appendChild(h3);
     titleWrap.appendChild(desc);
 
@@ -109,7 +151,7 @@ window.AdminInventoryOps = {
     root.appendChild(this._buildStocktakePanel());
   },
 
-  _renderAutocomplete: function(listEl, rawQuery, onPick) {
+  _renderAutocomplete: function(listEl, rawQuery, targetLoc, onPick) {
     if (!listEl) return;
     const matches = AdminInventory.searchMatchingItems(rawQuery, 12);
     listEl.textContent = '';
@@ -123,9 +165,10 @@ window.AdminInventoryOps = {
       const nameEl = document.createElement('span'); nameEl.style.cssText = 'margin-left:8px; color:#334155;'; nameEl.textContent = it.name;
       left.appendChild(idEl); left.appendChild(nameEl);
 
+      const curLoc = this._getItemLocStr(it, targetLoc);
       const right = document.createElement('span');
       right.style.cssText = 'font-size:11.5px; color:#475569; white-space:nowrap;';
-      right.textContent = `🟦倉可用 ${it.whAvailable ?? it.available} ｜ 🟩門可用 ${it.stAvailable ?? 0}`;
+      right.textContent = `${curLoc ? '📍' + curLoc + ' ｜ ' : '📍未設儲位 ｜ '}🟦倉 ${it.whAvailable ?? it.available} / 🟩門 ${it.stAvailable ?? 0}`;
       row.appendChild(left); row.appendChild(right);
       row.addEventListener('click', () => onPick(it));
       listEl.appendChild(row);
@@ -133,7 +176,7 @@ window.AdminInventoryOps = {
     listEl.classList.add('open');
   },
 
-  // ================= 1. 分據點進貨入庫面板 =================
+  // ================= 1. 分據點進貨入庫面板（含原儲位提示與行內四格補設） =================
 
   _buildPurchasePanel: function() {
     const panel = document.createElement('div');
@@ -170,12 +213,17 @@ window.AdminInventoryOps = {
 
     const acWrap = document.createElement('div'); acWrap.className = 'inv-autocomplete-wrap';
     const scanInp = document.createElement('input'); scanInp.type = 'text'; scanInp.id = 'po-scan-input'; scanInp.className = 'input-ctrl full-width';
-    scanInp.placeholder = '📷 刷入商品 QR Code（Enter 立即 +1）或輸入關鍵字挑選...';
+    scanInp.placeholder = '📷 刷入商品 QR Code（Enter 立即 +1 並顯示原儲位）或輸入關鍵字挑選...';
     const acList = document.createElement('div'); acList.className = 'inv-autocomplete-list';
     acWrap.appendChild(scanInp); acWrap.appendChild(acList);
 
     const qtyInp = document.createElement('input'); qtyInp.type = 'number'; qtyInp.id = 'po-quick-qty'; qtyInp.className = 'input-ctrl'; qtyInp.min = '1'; qtyInp.value = '1'; qtyInp.style.width = '78px';
     const addBtn = document.createElement('button'); addBtn.type = 'button'; addBtn.className = 'btn btn-primary'; addBtn.textContent = '＋ 加入進貨明細';
+
+    const sortBtn = document.createElement('button'); sortBtn.type = 'button'; sortBtn.className = 'btn btn-outline';
+    sortBtn.textContent = '🧭 依上架儲位排序';
+    sortBtn.title = '依該據點「道➔架➔層➔格」排序，方便一趟順路上架歸位';
+    sortBtn.addEventListener('click', () => this.sortPurchaseDraftByRoute());
 
     const handleEnter = rawVal => {
       const qVal = Math.max(1, parseInt(qtyInp.value, 10) || 1);
@@ -192,21 +240,23 @@ window.AdminInventoryOps = {
     };
 
     AdminInventory.bindHybridScanInput(scanInp, handleEnter, val => {
-      this._renderAutocomplete(acList, val, item => {
+      this._renderAutocomplete(acList, val, this.purchaseLocation, item => {
         this.addItemToPurchaseDraft(item, Math.max(1, parseInt(qtyInp.value, 10) || 1));
         scanInp.value = ''; acList.classList.remove('open'); scanInp.focus();
       });
     });
     addBtn.addEventListener('click', () => { if (scanInp.value.trim()) handleEnter(scanInp.value.trim()); });
 
-    addBar.appendChild(acWrap); addBar.appendChild(qtyInp); addBar.appendChild(addBtn);
+    addBar.appendChild(acWrap); addBar.appendChild(qtyInp); addBar.appendChild(addBtn); addBar.appendChild(sortBtn);
     panel.appendChild(addBar);
 
     const tblWrap = document.createElement('div'); tblWrap.className = 'table-wrap';
     const tbl = document.createElement('table');
     const thead = document.createElement('thead');
     const hTr = document.createElement('tr');
-    ['商品編號 / 品名', '該據點目前庫存', '本次入庫數', '單位進價', '小計', '刪'].forEach(t => { const th = document.createElement('th'); th.textContent = t; hTr.appendChild(th); });
+    ['商品編號 / 品名', '上架儲位（道－架－層－格）', '該據點目前庫存', '本次入庫數', '單位進價', '小計', '刪'].forEach(t => {
+      const th = document.createElement('th'); th.textContent = t; hTr.appendChild(th);
+    });
     thead.appendChild(hTr); tbl.appendChild(thead);
     const tbody = document.createElement('tbody'); tbody.id = 'po-draft-tbody'; tbl.appendChild(tbody);
     tblWrap.appendChild(tbl); panel.appendChild(tblWrap);
@@ -234,7 +284,9 @@ window.AdminInventoryOps = {
     const histTbl = document.createElement('table');
     const histHead = document.createElement('thead');
     const hhTr = document.createElement('tr');
-    ['入庫時間 / 單號', '據點 / 供應商', '商品編號 / 品名', '入庫數', '進價 / 小計', '待印QR / 操作人'].forEach(t => { const th = document.createElement('th'); th.textContent = t; hhTr.appendChild(th); });
+    ['入庫時間 / 單號', '據點 / 供應商', '商品編號 / 品名', '入庫數', '進價 / 小計', '待印QR / 操作人'].forEach(t => {
+      const th = document.createElement('th'); th.textContent = t; hhTr.appendChild(th);
+    });
     histHead.appendChild(hhTr); histTbl.appendChild(histHead);
     const histBody = document.createElement('tbody'); histBody.id = 'po-history-tbody'; histTbl.appendChild(histBody);
     histWrap.appendChild(histTbl); histBlock.appendChild(histTitle); histBlock.appendChild(histWrap);
@@ -245,14 +297,133 @@ window.AdminInventoryOps = {
   addItemToPurchaseDraft: function(item, addQty) {
     const qty = Math.max(1, parseInt(addQty, 10) || 1);
     const existing = this.purchaseDraft.find(d => d.normId === item.normId);
-    if (existing) existing.qty += qty;
-    else {
+    if (existing) {
+      existing.qty += qty;
+    } else {
       this.purchaseDraft.unshift({
         id: item.id, normId: item.normId, name: item.name || '', qty: qty,
-        unitCost: item.lastCost !== '' && Number.isFinite(Number(item.lastCost)) ? Number(item.lastCost) : 0
+        unitCost: item.lastCost !== '' && Number.isFinite(Number(item.lastCost)) ? Number(item.lastCost) : 0,
+        pendingParts: { aisle: '', rack: '', level: '', bin: '' }
       });
     }
     this._renderPurchaseDraft();
+  },
+
+  sortPurchaseDraftByRoute: function() {
+    if (this.purchaseDraft.length <= 1) return;
+    const loc = this.purchaseLocation;
+    const keyOf = d => {
+      const live = AdminInventory.findItemByQuery(d.id);
+      const existingLoc = this._getItemLocStr(live, loc);
+      const pendingRes = (!existingLoc && this._hasAnyPart(d.pendingParts)) ? this._formatPartsSafe(d.pendingParts) : null;
+      const targetLoc = existingLoc || (pendingRes && pendingRes.ok ? pendingRes.value : '');
+      return AdminInventory._buildLocSortKey(targetLoc);
+    };
+    this.purchaseDraft.sort((a, b) => keyOf(a).localeCompare(keyOf(b)) || String(a.id).localeCompare(String(b.id)));
+    this._renderPurchaseDraft();
+  },
+
+  _buildInlineNewLocationCell: function(draftItem, liveItem) {
+    const wrap = document.createElement('div');
+    if (!draftItem.pendingParts) draftItem.pendingParts = { aisle: '', rack: '', level: '', bin: '' };
+
+    const grid = document.createElement('div');
+    grid.className = 'ops-loc-inline-grid';
+
+    const statusLine = document.createElement('div');
+    statusLine.className = 'ops-loc-inline-status muted';
+
+    const defs = [
+      { key: 'aisle', unit: '道', ph: '01' },
+      { key: 'rack', unit: '架', ph: '02' },
+      { key: 'level', unit: '層', ph: '01' },
+      { key: 'bin', unit: '格', ph: '05' }
+    ];
+    const inpRefs = {};
+
+    const refreshStatus = () => {
+      if (!this._hasAnyPart(draftItem.pendingParts)) {
+        statusLine.className = 'ops-loc-inline-status muted';
+        statusLine.textContent = '⚠️ 未設儲位：可直接填 4 格，入庫時一併寫入';
+        return;
+      }
+      const res = this._formatPartsSafe(draftItem.pendingParts);
+      if (res.ok && res.value) {
+        statusLine.className = 'ops-loc-inline-status ok';
+        statusLine.textContent = `🆕 入庫同步寫入：${res.value}`;
+      } else {
+        statusLine.className = 'ops-loc-inline-status err';
+        statusLine.textContent = '⚠️ ' + (res.error || '格式未完成');
+      }
+    };
+
+    defs.forEach((def, idx) => {
+      const inp = document.createElement('input');
+      inp.type = 'text';
+      inp.className = 'ops-loc-mini-inp';
+      inp.maxLength = 12;
+      inp.placeholder = def.ph;
+      inp.value = draftItem.pendingParts[def.key] || '';
+      inp.setAttribute('aria-label', `${draftItem.id} ${def.unit}`);
+      inpRefs[def.key] = inp;
+
+      inp.addEventListener('paste', e => {
+        const text = (e.clipboardData || window.clipboardData)?.getData('text') || '';
+        if (/[-/_\s道架層格]/.test(text) && window.MeyaLocationWidget) {
+          e.preventDefault();
+          const parsed = MeyaLocationWidget.parse(text);
+          draftItem.pendingParts = parsed;
+          defs.forEach(d => { inpRefs[d.key].value = parsed[d.key] || ''; });
+          refreshStatus();
+        }
+      });
+
+      inp.addEventListener('keydown', e => {
+        if ((e.key === '-' || e.key === '/' || e.key === ' ') && idx < defs.length - 1) {
+          e.preventDefault();
+          inpRefs[defs[idx + 1].key].focus();
+          inpRefs[defs[idx + 1].key].select();
+        }
+      });
+
+      inp.addEventListener('input', () => {
+        const clean = inp.value.replace(/[^a-zA-Z0-9]/g, '').toUpperCase().slice(0, 4);
+        if (inp.value !== clean) inp.value = clean;
+        draftItem.pendingParts[def.key] = clean;
+        refreshStatus();
+      });
+
+      inp.addEventListener('blur', () => {
+        if (window.MeyaLocationWidget && inp.value) {
+          const norm = MeyaLocationWidget.normalizeSegment(inp.value);
+          inp.value = norm;
+          draftItem.pendingParts[def.key] = norm;
+          refreshStatus();
+        }
+      });
+
+      const unit = document.createElement('span');
+      unit.className = 'ops-loc-mini-unit';
+      unit.textContent = def.unit;
+      grid.appendChild(inp);
+      grid.appendChild(unit);
+    });
+
+    if (liveItem) {
+      const btnFull = document.createElement('button');
+      btnFull.type = 'button';
+      btnFull.className = 'btn btn-outline btn-xs';
+      btnFull.style.marginLeft = '4px';
+      btnFull.textContent = '📍';
+      btnFull.title = '開啟雙據點儲位設定視窗';
+      btnFull.addEventListener('click', () => AdminInventory.openLocationEditor(liveItem));
+      grid.appendChild(btnFull);
+    }
+
+    refreshStatus();
+    wrap.appendChild(grid);
+    wrap.appendChild(statusLine);
+    return wrap;
   },
 
   _renderPurchaseDraft: function() {
@@ -265,7 +436,7 @@ window.AdminInventoryOps = {
     const locTag = this.purchaseLocation === '門市' ? '🟩 門市' : '🟦 倉庫';
     if (this.purchaseDraft.length === 0) {
       const tr = document.createElement('tr');
-      const td = document.createElement('td'); td.colSpan = 6; td.className = 'empty-cell';
+      const td = document.createElement('td'); td.colSpan = 7; td.className = 'empty-cell';
       td.textContent = `尚無進貨明細（本次將入庫至 ${locTag}）`;
       tr.appendChild(td); tbody.appendChild(tr);
       if (sumEl) sumEl.textContent = `入庫據點：${locTag} ｜ 0 項，共 0 件，預估成本 NT$ 0`;
@@ -273,10 +444,11 @@ window.AdminInventoryOps = {
       return;
     }
 
-    let totalQty = 0, totalCost = 0;
+    let totalQty = 0, totalCost = 0, existingLocCnt = 0, pendingLocCnt = 0;
     this.purchaseDraft.forEach((d, idx) => {
       const live = AdminInventory.findItemByQuery(d.id);
       const st = this._getItemLocStock(live, this.purchaseLocation);
+      const curLoc = this._getItemLocStr(live, this.purchaseLocation);
       const sub = Math.round(d.qty * (Number(d.unitCost) || 0) * 100) / 100;
       totalQty += d.qty; totalCost += sub;
 
@@ -286,7 +458,35 @@ window.AdminInventoryOps = {
       const nEl = document.createElement('div'); nEl.style.cssText = 'font-size:12px; color:#475569;'; nEl.textContent = d.name;
       tdProd.appendChild(idEl); tdProd.appendChild(nEl);
 
+      // 上架儲位欄：已有原儲位顯示大徽章與「請放回同位置」提示；未設則直接提供 4 格精簡輸入框
+      const tdLoc = document.createElement('td');
+      if (curLoc) {
+        existingLocCnt++;
+        const box = document.createElement('div');
+        box.className = 'ops-loc-existing';
+        const topLine = document.createElement('div');
+        topLine.style.cssText = 'display:flex; align-items:center; gap:6px; flex-wrap:wrap;';
+        topLine.appendChild(AdminInventory.createLocBadge(curLoc, this.purchaseLocation, { noPrefix: true }));
+        const btnEdit = document.createElement('button');
+        btnEdit.type = 'button'; btnEdit.className = 'btn btn-outline btn-xs'; btnEdit.textContent = '✏️ 改位';
+        btnEdit.addEventListener('click', () => AdminInventory.openLocationEditor(live));
+        topLine.appendChild(btnEdit);
+
+        const hint = document.createElement('div');
+        hint.className = 'ops-loc-putback-hint';
+        hint.textContent = '✅ 既有品項：入庫請放回原儲位';
+        box.appendChild(topLine); box.appendChild(hint);
+        tdLoc.appendChild(box);
+      } else {
+        if (this._hasAnyPart(d.pendingParts)) {
+          const chk = this._formatPartsSafe(d.pendingParts);
+          if (chk.ok && chk.value) pendingLocCnt++;
+        }
+        tdLoc.appendChild(this._buildInlineNewLocationCell(d, live));
+      }
+
       const tdNow = document.createElement('td');
+      tdNow.style.whiteSpace = 'nowrap';
       tdNow.textContent = `${locTag} 實 ${st.phys} / 可用 ${st.avail}`;
 
       const tdQty = document.createElement('td');
@@ -295,32 +495,57 @@ window.AdminInventoryOps = {
       tdQty.appendChild(qInp);
 
       const tdCost = document.createElement('td');
-      const cInp = document.createElement('input'); cInp.type = 'number'; cInp.min = '0'; cInp.step = 'any'; cInp.className = 'input-ctrl'; cInp.style.width = '90px'; cInp.value = String(d.unitCost);
+      const cInp = document.createElement('input'); cInp.type = 'number'; cInp.min = '0'; cInp.step = 'any'; cInp.className = 'input-ctrl'; cInp.style.width = '88px'; cInp.value = String(d.unitCost);
       cInp.addEventListener('change', () => { const n = Number(cInp.value); d.unitCost = (Number.isFinite(n) && n >= 0) ? Math.round(n * 100) / 100 : 0; this._renderPurchaseDraft(); });
       tdCost.appendChild(cInp);
 
-      const tdSub = document.createElement('td'); tdSub.textContent = 'NT$ ' + sub.toLocaleString();
+      const tdSub = document.createElement('td'); tdSub.style.whiteSpace = 'nowrap'; tdSub.textContent = 'NT$ ' + sub.toLocaleString();
       const tdRm = document.createElement('td');
       const rmBtn = document.createElement('button'); rmBtn.type = 'button'; rmBtn.className = 'btn btn-danger btn-xs'; rmBtn.textContent = '✕';
       rmBtn.addEventListener('click', () => { this.purchaseDraft.splice(idx, 1); this._renderPurchaseDraft(); });
       tdRm.appendChild(rmBtn);
 
-      tr.appendChild(tdProd); tr.appendChild(tdNow); tr.appendChild(tdQty); tr.appendChild(tdCost); tr.appendChild(tdSub); tr.appendChild(tdRm);
+      tr.appendChild(tdProd); tr.appendChild(tdLoc); tr.appendChild(tdNow);
+      tr.appendChild(tdQty); tr.appendChild(tdCost); tr.appendChild(tdSub); tr.appendChild(tdRm);
       tbody.appendChild(tr);
     });
 
-    if (sumEl) sumEl.textContent = `入庫據點：${locTag} ｜ ${this.purchaseDraft.length} 項，總入庫 +${totalQty} 件，總成本 NT$ ${Math.round(totalCost).toLocaleString()}`;
+    const locSummary = `原位歸放 ${existingLocCnt} 款` + (pendingLocCnt > 0 ? `・新設儲位 ${pendingLocCnt} 款` : '');
+    if (sumEl) sumEl.textContent = `入庫據點：${locTag} ｜ ${this.purchaseDraft.length} 項（+${totalQty} 件，${locSummary}）｜ 總成本 NT$ ${Math.round(totalCost).toLocaleString()}`;
     if (submitBtn) submitBtn.disabled = false;
   },
 
   submitPurchaseInbound: async function() {
     if (this.isSubmittingPurchase || this.purchaseDraft.length === 0) return;
+
+    // 預檢行內新設儲位格式，避免寫入半套資料
+    const pendingLocUpdates = [];
+    for (let i = 0; i < this.purchaseDraft.length; i++) {
+      const d = this.purchaseDraft[i];
+      const live = AdminInventory.findItemByQuery(d.id);
+      const existingLoc = this._getItemLocStr(live, this.purchaseLocation);
+      if (!existingLoc && this._hasAnyPart(d.pendingParts)) {
+        const chk = this._formatPartsSafe(d.pendingParts);
+        if (!chk.ok) {
+          alert(`商品 [${d.id}] 的新設儲位格式有誤：${chk.error}\n請補齊後再提交進貨入庫（或清空該列儲位欄）。`);
+          return;
+        }
+        if (chk.value) {
+          const itemPayload = { productId: d.id };
+          if (this.purchaseLocation === '門市') itemPayload.stLocation = chk.value;
+          else itemPayload.whLocation = chk.value;
+          pendingLocUpdates.push(itemPayload);
+        }
+      }
+    }
+
     const supplier = (document.getElementById('po-supplier-input')?.value || '').trim();
     const note = (document.getElementById('po-note-input')?.value || '').trim();
     const sendToLabelQueue = Boolean(document.getElementById('po-send-qr-chk')?.checked);
     const totalQty = this.purchaseDraft.reduce((s, d) => s + d.qty, 0);
 
-    if (!confirm(`確定進貨入庫至【${this.purchaseLocation}】嗎？\n• 共 ${this.purchaseDraft.length} 項（+${totalQty} 件）\n• 同步待印 QR：${sendToLabelQueue ? '是' : '否'}`)) return;
+    const locPrompt = pendingLocUpdates.length > 0 ? `\n• 同步寫入【${this.purchaseLocation}】新設儲位：${pendingLocUpdates.length} 款` : '';
+    if (!confirm(`確定進貨入庫至【${this.purchaseLocation}】嗎？\n• 共 ${this.purchaseDraft.length} 項（+${totalQty} 件）\n• 同步待印 QR：${sendToLabelQueue ? '是' : '否'}${locPrompt}`)) return;
 
     this.isSubmittingPurchase = true;
     const btn = document.getElementById('btn-po-submit');
@@ -334,7 +559,25 @@ window.AdminInventoryOps = {
       });
       if (json.status !== 'success') { if (AdminCore.handleAuthFailure(json.message)) return; throw new Error(json.message); }
       const d = json.data || {};
-      alert(`✅ 進貨入庫完成（據點：${d.location || this.purchaseLocation}）！單號：${d.purchaseId || ''}${d.labelQueueMessage ? '\n• ' + d.labelQueueMessage : ''}`);
+
+      let locMsg = '';
+      if (pendingLocUpdates.length > 0) {
+        try {
+          const locJson = await AdminCore.apiPost('batchUpdateLocations', {
+            items: pendingLocUpdates,
+            note: `進貨單 ${d.purchaseId || ''} 入庫指定儲位`
+          });
+          if (locJson.status === 'success') {
+            locMsg = `\n• 📍 已同步寫入 ${locJson.data?.updatedCount || pendingLocUpdates.length} 款新儲位並留存異動紀錄`;
+          } else {
+            locMsg = `\n• ⚠️ 入庫成功，但儲位寫入異常：${locJson.message || '請至總覽補設'}`;
+          }
+        } catch (locErr) {
+          locMsg = `\n• ⚠️ 入庫成功，但儲位寫入失敗：${locErr.message}`;
+        }
+      }
+
+      alert(`✅ 進貨入庫完成（據點：${d.location || this.purchaseLocation}）！單號：${d.purchaseId || ''}${d.labelQueueMessage ? '\n• ' + d.labelQueueMessage : ''}${locMsg}`);
       this.purchaseDraft = [];
       const noteEl = document.getElementById('po-note-input'); if (noteEl) noteEl.value = '';
       await AdminInventory.loadOverview();
@@ -374,7 +617,7 @@ window.AdminInventoryOps = {
     });
   },
 
-  // ================= 2. 分據點 QR 實地盤點面板 =================
+  // ================= 2. 分據點 QR 實地盤點面板（支援整道載入與動線排序） =================
 
   _buildStocktakePanel: function() {
     const panel = document.createElement('div');
@@ -394,7 +637,11 @@ window.AdminInventoryOps = {
     [{ v: '倉庫', l: '🟦 盤點據點：倉庫' }, { v: '門市', l: '🟩 盤點據點：門市' }].forEach(o => {
       const opt = document.createElement('option'); opt.value = o.v; opt.textContent = o.l; locSel.appendChild(opt);
     });
-    locSel.addEventListener('change', () => { this.stocktakeLocation = locSel.value; this._renderStocktakeDraft(); });
+    locSel.addEventListener('change', () => {
+      this.stocktakeLocation = locSel.value;
+      this._syncStocktakeAisleOptions();
+      this._renderStocktakeDraft();
+    });
 
     const modeGroup = document.createElement('div'); modeGroup.className = 'inv-mode-toggle';
     const bAdd = document.createElement('button'); bAdd.type = 'button'; bAdd.id = 'btn-st-mode-add'; bAdd.className = 'active'; bAdd.textContent = '📷 連刷累加 (+1)';
@@ -403,10 +650,20 @@ window.AdminInventoryOps = {
     bSet.addEventListener('click', () => this._setStocktakeMode('manual_set'));
     modeGroup.appendChild(bAdd); modeGroup.appendChild(bSet);
 
-    leftGrp.appendChild(locSel); leftGrp.appendChild(modeGroup);
+    // 依走道整批載入循環盤點工具
+    const aisleSel = document.createElement('select');
+    aisleSel.id = 'st-aisle-load-select';
+    aisleSel.className = 'input-ctrl';
+    const btnLoadAisle = document.createElement('button');
+    btnLoadAisle.type = 'button'; btnLoadAisle.className = 'btn btn-info btn-xs';
+    btnLoadAisle.textContent = '📥 載入整道盤點';
+    btnLoadAisle.addEventListener('click', () => this.loadAisleIntoStocktake());
 
-    const noteInp = document.createElement('input'); noteInp.type = 'text'; noteInp.id = 'st-batch-note'; noteInp.className = 'input-ctrl'; noteInp.style.minWidth = '210px';
-    noteInp.placeholder = '盤點批次備註（例：12 月倉庫盤點）';
+    leftGrp.appendChild(locSel); leftGrp.appendChild(modeGroup);
+    leftGrp.appendChild(aisleSel); leftGrp.appendChild(btnLoadAisle);
+
+    const noteInp = document.createElement('input'); noteInp.type = 'text'; noteInp.id = 'st-batch-note'; noteInp.className = 'input-ctrl'; noteInp.style.minWidth = '200px';
+    noteInp.placeholder = '盤點批次備註（例：01道循環盤點）';
     topRow.appendChild(leftGrp); topRow.appendChild(noteInp);
     panel.appendChild(topRow);
 
@@ -417,6 +674,8 @@ window.AdminInventoryOps = {
     const acList = document.createElement('div'); acList.className = 'inv-autocomplete-list';
     acWrap.appendChild(scanInp); acWrap.appendChild(acList);
     const addBtn = document.createElement('button'); addBtn.type = 'button'; addBtn.className = 'btn btn-primary'; addBtn.textContent = '＋ 加入盤點';
+    const sortStBtn = document.createElement('button'); sortStBtn.type = 'button'; sortStBtn.className = 'btn btn-outline'; sortStBtn.textContent = '🧭 依儲位動線排序';
+    sortStBtn.addEventListener('click', () => this.sortStocktakeDraftByRoute());
 
     const handleStEnter = rawVal => {
       const exact = AdminInventory.findItemByQuery(rawVal);
@@ -427,19 +686,21 @@ window.AdminInventoryOps = {
     };
 
     AdminInventory.bindHybridScanInput(scanInp, handleStEnter, val => {
-      this._renderAutocomplete(acList, val, item => {
+      this._renderAutocomplete(acList, val, this.stocktakeLocation, item => {
         this._addItemToStocktakeDraft(item); scanInp.value = ''; acList.classList.remove('open'); scanInp.focus();
       });
     });
     addBtn.addEventListener('click', () => { if (scanInp.value.trim()) handleStEnter(scanInp.value.trim()); });
-    scanBar.appendChild(acWrap); scanBar.appendChild(addBtn);
+    scanBar.appendChild(acWrap); scanBar.appendChild(addBtn); scanBar.appendChild(sortStBtn);
     panel.appendChild(scanBar);
 
     const tblWrap = document.createElement('div'); tblWrap.className = 'table-wrap';
     const tbl = document.createElement('table');
     const thead = document.createElement('thead');
     const hTr = document.createElement('tr');
-    ['商品編號 / 品名', '該據點系統實體', '該據點預扣', '實盤數量', '盈虧差異 / 風險', '單項備註', '刪'].forEach(t => { const th = document.createElement('th'); th.textContent = t; hTr.appendChild(th); });
+    ['商品編號 / 品名', '該據點儲位（道－架－層－格）', '系統實體 / 預扣', '實盤數量', '盈虧差異 / 風險', '單項備註', '刪'].forEach(t => {
+      const th = document.createElement('th'); th.textContent = t; hTr.appendChild(th);
+    });
     thead.appendChild(hTr); tbl.appendChild(thead);
     const tbody = document.createElement('tbody'); tbody.id = 'st-draft-tbody'; tbl.appendChild(tbody);
     tblWrap.appendChild(tbl); panel.appendChild(tblWrap);
@@ -461,12 +722,78 @@ window.AdminInventoryOps = {
     const histTbl = document.createElement('table');
     const histHead = document.createElement('thead');
     const hhTr = document.createElement('tr');
-    ['盤點時間 / 單號', '據點 / 商品', '盤前系統', '實盤數量', '盈虧差異', '盤點人 / 備註'].forEach(t => { const th = document.createElement('th'); th.textContent = t; hhTr.appendChild(th); });
+    ['盤點時間 / 單號', '據點 / 商品', '盤前系統', '實盤數量', '盈虧差異', '盤點人 / 備註'].forEach(t => {
+      const th = document.createElement('th'); th.textContent = t; hhTr.appendChild(th);
+    });
     histHead.appendChild(hhTr); histTbl.appendChild(histHead);
     const histBody = document.createElement('tbody'); histBody.id = 'st-history-tbody'; histTbl.appendChild(histBody);
     histWrap.appendChild(histTbl); histBlock.appendChild(histTitle); histBlock.appendChild(histWrap);
     panel.appendChild(histBlock);
     return panel;
+  },
+
+  _syncStocktakeAisleOptions: function() {
+    const sel = document.getElementById('st-aisle-load-select');
+    if (!sel) return;
+    sel.textContent = '';
+    const isStore = this.stocktakeLocation === '門市';
+    const aisles = (AdminInventory.locationAisles && (isStore ? AdminInventory.locationAisles.st : AdminInventory.locationAisles.wh)) || [];
+    const ph = document.createElement('option');
+    ph.value = '';
+    ph.textContent = aisles.length > 0 ? `選擇${this.stocktakeLocation}走道整批盤點...` : `（${this.stocktakeLocation}尚無已設走道）`;
+    sel.appendChild(ph);
+    aisles.forEach(a => {
+      const opt = document.createElement('option');
+      opt.value = a;
+      opt.textContent = `${isStore ? '🟩' : '🟦'} ${a}`;
+      sel.appendChild(opt);
+    });
+  },
+
+  loadAisleIntoStocktake: function() {
+    const sel = document.getElementById('st-aisle-load-select');
+    const aisle = sel ? sel.value : '';
+    if (!aisle) { alert('請先從下拉選單選擇要循環盤點的走道（例如 01道）！'); return; }
+
+    const loc = this.stocktakeLocation;
+    const matched = (AdminInventory.items || [])
+      .filter(it => AdminInventory._extractAisleLabel(this._getItemLocStr(it, loc)) === aisle)
+      .sort((a, b) => {
+        const ka = loc === '門市' ? (a.stSortKey || 'ZZZZ') : (a.whSortKey || 'ZZZZ');
+        const kb = loc === '門市' ? (b.stSortKey || 'ZZZZ') : (b.whSortKey || 'ZZZZ');
+        return String(ka).localeCompare(String(kb)) || String(a.id).localeCompare(String(b.id));
+      });
+
+    if (matched.length === 0) { alert(`【${loc}】${aisle} 目前沒有商品紀錄`); return; }
+    const initDesc = this.stocktakeMode === 'scan_add'
+      ? '實盤初值將設為 0（供逐件掃碼累加）'
+      : '實盤初值將先帶入系統現有實體數（供手填微調）';
+    if (!confirm(`確定載入【${loc}】${aisle} 共 ${matched.length} 款商品至盤點清單（已按 架➔層➔格 排序）？\n• ${initDesc}`)) return;
+
+    const existingSet = {};
+    this.stocktakeDraft.forEach(d => { existingSet[d.normId] = true; });
+    matched.forEach(it => {
+      if (existingSet[it.normId]) return;
+      const st = this._getItemLocStock(it, loc);
+      this.stocktakeDraft.push({
+        id: it.id, normId: it.normId, name: it.name || '',
+        countedQty: this.stocktakeMode === 'scan_add' ? 0 : st.phys, note: ''
+      });
+    });
+
+    const noteInp = document.getElementById('st-batch-note');
+    if (noteInp && !noteInp.value.trim()) noteInp.value = `${loc} ${aisle} 循環盤點`;
+    this.sortStocktakeDraftByRoute();
+  },
+
+  sortStocktakeDraftByRoute: function() {
+    const loc = this.stocktakeLocation;
+    const keyOf = d => {
+      const live = AdminInventory.findItemByQuery(d.id);
+      return AdminInventory._buildLocSortKey(this._getItemLocStr(live, loc));
+    };
+    this.stocktakeDraft.sort((a, b) => keyOf(a).localeCompare(keyOf(b)) || String(a.id).localeCompare(String(b.id)));
+    this._renderStocktakeDraft();
   },
 
   _setStocktakeMode: function(mode) {
@@ -500,7 +827,7 @@ window.AdminInventoryOps = {
     const locTag = this.stocktakeLocation === '門市' ? '🟩 門市' : '🟦 倉庫';
     if (this.stocktakeDraft.length === 0) {
       const tr = document.createElement('tr'); const td = document.createElement('td'); td.colSpan = 7; td.className = 'empty-cell';
-      td.textContent = `尚無待校準項目（盤點據點：${locTag}）`;
+      td.textContent = `尚無待校準項目（盤點據點：${locTag}；可掃碼逐件盤點或上方選走道一次載入）`;
       tr.appendChild(td); tbody.appendChild(tr);
       if (sumEl) sumEl.textContent = `盤點據點：${locTag} ｜ 待校準 0 項`;
       if (submitBtn) submitBtn.disabled = true;
@@ -511,6 +838,7 @@ window.AdminInventoryOps = {
     this.stocktakeDraft.forEach((d, idx) => {
       const live = AdminInventory.findItemByQuery(d.id);
       const st = this._getItemLocStock(live, this.stocktakeLocation);
+      const curLoc = this._getItemLocStr(live, this.stocktakeLocation);
       const diff = d.countedQty - st.phys;
       if (diff > 0) gainCnt++; else if (diff < 0) lossCnt++; else exactCnt++;
       const hasRisk = d.countedQty < st.resv;
@@ -522,8 +850,23 @@ window.AdminInventoryOps = {
       const nEl = document.createElement('div'); nEl.style.cssText = 'font-size:12px; color:#475569;'; nEl.textContent = d.name;
       tdProd.appendChild(idEl); tdProd.appendChild(nEl);
 
-      const tdSys = document.createElement('td'); tdSys.textContent = String(st.phys);
-      const tdResv = document.createElement('td'); tdResv.textContent = String(st.resv);
+      const tdLoc = document.createElement('td');
+      const locWrap = document.createElement('div');
+      locWrap.style.cssText = 'display:flex; align-items:center; gap:6px; flex-wrap:wrap;';
+      locWrap.appendChild(AdminInventory.createLocBadge(curLoc, this.stocktakeLocation, { noPrefix: true }));
+      if (live) {
+        const bLoc = document.createElement('button');
+        bLoc.type = 'button'; bLoc.className = 'btn btn-outline btn-xs';
+        bLoc.textContent = curLoc ? '✏️' : '＋設位';
+        bLoc.title = '設定或修改此商品四層儲位';
+        bLoc.addEventListener('click', () => AdminInventory.openLocationEditor(live));
+        locWrap.appendChild(bLoc);
+      }
+      tdLoc.appendChild(locWrap);
+
+      const tdSys = document.createElement('td');
+      tdSys.style.whiteSpace = 'nowrap';
+      tdSys.textContent = `實 ${st.phys} ／ 扣 ${st.resv}`;
 
       const tdCnt = document.createElement('td');
       const cInp = document.createElement('input'); cInp.type = 'number'; cInp.min = '0'; cInp.className = 'input-ctrl'; cInp.style.width = '76px'; cInp.value = String(d.countedQty);
@@ -551,7 +894,8 @@ window.AdminInventoryOps = {
       rmBtn.addEventListener('click', () => { this.stocktakeDraft.splice(idx, 1); this._renderStocktakeDraft(); });
       tdRm.appendChild(rmBtn);
 
-      tr.appendChild(tdProd); tr.appendChild(tdSys); tr.appendChild(tdResv); tr.appendChild(tdCnt); tr.appendChild(tdDiff); tr.appendChild(tdNote); tr.appendChild(tdRm);
+      tr.appendChild(tdProd); tr.appendChild(tdLoc); tr.appendChild(tdSys); tr.appendChild(tdCnt);
+      tr.appendChild(tdDiff); tr.appendChild(tdNote); tr.appendChild(tdRm);
       tbody.appendChild(tr);
     });
 
