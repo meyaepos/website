@@ -1,11 +1,11 @@
 /**
  * 檔案路徑：/js/mobile/stock-cashier.js
- * 模組：手機端「模式 3：雙據點即時查貨、四層儲位維護與 QR 實地盤點」＋「模式 4：現場快速收銀結帳」
+ * 模組：手機端「模式 3：雙據點即時查貨、四層儲位維護與 QR 實地盤點」＋「模式 4：現場快速收銀（對標門市 POS／倉庫 POS）」
  *
  * 內建第一階段基礎資安防護：
  * 1. 全檔採用純 DOM (createElement + textContent) 安全建構，零 innerHTML 防 XSS
  * 2. 儲位更新、實地盤點提交與快速收銀結帳一律經 MobileOps.apiPost（POST JSON Body 驗證 Session）
- * 3. 前端預檢統編、手機條碼載具、儲位格式與據點庫存，最終金額、特價品防重折與儲位消毒由後端權威重算
+ * 3. 前端預檢統編、手機條碼載具、儲位格式與據點庫存，最終金額、扣倉鎖定、特價品防重折與儲位消毒由後端權威重算
  * 4. 登出時主動清空盤點草稿、查貨紀錄與收銀購物車，防共用手機殘留資料
  */
 window.MobileStockCashier = {
@@ -18,7 +18,7 @@ window.MobileStockCashier = {
   stocktakeNote: '',
 
   // 模式 4：手機快速收銀狀態
-  posLocation: '倉庫',
+  posLocation: '門市',
   posMemberId: '',
   posCart: [],           // [{ productId, normId, name, isSpecialPrice, baseUnitPrice, itemDiscountRate, unitPrice, qty }]
   posPayment: '現金',
@@ -52,7 +52,7 @@ window.MobileStockCashier = {
     this.posDiscountMode = 'AMOUNT';
     this.posDiscountRate = 100;
     this.posDiscountAmount = 0;
-    this.posInvoiceType = '二聯式';
+    this.posInvoiceType = this.posLocation === '倉庫' ? '三聯式' : '二聯式';
     this.posInvoiceTaxId = '';
     this.posCarrierType = '紙本';
     this.posCarrierCode = '';
@@ -423,7 +423,7 @@ window.MobileStockCashier = {
     }
   },
 
-  // ================= 2. 模式 4：手機現場快速收銀結帳 =================
+  // ================= 2. 模式 4：手機現場快速收銀結帳（門市 POS ／ 倉庫 POS） =================
 
   handlePosScan: function(normCode) {
     const prod = MobileOps.findProduct(normCode) || (MobileOps.searchProducts(normCode, 1)[0] || null);
@@ -512,27 +512,44 @@ window.MobileStockCashier = {
     this.renderPosTab();
   },
 
+  _switchPosLocation: function(nextLoc) {
+    if (this.posLocation === nextLoc) return;
+    if (this.posCart.length > 0 && !confirm(`切換為【${nextLoc === '門市' ? '門市 POS' : '倉庫 POS'}】將重新檢核各商品於${nextLoc}的可用庫存，確定切換嗎？`)) {
+      return;
+    }
+    this.posLocation = nextLoc;
+    if (!this.posMemberId) {
+      this.posInvoiceType = nextLoc === '倉庫' ? '三聯式' : '二聯式';
+    }
+    this.renderPosTab();
+  },
+
   renderPosTab: function() {
     const root = document.getElementById('m-pos-root');
     if (!root) return;
     root.textContent = '';
 
-    const locBar = document.createElement('div'); locBar.className = 'm-loc-toggle';
-    const bWh = document.createElement('button'); bWh.type = 'button';
-    bWh.className = 'm-loc-opt' + (this.posLocation === '倉庫' ? ' active-wh' : '');
-    bWh.textContent = '🟦 倉庫出貨';
-    bWh.addEventListener('click', () => { this.posLocation = '倉庫'; this.renderPosTab(); });
+    const isStore = this.posLocation === '門市';
+    const channelLabel = isStore ? '門市 POS' : '倉庫 POS';
 
+    const locBar = document.createElement('div'); locBar.className = 'm-loc-toggle';
     const bSt = document.createElement('button'); bSt.type = 'button';
-    bSt.className = 'm-loc-opt' + (this.posLocation === '門市' ? ' active-st' : '');
-    bSt.textContent = '🟩 門市出貨';
-    bSt.addEventListener('click', () => { this.posLocation = '門市'; this.renderPosTab(); });
-    locBar.appendChild(bWh); locBar.appendChild(bSt);
+    bSt.className = 'm-loc-opt' + (isStore ? ' active-st' : '');
+    bSt.textContent = '🟩 門市 POS（扣門市）';
+    bSt.addEventListener('click', () => this._switchPosLocation('門市'));
+
+    const bWh = document.createElement('button'); bWh.type = 'button';
+    bWh.className = 'm-loc-opt' + (!isStore ? ' active-wh' : '');
+    bWh.textContent = '🟦 倉庫 POS（扣倉庫）';
+    bWh.addEventListener('click', () => this._switchPosLocation('倉庫'));
+    locBar.appendChild(bSt); locBar.appendChild(bWh);
     root.appendChild(locBar);
 
     const custCard = document.createElement('div'); custCard.className = 'm-card';
     const custSel = document.createElement('select'); custSel.className = 'm-select';
-    const walkOpt = document.createElement('option'); walkOpt.value = ''; walkOpt.textContent = '🚶 現場散客（免會員・依定價）';
+    const walkOpt = document.createElement('option');
+    walkOpt.value = '';
+    walkOpt.textContent = isStore ? '🛍️ 門市一般客（免會員・依定價）' : '📦 倉庫臨時批發客戶（依定價）';
     custSel.appendChild(walkOpt);
     (MobileOps.members || []).forEach(m => {
       const o = document.createElement('option');
@@ -549,7 +566,7 @@ window.MobileStockCashier = {
     if (this.posCart.length === 0) {
       const empty = document.createElement('div');
       empty.className = 'm-card m-empty';
-      empty.textContent = `收銀籃為空（扣帳據點：${this.posLocation}），請點上方「📷 掃碼」刷商品 QR 加入`;
+      empty.textContent = `【${channelLabel}】收銀籃為空（鎖定扣除 ${this.posLocation} 庫存），請點上方「📷 掃碼」刷商品 QR 加入`;
       root.appendChild(empty);
       return;
     }
@@ -577,7 +594,7 @@ window.MobileStockCashier = {
 
       const nEl = document.createElement('div');
       nEl.style.cssText = 'font-size:12.5px; color:#475569; margin:4px 0 8px;';
-      const curLocText = live ? (this.posLocation === '門市' ? live.stLocation : live.whLocation) : '';
+      const curLocText = live ? (isStore ? live.stLocation : live.whLocation) : '';
       nEl.textContent = `${it.name} ｜ ${this.posLocation}可用 ${avail}` +
         (curLocText ? ` ｜ 📍${curLocText}` : '') +
         (it.qty > avail ? ' ⚠️ 超出庫存' : '');
@@ -754,7 +771,7 @@ window.MobileStockCashier = {
 
     const bGo = document.createElement('button'); bGo.type = 'button'; bGo.id = 'm-btn-pos-checkout';
     bGo.className = 'm-btn m-btn-success'; bGo.disabled = hasExceed || this.posCart.length === 0;
-    bGo.textContent = `✅ 確認結帳（${this.posPayment} ${MobileOps.fmtMoney(fin.netTotal)}）`;
+    bGo.textContent = `✅ ${channelLabel} 結帳（${this.posPayment} ${MobileOps.fmtMoney(fin.netTotal)}）`;
     bGo.addEventListener('click', () => this.submitPosCheckout());
 
     btnRow.appendChild(bClr); btnRow.appendChild(bGo);
@@ -774,10 +791,12 @@ window.MobileStockCashier = {
       return;
     }
 
+    const isStore = this.posLocation === '門市';
+    const channelLabel = isStore ? '門市 POS' : '倉庫 POS';
     const fin = this._calcPosSummary();
     const memberObj = this._getSelectedMember();
     const salesPerson = (MobileOps.admin && MobileOps.admin.name) ? MobileOps.admin.name : '現場人員';
-    if (!confirm(`確定完成手機現場結帳？\n• 據點：${this.posLocation} ｜ 收款：${this.posPayment}\n• 實收：${MobileOps.fmtMoney(fin.netTotal)}`)) return;
+    if (!confirm(`確定完成【${channelLabel}】手機結帳？\n• 扣帳據點：${this.posLocation} ｜ 收款：${this.posPayment}\n• 實收：${MobileOps.fmtMoney(fin.netTotal)}`)) return;
 
     MobileOps.isSubmitting = true;
     const btn = document.getElementById('m-btn-pos-checkout');
@@ -785,16 +804,16 @@ window.MobileStockCashier = {
 
     try {
       const json = await MobileOps.apiPost('createDirectSale', {
-        channel: '現場散客',
+        channel: channelLabel,
         location: this.posLocation,
         salesPerson: salesPerson,
         paymentMethod: this.posPayment,
         paymentStatus: '已結清',
         paymentNote: this.posPayNote.trim(),
-        note: '手機快速收銀' + (this.posNote ? '｜' + this.posNote : ''),
+        note: `手機 ${channelLabel}` + (this.posNote ? '｜' + this.posNote : ''),
         member_id: memberObj ? memberObj.member_id : '',
         matchKey: memberObj ? memberObj.matchKey : '',
-        customerName: memberObj ? memberObj.name : '現場散客',
+        customerName: memberObj ? memberObj.name : (isStore ? '門市一般客' : '倉庫批發客戶'),
         orderDiscountMode: this.posDiscountMode,
         orderDiscountRate: this.posDiscountRate / 100,
         discountAmount: this.posDiscountAmount,
@@ -811,7 +830,7 @@ window.MobileStockCashier = {
 
       const d = json.data || {};
       MobileOps.feedback('ok');
-      MobileOps.showToast(`✅ 結帳完成！單號 ${d.sale_id || ''}`, 'ok');
+      MobileOps.showToast(`✅ ${channelLabel} 結帳完成！單號 ${d.sale_id || ''}`, 'ok');
       if (d.tierUpgrade) alert(`🎉 會員消費達標，自動升級為【${d.tierUpgrade}】！`);
       this._resetPosDraft();
       await MobileOps.loadAllData(false);
