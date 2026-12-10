@@ -72,6 +72,12 @@ window.AdminReports = {
     return '"' + s.replace(/"/g, '""') + '"';
   },
 
+  _getFilterScopeLabel: function() {
+    const chLabel = this.channelFilter === 'ALL' ? '全部管道' : this.channelFilter;
+    const spLabel = this.salespersonFilter === 'ALL' ? '全部人員' : this.salespersonFilter;
+    return `${chLabel} ／ ${spLabel}`;
+  },
+
   _ensureStyles: function() {
     if (document.getElementById('meya-rpt-boss-style')) return;
     const style = document.createElement('style');
@@ -117,7 +123,7 @@ window.AdminReports = {
     h3.textContent = '業績報表（日／週／月一鍵查詢 ＋ 完整商品銷售詳表）';
     const desc = document.createElement('p');
     desc.className = 'card-desc';
-    desc.textContent = '點擊日／週／月或指定區間立即統計淨銷售額、結帳筆數、總件數與退換貨沖銷，並可展開全品項銷售詳表。';
+    desc.textContent = '點擊日／週／月或指定區間立即統計淨銷售額、結帳筆數、總件數與退換貨沖銷，並可依門市 POS、倉庫 POS 與訂單轉銷分流檢視。';
     titleWrap.appendChild(h3); titleWrap.appendChild(desc);
 
     const tools = document.createElement('div');
@@ -187,8 +193,17 @@ window.AdminReports = {
 
     const chanSel = document.createElement('select');
     chanSel.id = 'rpt-channel-filter'; chanSel.className = 'input-ctrl';
-    ['ALL', '現場散客', '倉庫訂單轉銷', '倉庫直接銷售'].forEach(c => {
-      const opt = document.createElement('option'); opt.value = c; opt.textContent = c === 'ALL' ? '全部管道' : c; chanSel.appendChild(opt);
+    [
+      { v: 'ALL', l: '全部管道（門市＋倉庫）' },
+      { v: '門市 POS', l: '🟩 門市 POS' },
+      { v: '倉庫 POS', l: '🟦 倉庫 POS' },
+      { v: '倉庫訂單轉銷', l: '📦 倉庫訂單轉銷' },
+      { v: '換貨補單', l: '🔄 換貨補單' }
+    ].forEach(c => {
+      const opt = document.createElement('option');
+      opt.value = c.v;
+      opt.textContent = c.l;
+      chanSel.appendChild(opt);
     });
     chanSel.addEventListener('change', () => { this.channelFilter = chanSel.value; this.loadReport(); });
 
@@ -350,7 +365,7 @@ window.AdminReports = {
     ctaBar.className = 'rpt-detail-cta';
     const ctaText = document.createElement('div');
     ctaText.style.cssText = 'font-size:13px; color:#166534; font-weight:600;';
-    ctaText.textContent = `📊 本區間共銷售 ${detailCount} 款商品（淨售出 ${k.totalSoldUnits || 0} 件・淨額 ${this._fmtMoney(k.totalNetRevenue)}），點擊右側立即檢視每一款商品銷售件數、金額與雙據點庫存。`;
+    ctaText.textContent = `📊 本區間【${this._getFilterScopeLabel()}】共銷售 ${detailCount} 款商品（淨售出 ${k.totalSoldUnits || 0} 件・淨額 ${this._fmtMoney(k.totalNetRevenue)}），點擊右側檢視全品項明細。`;
     const ctaBtns = document.createElement('div');
     ctaBtns.className = 'toolbar-group'; ctaBtns.style.gap = '8px';
 
@@ -602,7 +617,7 @@ window.AdminReports = {
 
     const titleEl = document.getElementById('rpt-detail-modal-title');
     if (titleEl && this.reportData.range) {
-      titleEl.textContent = `📋 完整商品銷售詳表 — ${this.reportData.range.label}`;
+      titleEl.textContent = `📋 完整商品銷售詳表 — ${this.reportData.range.label}（${this._getFilterScopeLabel()}）`;
     }
 
     const cSel = document.getElementById('rpt-detail-cat');
@@ -738,7 +753,7 @@ window.AdminReports = {
 
     ctx.fillStyle = '#475569';
     ctx.font = '15px "Noto Sans TC", sans-serif';
-    ctx.fillText(`統計區間：${d.range ? d.range.label : ''}　｜　產出時間：${d.generatedAt || ''}`, 40, 82);
+    ctx.fillText(`統計區間：${d.range ? d.range.label : ''}　｜　範圍：${this._getFilterScopeLabel()}　｜　產出：${d.generatedAt || ''}`, 40, 82);
 
     ctx.fillStyle = '#f8fafc';
     ctx.fillRect(40, 102, 1200, 96);
