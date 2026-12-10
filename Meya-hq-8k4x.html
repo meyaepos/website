@@ -7,8 +7,8 @@
   <meta name="robots" content="noindex, nofollow">
   <title>MEYA 內部管理專區</title>
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="./css/admin.css?v=20261209c">
-  <link rel="stylesheet" href="./css/labels.css?v=20261209c">
+  <link rel="stylesheet" href="./css/admin.css?v=20261209d">
+  <link rel="stylesheet" href="./css/labels.css?v=20261209d">
   <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.min.js"></script>
   <style>
@@ -73,14 +73,17 @@
         </button>
         <div class="nav-accordion-panel">
           <div class="nav-item active" data-tab="tab-pos-retail" data-group-label="POS 系統">
-            <span>現場散客 POS 收銀</span>
+            <span>門市 POS</span>
+          </div>
+          <div class="nav-item" data-tab="tab-pos-direct" data-group-label="POS 系統">
+            <span>倉庫 POS</span>
           </div>
           <div class="nav-item" data-tab="tab-pos-orders" data-group-label="POS 系統">
             <span>倉庫訂單與警戒確認</span>
             <span id="nav-pos-alert-badge" class="badge" style="display:none;">0</span>
           </div>
-          <div class="nav-item" data-tab="tab-pos-direct" data-group-label="POS 系統">
-            <span>倉庫直接銷售出貨</span>
+          <div class="nav-item" data-tab="tab-pos-sales" data-group-label="POS 系統">
+            <span>銷售紀錄</span>
           </div>
           <div class="nav-item" data-tab="tab-pos-returns" data-group-label="POS 系統">
             <span>退換貨與作廢管理</span>
@@ -187,7 +190,7 @@
 
     <div class="main-wrap">
       <header class="topbar">
-        <div class="topbar-title" id="topbar-title">POS 系統 ／ 現場散客 POS 收銀</div>
+        <div class="topbar-title" id="topbar-title">POS 系統 ／ 門市 POS</div>
         <div class="topbar-tools">
           <span id="admin-identity-badge" class="pill pill-ok" style="display:none;"></span>
           <button id="btn-logout" class="btn btn-outline">🚪 登出鎖定</button>
@@ -199,7 +202,13 @@
 
         <section id="tab-pos-retail" class="tab-panel active">
           <div class="card" id="pos-retail-root">
-            <div class="empty-cell">現場散客 POS 收銀模組初始化中...</div>
+            <div class="empty-cell">門市 POS 模組初始化中...</div>
+          </div>
+        </section>
+
+        <section id="tab-pos-direct" class="tab-panel">
+          <div class="card" id="pos-direct-root">
+            <div class="empty-cell">倉庫 POS 模組初始化中...</div>
           </div>
         </section>
 
@@ -209,9 +218,9 @@
           </div>
         </section>
 
-        <section id="tab-pos-direct" class="tab-panel">
-          <div class="card" id="pos-direct-root">
-            <div class="empty-cell">倉庫直接銷售出貨模組初始化中...</div>
+        <section id="tab-pos-sales" class="tab-panel">
+          <div class="card" id="pos-sales-root">
+            <div class="empty-cell">銷售紀錄模組初始化中...</div>
           </div>
         </section>
 
@@ -1084,26 +1093,26 @@
     </div>
   </div>
 
-  <script src="./js/config.js?v=20261209c"></script>
-  <script src="./js/scanner-engine.js?v=20261209c"></script>
-  <script src="./js/location-widget.js?v=20261209c"></script>
-  <script src="./js/admin/admin-core.js?v=20261209c"></script>
-  <script src="./js/admin/admin-products.js?v=20261209c"></script>
-  <script src="./js/admin/admin-media-upload.js?v=20261209c"></script>
-  <script src="./js/admin/admin-excel.js?v=20261209c"></script>
-  <script src="./js/admin/admin-content.js?v=20261209c"></script>
-  <script src="./js/admin/inventory/admin-inventory.js?v=20261209c"></script>
-  <script src="./js/admin/inventory/admin-inventory-ops.js?v=20261209c"></script>
-  <script src="./js/admin/inventory/admin-transfers.js?v=20261209c"></script>
-  <script src="./js/admin/inventory/admin-labels.js?v=20261209c"></script>
-  <script src="./js/admin/crm/admin-crm.js?v=20261209c"></script>
-  <script src="./js/admin/crm/admin-crm-modals.js?v=20261209c"></script>
-  <script src="./js/admin/pos/admin-pos.js?v=20261209c"></script>
-  <script src="./js/admin/pos/admin-pos-orders.js?v=20261209c"></script>
-  <script src="./js/admin/pos/admin-pos-returns.js?v=20261209c"></script>
-  <script src="./js/admin/pos/admin-pos-cash.js?v=20261209c"></script>
-  <script src="./js/admin/reports/admin-reports.js?v=20261209c"></script>
-  <script src="./js/admin/reports/admin-archive.js?v=20261209c"></script>
-  <script src="./js/admin/admin-site.js?v=20261209c"></script>
+  <script src="./js/config.js?v=20261209d"></script>
+  <script src="./js/scanner-engine.js?v=20261209d"></script>
+  <script src="./js/location-widget.js?v=20261209d"></script>
+  <script src="./js/admin/admin-core.js?v=20261209d"></script>
+  <script src="./js/admin/admin-products.js?v=20261209d"></script>
+  <script src="./js/admin/admin-media-upload.js?v=20261209d"></script>
+  <script src="./js/admin/admin-excel.js?v=20261209d"></script>
+  <script src="./js/admin/admin-content.js?v=20261209d"></script>
+  <script src="./js/admin/inventory/admin-inventory.js?v=20261209d"></script>
+  <script src="./js/admin/inventory/admin-inventory-ops.js?v=20261209d"></script>
+  <script src="./js/admin/inventory/admin-transfers.js?v=20261209d"></script>
+  <script src="./js/admin/inventory/admin-labels.js?v=20261209d"></script>
+  <script src="./js/admin/crm/admin-crm.js?v=20261209d"></script>
+  <script src="./js/admin/crm/admin-crm-modals.js?v=20261209d"></script>
+  <script src="./js/admin/pos/admin-pos.js?v=20261209d"></script>
+  <script src="./js/admin/pos/admin-pos-orders.js?v=20261209d"></script>
+  <script src="./js/admin/pos/admin-pos-returns.js?v=20261209d"></script>
+  <script src="./js/admin/pos/admin-pos-cash.js?v=20261209d"></script>
+  <script src="./js/admin/reports/admin-reports.js?v=20261209d"></script>
+  <script src="./js/admin/reports/admin-archive.js?v=20261209d"></script>
+  <script src="./js/admin/admin-site.js?v=20261209d"></script>
 </body>
 </html>
