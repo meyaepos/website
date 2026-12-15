@@ -1,12 +1,12 @@
 /**
  * 檔案路徑：/js/admin/admin-core.js
- * 模組 1：管理員專區核心中樞（雙層密碼分權 ＋ 五大折疊選單路由 ＋ LINE 2FA 待機插槽 ＋ 第一階段資安加固版）
+ * 模組 1A：管理員專區核心中樞（全域狀態、五大折疊選單路由、API 通訊、資料同步與 KPI）
+ * 搭配子模組：/js/admin/admin-auth.js（雙層密碼登入、LINE 2FA 輪詢與登出清場）
  *
  * 內建第一階段基礎資安防護：
  * 1. 所有受保護 API 全面走 POST JSON Body，杜絕 Session Token 暴露於 URL Query String
  * 2. 依後端回傳之 permissions 動態隱藏未授權模組並攔截 activateTab，同時後端同步強制驗權
- * 3. 內建 LINE LIFF 掃碼 2FA 待機流程（待未來官方 LINE 嫁接完成、後端開啟 REQUIRE_LINE_2FA 即自動啟用）
- * 4. 全檔零未消毒 innerHTML，強化 escapeHtml 與圖片 https:// 協定白名單；登出徹底清場記憶體與輪詢計時器
+ * 3. 全檔零未消毒 innerHTML，強化 escapeHtml 與圖片 https:// 協定白名單
  */
 window.CORE_PRODUCT_KEYS = ['id', 'name', 'price', '條碼', '庫存數量', '商品狀態', '更新時間'];
 
@@ -29,12 +29,15 @@ window.AdminState = {
   errors: []
 };
 
-window.AdminCore = {
+window.AdminCore = Object.assign(window.AdminCore || {}, {
   _tabListeners: {},
   _twoFaPollTimer: null,
   _activeChallengeId: '',
 
   init: async function() {
+    if (window.__meyaAdminCoreInit) return;
+    window.__meyaAdminCoreInit = true;
+
     this.bindCoreEvents();
 
     if (window.AdminProducts) window.AdminProducts.init();
@@ -43,8 +46,11 @@ window.AdminCore = {
     if (window.AdminContent) window.AdminContent.init();
     if (window.AdminLabels) window.AdminLabels.init();
     if (window.AdminSite) window.AdminSite.init();
+    if (window.AdminStaffAuth) window.AdminStaffAuth.init();
 
-    await this.initAuth();
+    if (typeof this.initAuth === 'function') {
+      await this.initAuth();
+    }
   },
 
   hasPermission: function(moduleKey) {
@@ -164,260 +170,6 @@ window.AdminCore = {
 
     const logoutBtn = document.getElementById('btn-logout');
     if (logoutBtn) logoutBtn.addEventListener('click', () => this.lockAndLogout());
-  },
-
-  getSessionToken: function() {
-    return sessionStorage.getItem('MEYA_SESSION_TOKEN') || '';
-  },
-
-  initAuth: async function() {
-    if (this.getSessionToken()) {
-      const restored = await this.tryRestoreSession();
-      if (restored) return;
-    }
-
-    const descEl = document.getElementById('login-policy-desc');
-    try {
-      const res = await fetch(CONFIG.GAS_API_URL + '?action=getAuthPolicy');
-      const json = await res.json();
-      if (json.status === 'success' && json.policy) {
-        AdminState.authPolicy = json.policy;
-        if (descEl) {
-          descEl.textContent = json.policy.requireLine2fa
-            ? '雙重安全驗證模式：輸入密碼後需以官方 LINE 掃碼確認身分'
-            : '雙層分權安全模式（支援超級管理員與一般人員密碼・關閉分頁即登出）';
-        }
-      }
-    } catch (_) {
-      if (descEl) descEl.textContent = '無法連線至驗證伺服器，請確認網路與 GAS 部署設定';
-    }
-
-    const tokenInput = document.getElementById('login-token-input');
-    if (tokenInput) tokenInput.focus();
-  },
-
-  tryRestoreSession: async function() {
-    const descEl = document.getElementById('login-policy-desc');
-    if (descEl) descEl.textContent = '⏳ 偵測到有效工作階段，正在恢復後台...';
-
-    try {
-      const data = await this.apiPost('getAdminDashboard');
-      if (data.status === 'success') {
-        this.unlockAdminUI(data);
-        return true;
-      }
-    } catch (_) {}
-    sessionStorage.removeItem('MEYA_SESSION_TOKEN');
-    return false;
-  },
-
-  executeLogin: async function() {
-    const errBox = document.getElementById('login-error-msg');
-    const btn = document.getElementById('btn-login-submit');
-    const inputEl = document.getElementById('login-token-input');
-    const adminToken = inputEl ? inputEl.value.trim() : '';
-
-    if (!adminToken) {
-      if (errBox) { errBox.textContent = '請輸入登入密碼'; errBox.style.display = 'block'; }
-      return;
-    }
-
-    if (errBox) errBox.style.display = 'none';
-    if (btn) { btn.disabled = true; btn.textContent = '⏳ 驗證並同步後台資料中...'; }
-
-    try {
-      const res = await fetch(CONFIG.GAS_API_URL, {
-        method: 'POST',
-        body: JSON.stringify({
-          action: 'adminLogin',
-          adminToken: adminToken,
-          includeDashboard: true
-        })
-      });
-      const loginJson = await res.json();
-      if (loginJson.status !== 'success') {
-        throw new Error(loginJson.message || '驗證失敗');
-      }
-
-      // 若未來後端開啟 REQUIRE_LINE_2FA，自動切入 LINE 掃碼二次驗證步驟
-      if (loginJson.data && loginJson.data.requireLine2fa === true && loginJson.data.challengeId) {
-        this.enterLine2faStep(loginJson.data);
-        return;
-      }
-
-      sessionStorage.setItem('MEYA_SESSION_TOKEN', loginJson.data.sessionToken);
-
-      if (loginJson.dashboard && loginJson.dashboard.status === 'success') {
-        this.unlockAdminUI(loginJson.dashboard);
-      } else {
-        const dashData = await this.apiPost('getAdminDashboard');
-        if (dashData.status !== 'success') throw new Error(dashData.message || '讀取後台資料失敗');
-        this.unlockAdminUI(dashData);
-      }
-    } catch (err) {
-      if (errBox) {
-        errBox.textContent = err.message.replace(/^Unauthorized:\s*/, '');
-        errBox.style.display = 'block';
-      }
-      if (inputEl) inputEl.select();
-    } finally {
-      if (btn) { btn.disabled = false; btn.textContent = '🔒 登入管理專區'; }
-    }
-  },
-
-  // ================= LINE LIFF 掃碼二次驗證（待機插槽，開啟 REQUIRE_LINE_2FA 即啟動） =================
-
-  enterLine2faStep: function(chalData) {
-    this._stop2faPolling();
-    this._activeChallengeId = String(chalData.challengeId || '');
-
-    const formEl = document.getElementById('login-form');
-    const panelEl = document.getElementById('login-2fa-panel');
-    const qrBox = document.getElementById('login-2fa-qr-box');
-    const statusEl = document.getElementById('login-2fa-status');
-    if (formEl) formEl.style.display = 'none';
-    if (panelEl) panelEl.style.display = 'block';
-
-    const staffLiffId = String(chalData.staffLiffId || (AdminState.authPolicy && AdminState.authPolicy.staffLiffId) || '').trim();
-    const baseDir = window.location.origin + window.location.pathname.replace(/[^/]*$/, '');
-    const authUrl = staffLiffId
-      ? `https://liff.line.me/${encodeURIComponent(staffLiffId)}?challenge=${encodeURIComponent(this._activeChallengeId)}`
-      : `${baseDir}liff-staff-auth.html?challenge=${encodeURIComponent(this._activeChallengeId)}`;
-
-    if (qrBox) {
-      qrBox.textContent = '';
-      if (typeof window.qrcode === 'function') {
-        const qr = window.qrcode(0, 'M');
-        qr.addData(authUrl);
-        qr.make();
-        const img = document.createElement('img');
-        img.src = qr.createDataURL(5, 8);
-        img.alt = 'LINE 人員二次驗證 QR Code';
-        img.style.cssText = 'width:190px; height:190px; display:block; margin:0 auto; border:1px solid #e2e8f0; border-radius:8px;';
-        qrBox.appendChild(img);
-      } else {
-        const fallback = document.createElement('div');
-        fallback.textContent = '請使用 LINE 開啟人員驗證頁完成登入';
-        qrBox.appendChild(fallback);
-      }
-    }
-
-    if (statusEl) {
-      const roleHint = chalData.passwordTier === 'SUPER_ADMIN' ? '超級管理員' : '一般人員';
-      statusEl.textContent = `密碼已驗證（${roleHint}），請於 3 分鐘內以手機 LINE 掃碼確認身分...`;
-    }
-
-    this._twoFaPollTimer = setInterval(() => this._pollLine2faOnce(), 2500);
-  },
-
-  _pollLine2faOnce: async function() {
-    if (!this._activeChallengeId) return;
-    try {
-      const res = await fetch(CONFIG.GAS_API_URL, {
-        method: 'POST',
-        body: JSON.stringify({
-          action: 'pollLine2fa',
-          challengeId: this._activeChallengeId,
-          includeDashboard: true
-        })
-      });
-      const json = await res.json();
-      if (json.status !== 'success' || !json.data) return;
-
-      if (json.data.state === 'APPROVED' && json.data.sessionToken) {
-        this._stop2faPolling();
-        sessionStorage.setItem('MEYA_SESSION_TOKEN', json.data.sessionToken);
-        this.cancelLine2faFlow(true);
-        if (json.dashboard && json.dashboard.status === 'success') {
-          this.unlockAdminUI(json.dashboard);
-        } else {
-          const dash = await this.apiPost('getAdminDashboard');
-          if (dash.status === 'success') this.unlockAdminUI(dash);
-        }
-      } else if (json.data.state === 'EXPIRED') {
-        this._stop2faPolling();
-        const statusEl = document.getElementById('login-2fa-status');
-        if (statusEl) statusEl.textContent = '⚠️ 掃碼驗證已逾時，請返回重新輸入密碼產生新 QR Code。';
-      }
-    } catch (_) {}
-  },
-
-  _stop2faPolling: function() {
-    if (this._twoFaPollTimer) {
-      clearInterval(this._twoFaPollTimer);
-      this._twoFaPollTimer = null;
-    }
-    this._activeChallengeId = '';
-  },
-
-  cancelLine2faFlow: function(silent) {
-    this._stop2faPolling();
-    const formEl = document.getElementById('login-form');
-    const panelEl = document.getElementById('login-2fa-panel');
-    if (panelEl) panelEl.style.display = 'none';
-    if (formEl) formEl.style.display = 'block';
-    if (!silent) {
-      const inp = document.getElementById('login-token-input');
-      if (inp) { inp.value = ''; inp.focus(); }
-    }
-  },
-
-  // ================= 解鎖、登出與 API 通訊 =================
-
-  unlockAdminUI: function(dashData) {
-    document.getElementById('login-screen').classList.add('hidden');
-    document.getElementById('admin-app').classList.add('unlocked');
-
-    const adminInfo = dashData.admin || { name: '系統管理員', roleGroup: '超級管理員' };
-    const perms = adminInfo.permissions || { website: true, pos: true, crm: true, inventory: true, reports: true };
-    AdminState.admin = adminInfo;
-    AdminState.permissions = perms;
-
-    const idBadge = document.getElementById('admin-identity-badge');
-    if (idBadge) {
-      const groupText = adminInfo.roleGroup ? ' [' + adminInfo.roleGroup + ']' : '';
-      idBadge.textContent = '👤 ' + (adminInfo.name || '人員') + groupText;
-      idBadge.style.display = 'inline-block';
-    }
-
-    this.applyRoleVisibility(perms);
-    this.applyDashboardData(dashData);
-  },
-
-  lockAndLogout: async function() {
-    this._stop2faPolling();
-    const token = this.getSessionToken();
-    if (token && typeof CONFIG !== 'undefined' && CONFIG.GAS_API_URL) {
-      try {
-        await fetch(CONFIG.GAS_API_URL, {
-          method: 'POST',
-          body: JSON.stringify({ action: 'adminLogout', token: token })
-        });
-      } catch (_) {}
-    }
-
-    sessionStorage.removeItem('MEYA_SESSION_TOKEN');
-    AdminState.admin = null;
-    AdminState.permissions = { website: false, pos: false, crm: false, inventory: false, reports: false };
-    AdminState.categories = [];
-    AdminState.categoryRules = [];
-    AdminState.seoTags = [];
-    AdminState.products = [];
-    AdminState.rawFolderNames = [];
-    AdminState.rawFoldersNeedSync = false;
-    AdminState.rawFoldersScanning = false;
-    AdminState.announcements = [];
-    AdminState.articles = [];
-    AdminState.faqs = [];
-    AdminState.errors = [];
-
-    this.cancelLine2faFlow(true);
-    document.getElementById('admin-app').classList.remove('unlocked');
-    document.getElementById('login-screen').classList.remove('hidden');
-    const inp = document.getElementById('login-token-input');
-    if (inp) { inp.value = ''; inp.focus(); }
-    const errBox = document.getElementById('login-error-msg');
-    if (errBox) errBox.style.display = 'none';
   },
 
   apiGet: async function(action, extraParams = {}) {
@@ -561,8 +313,11 @@ window.AdminCore = {
     if (!badges) return;
     const crmBadge = document.getElementById('nav-crm-app-badge');
     const posBadge = document.getElementById('nav-pos-alert-badge');
+    const staffBadge = document.getElementById('nav-staff-app-badge');
     const crmCnt = Number(badges.pendingCrmApps || 0);
     const posCnt = Number(badges.posAlertOrders || 0);
+    const staffCnt = Number(badges.pendingStaffApps || 0);
+
     if (crmBadge) {
       crmBadge.textContent = String(crmCnt);
       crmBadge.style.display = crmCnt > 0 ? 'inline-block' : 'none';
@@ -570,6 +325,10 @@ window.AdminCore = {
     if (posBadge) {
       posBadge.textContent = String(posCnt);
       posBadge.style.display = posCnt > 0 ? 'inline-block' : 'none';
+    }
+    if (staffBadge) {
+      staffBadge.textContent = String(staffCnt);
+      staffBadge.style.display = staffCnt > 0 ? 'inline-block' : 'none';
     }
   },
 
@@ -636,7 +395,7 @@ window.AdminCore = {
       }
       if (forceRefresh === true) {
         const readyCnt = AdminState.products.filter(p => p._readyToMatch).length;
-        alert(`✅ 雲端原檔掃描完成！共索引 ${AdminState.rawFolderNames.length} 個資料夾，偵測到 ${readyCnt} 件有原圖待上架商品。`);
+        alert(`✅ 雲端原圖掃描完成！共索引 ${AdminState.rawFolderNames.length} 個資料夾，偵測到 ${readyCnt} 件有原圖待上架商品。`);
       }
     } catch (err) {
       AdminState.rawFoldersScanning = false;
@@ -718,6 +477,6 @@ window.AdminCore = {
     }
     return '';
   }
-};
+});
 
 document.addEventListener('DOMContentLoaded', () => window.AdminCore.init());
