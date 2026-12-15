@@ -168,6 +168,10 @@
             <span>系統異常報錯中心</span>
             <span id="nav-error-badge" class="badge" style="display:none;">0</span>
           </div>
+          <div class="nav-item" data-tab="tab-staff-auth" data-group-label="形象網站">
+            <span>🛡️ 內部人員權限管理</span>
+            <span id="nav-staff-app-badge" class="badge" style="display:none;">0</span>
+          </div>
         </div>
       </div>
 
@@ -729,6 +733,12 @@
           </div>
         </section>
 
+        <section id="tab-staff-auth" class="tab-panel">
+          <div class="card">
+            <div id="staff-auth-root">載入內部人員權限管理模組中...</div>
+          </div>
+        </section>
+
         <!-- ==================== 5. 報表系統群組（超級管理員限定） ==================== -->
 
         <section id="tab-rpt-boss" class="tab-panel">
@@ -1096,23 +1106,51 @@
   <script src="./js/config.js?v=20261209d"></script>
   <script src="./js/scanner-engine.js?v=20261209d"></script>
   <script src="./js/location-widget.js?v=20261209d"></script>
-  <script src="./js/admin/admin-core.js?v=20261209d"></script>
-  <script src="./js/admin/admin-products.js?v=20261209d"></script>
+  <script src="./js/admin/admin-core.js?v=20261215a"></script>
+  <script src="./js/admin/admin-auth.js?v=20261215a"></script>
+  <script src="./js/admin/admin-products.js?v=20261215d"></script>
+  <script src="./js/admin/admin-products-p2.js?v=20261215d"></script>
+  <script src="./js/admin/admin-products-p3.js?v=20261215d"></script>
+  <script src="./js/admin/admin-products-p4.js?v=20261215d"></script>
   <script src="./js/admin/admin-media-upload.js?v=20261209d"></script>
-  <script src="./js/admin/admin-excel.js?v=20261209d"></script>
-  <script src="./js/admin/admin-content.js?v=20261209d"></script>
-  <script src="./js/admin/inventory/admin-inventory.js?v=20261209d"></script>
-  <script src="./js/admin/inventory/admin-inventory-ops.js?v=20261209d"></script>
-  <script src="./js/admin/inventory/admin-transfers.js?v=20261209d"></script>
-  <script src="./js/admin/inventory/admin-labels.js?v=20261209d"></script>
-  <script src="./js/admin/crm/admin-crm.js?v=20261209d"></script>
-  <script src="./js/admin/crm/admin-crm-modals.js?v=20261209d"></script>
-  <script src="./js/admin/pos/admin-pos.js?v=20261209d"></script>
-  <script src="./js/admin/pos/admin-pos-orders.js?v=20261209d"></script>
-  <script src="./js/admin/pos/admin-pos-returns.js?v=20261209d"></script>
+  <script src="./js/admin/admin-excel.js?v=20261215d"></script>
+  <script src="./js/admin/admin-excel-p2.js?v=20261215d"></script>
+  <script src="./js/admin/admin-excel-p3.js?v=20261215d"></script>
+  <script src="./js/admin/admin-content.js?v=20261215d"></script>
+  <script src="./js/admin/admin-content-p2.js?v=20261215d"></script>
+  <script src="./js/admin/inventory/admin-inventory.js?v=20261215d"></script>
+  <script src="./js/admin/inventory/admin-inventory-p2.js?v=20261215d"></script>
+  <script src="./js/admin/inventory/admin-inventory-p3.js?v=20261215d"></script>
+  <script src="./js/admin/inventory/admin-inventory-ops.js?v=20261215d"></script>
+  <script src="./js/admin/inventory/admin-inventory-ops-p2.js?v=20261215d"></script>
+  <script src="./js/admin/inventory/admin-inventory-ops-p3.js?v=20261215d"></script>
+  <script src="./js/admin/inventory/admin-transfers.js?v=20261215d"></script>
+  <script src="./js/admin/inventory/admin-transfers-p2.js?v=20261215d"></script>
+  <script src="./js/admin/inventory/admin-transfers-p3.js?v=20261215d"></script>
+  <script src="./js/admin/inventory/admin-labels.js?v=20261215d"></script>
+  <script src="./js/admin/inventory/admin-labels-p2.js?v=20261215d"></script>
+  <script src="./js/admin/inventory/admin-labels-p3.js?v=20261215d"></script>
+  <script src="./js/admin/inventory/admin-labels-p4.js?v=20261215d"></script>
+  <script src="./js/admin/crm/admin-crm.js?v=20261215d"></script>
+  <script src="./js/admin/crm/admin-crm-p2.js?v=20261215d"></script>
+  <script src="./js/admin/crm/admin-crm-p3.js?v=20261215d"></script>
+  <script src="./js/admin/crm/admin-crm-p4.js?v=20261215d"></script>
+  <script src="./js/admin/crm/admin-crm-modals.js?v=20261215d"></script>
+  <script src="./js/admin/crm/admin-crm-modals-p2.js?v=20261215d"></script>
+  <script src="./js/admin/pos/admin-pos.js?v=20261215d"></script>
+  <script src="./js/admin/pos/admin-pos-p2.js?v=20261215d"></script>
+  <script src="./js/admin/pos/admin-pos-p3.js?v=20261215d"></script>
+  <script src="./js/admin/pos/admin-pos-p4.js?v=20261215d"></script>
+  <script src="./js/admin/pos/admin-pos-orders.js?v=20261215d"></script>
+  <script src="./js/admin/pos/admin-pos-orders-p2.js?v=20261215d"></script>
+  <script src="./js/admin/pos/admin-pos-orders-p3.js?v=20261215d"></script>
+  <script src="./js/admin/pos/admin-pos-returns.js?v=20261215d"></script>
+  <script src="./js/admin/pos/admin-pos-returns-p2.js?v=20261215d"></script>
   <script src="./js/admin/pos/admin-pos-cash.js?v=20261209d"></script>
-  <script src="./js/admin/reports/admin-reports.js?v=20261209d"></script>
+  <script src="./js/admin/reports/admin-reports.js?v=20261215d"></script>
+  <script src="./js/admin/reports/admin-reports-p2.js?v=20261215d"></script>
   <script src="./js/admin/reports/admin-archive.js?v=20261209d"></script>
   <script src="./js/admin/admin-site.js?v=20261209d"></script>
+  <script src="./js/admin/admin-staff-auth.js?v=20261215a"></script>
 </body>
 </html>
