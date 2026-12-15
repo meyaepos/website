@@ -1,0 +1,372 @@
+// =========================================================================
+// MobileStockCashier — 模組拆分檔 Part 2/2 (stock-cashier-p2.js)
+// 載入順序無關：自動合併至 window.MobileStockCashier
+// =========================================================================
+window.MobileStockCashier = Object.assign(window.MobileStockCashier || {}, {
+  _onMemberChange: function(memberId) {
+    this.posMemberId = memberId || '';
+    const memberObj = this._getSelectedMember();
+    let defaultRatePct = 100;
+
+    if (memberObj) {
+      const pField = String(memberObj.priceField || 'price').trim();
+      const tier = (MobileOps.tierRules || []).find(t => t.name === memberObj.tier);
+      const tierDisc = (tier && Number(tier.discountRate) > 0 && Number(tier.discountRate) < 1) ? Number(tier.discountRate) : 1;
+      const extraDisc = (Number(memberObj.extraDiscount) > 0 && Number(memberObj.extraDiscount) < 1) ? Number(memberObj.extraDiscount) : 1;
+      if (extraDisc < 1) defaultRatePct = Math.round(extraDisc * 100);
+      else if (pField === 'price' && tierDisc < 1) defaultRatePct = Math.round(tierDisc * 100);
+
+      if (memberObj.taxId) {
+        this.posInvoiceType = '三聯式';
+        this.posInvoiceTaxId = memberObj.taxId;
+      }
+    }
+
+    this.posCart.forEach(it => {
+      const prod = MobileOps.productsByNormId[it.normId];
+      if (!prod) return;
+      it.baseUnitPrice = this._resolveBasePrice(prod, memberObj);
+      it.unitPrice = Math.round(it.baseUnitPrice * (it.itemDiscountRate / 100));
+    });
+
+    if (defaultRatePct < 100) {
+      this.posDiscountMode = 'RATE';
+      this.posDiscountRate = defaultRatePct;
+      this.posDiscountAmount = 0;
+    } else {
+      this.posDiscountRate = 100;
+    }
+    this.renderPosTab();
+  },
+
+  _switchPosLocation: function(nextLoc) {
+    if (this.posLocation === nextLoc) return;
+    if (this.posCart.length > 0 && !confirm(`切換為【${nextLoc === '門市' ? '門市 POS' : '倉庫 POS'}】將重新檢核各商品於${nextLoc}的可用庫存，確定切換嗎？`)) {
+      return;
+    }
+    this.posLocation = nextLoc;
+    if (!this.posMemberId) {
+      this.posInvoiceType = nextLoc === '倉庫' ? '三聯式' : '二聯式';
+    }
+    this.renderPosTab();
+  },
+
+  renderPosTab: function() {
+    const root = document.getElementById('m-pos-root');
+    if (!root) return;
+    root.textContent = '';
+
+    const isStore = this.posLocation === '門市';
+    const channelLabel = isStore ? '門市 POS' : '倉庫 POS';
+
+    const locBar = document.createElement('div'); locBar.className = 'm-loc-toggle';
+    const bSt = document.createElement('button'); bSt.type = 'button';
+    bSt.className = 'm-loc-opt' + (isStore ? ' active-st' : '');
+    bSt.textContent = '🟩 門市 POS（扣門市）';
+    bSt.addEventListener('click', () => this._switchPosLocation('門市'));
+
+    const bWh = document.createElement('button'); bWh.type = 'button';
+    bWh.className = 'm-loc-opt' + (!isStore ? ' active-wh' : '');
+    bWh.textContent = '🟦 倉庫 POS（扣倉庫）';
+    bWh.addEventListener('click', () => this._switchPosLocation('倉庫'));
+    locBar.appendChild(bSt); locBar.appendChild(bWh);
+    root.appendChild(locBar);
+
+    const custCard = document.createElement('div'); custCard.className = 'm-card';
+    const custSel = document.createElement('select'); custSel.className = 'm-select';
+    const walkOpt = document.createElement('option');
+    walkOpt.value = '';
+    walkOpt.textContent = isStore ? '🛍️ 門市一般客（免會員・依定價）' : '📦 倉庫臨時批發客戶（依定價）';
+    custSel.appendChild(walkOpt);
+    (MobileOps.members || []).forEach(m => {
+      const o = document.createElement('option');
+      o.value = m.member_id;
+      o.textContent = `[${m.member_id}] ${m.name}（${m.tier}・${m.priceField}）`;
+      if (this.posMemberId === m.member_id) o.selected = true;
+      custSel.appendChild(o);
+    });
+    custSel.addEventListener('change', () => this._onMemberChange(custSel.value));
+    custCard.appendChild(custSel);
+    root.appendChild(custCard);
+
+    let hasExceed = false;
+    if (this.posCart.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'm-card m-empty';
+      empty.textContent = `【${channelLabel}】收銀籃為空（鎖定扣除 ${this.posLocation} 庫存），請點上方「📷 掃碼」刷商品 QR 加入`;
+      root.appendChild(empty);
+      return;
+    }
+
+    this.posCart.forEach((it, idx) => {
+      const live = MobileOps.productsByNormId[it.normId];
+      const avail = MobileOps.getLocAvail(live, this.posLocation);
+      if (it.qty > avail) hasExceed = true;
+
+      const card = document.createElement('div');
+      card.className = 'm-card' + (it.qty > avail ? ' urgent' : '');
+
+      const r1 = document.createElement('div'); r1.className = 'm-row-between';
+      const left = document.createElement('div');
+      const idEl = document.createElement('strong'); idEl.textContent = it.productId;
+      left.appendChild(idEl);
+      if (it.isSpecialPrice) {
+        const sp = document.createElement('span'); sp.className = 'm-pill m-pill-warn'; sp.style.marginLeft = '6px';
+        sp.textContent = '🏷️特價不併整折';
+        left.appendChild(sp);
+      }
+      const subEl = document.createElement('strong'); subEl.style.color = '#15803d';
+      subEl.textContent = MobileOps.fmtMoney(it.unitPrice * it.qty);
+      r1.appendChild(left); r1.appendChild(subEl);
+
+      const nEl = document.createElement('div');
+      nEl.style.cssText = 'font-size:12.5px; color:#475569; margin:4px 0 8px;';
+      const curLocText = live ? (isStore ? live.stLocation : live.whLocation) : '';
+      nEl.textContent = `${it.name} ｜ ${this.posLocation}可用 ${avail}` +
+        (curLocText ? ` ｜ 📍${curLocText}` : '') +
+        (it.qty > avail ? ' ⚠️ 超出庫存' : '');
+
+      const ctrl = document.createElement('div');
+      ctrl.style.cssText = 'display:grid; grid-template-columns:76px 64px 40px 44px 40px 40px; gap:5px; align-items:center;';
+
+      const pInp = document.createElement('input');
+      pInp.type = 'number'; pInp.min = '0'; pInp.className = 'm-input'; pInp.style.padding = '6px';
+      pInp.title = '單價'; pInp.value = String(it.unitPrice);
+      pInp.addEventListener('change', () => {
+        const v = Math.max(0, Math.round(Number(pInp.value) || 0));
+        it.baseUnitPrice = v; it.itemDiscountRate = 100; it.unitPrice = v;
+        this.renderPosTab();
+      });
+
+      const rInp = document.createElement('input');
+      rInp.type = 'number'; rInp.min = '1'; rInp.max = '100'; rInp.className = 'm-input'; rInp.style.padding = '6px';
+      rInp.title = '單品折(%)'; rInp.value = String(it.itemDiscountRate || 100);
+      rInp.addEventListener('change', () => {
+        const pct = Math.max(1, Math.min(100, Math.round(Number(rInp.value) || 100)));
+        it.itemDiscountRate = pct; it.unitPrice = Math.round(it.baseUnitPrice * (pct / 100));
+        this.renderPosTab();
+      });
+
+      const bMin = document.createElement('button'); bMin.type = 'button'; bMin.className = 'm-btn m-btn-outline m-btn-sm'; bMin.textContent = '－';
+      bMin.addEventListener('click', () => {
+        if (it.qty <= 1) this.posCart.splice(idx, 1); else it.qty -= 1;
+        this.renderPosTab(); MobileOps.updateNavBadges();
+      });
+
+      const qTxt = document.createElement('div'); qTxt.style.cssText = 'text-align:center; font-weight:700; font-size:15px;';
+      qTxt.textContent = String(it.qty);
+
+      const bPlus = document.createElement('button'); bPlus.type = 'button'; bPlus.className = 'm-btn m-btn-blue m-btn-sm'; bPlus.textContent = '＋';
+      bPlus.addEventListener('click', () => {
+        if (it.qty + 1 > avail) { MobileOps.showToast(`⚠️ 已達${this.posLocation}庫存上限`, 'warn'); return; }
+        it.qty += 1; this.renderPosTab(); MobileOps.updateNavBadges();
+      });
+
+      const bDel = document.createElement('button'); bDel.type = 'button'; bDel.className = 'm-btn m-btn-danger m-btn-sm'; bDel.textContent = '✕';
+      bDel.addEventListener('click', () => { this.posCart.splice(idx, 1); this.renderPosTab(); MobileOps.updateNavBadges(); });
+
+      ctrl.appendChild(pInp); ctrl.appendChild(rInp); ctrl.appendChild(bMin);
+      ctrl.appendChild(qTxt); ctrl.appendChild(bPlus); ctrl.appendChild(bDel);
+
+      card.appendChild(r1); card.appendChild(nEl); card.appendChild(ctrl);
+      root.appendChild(card);
+    });
+
+    const fin = this._calcPosSummary();
+    const payCard = document.createElement('div'); payCard.className = 'm-card';
+
+    const discRow = document.createElement('div');
+    discRow.style.cssText = 'display:grid; grid-template-columns:1fr 100px; gap:8px; margin-bottom:10px;';
+    const dSel = document.createElement('select'); dSel.className = 'm-select';
+    [{ v: 'RATE', l: '整筆打折 (%)' }, { v: 'AMOUNT', l: '整筆折讓 ($)' }].forEach(o => {
+      const opt = document.createElement('option'); opt.value = o.v; opt.textContent = o.l;
+      if (this.posDiscountMode === o.v) opt.selected = true;
+      dSel.appendChild(opt);
+    });
+    dSel.addEventListener('change', () => { this.posDiscountMode = dSel.value; this.renderPosTab(); });
+
+    const dInp = document.createElement('input');
+    dInp.type = 'number'; dInp.className = 'm-input'; dInp.style.textAlign = 'right';
+    if (this.posDiscountMode === 'RATE') {
+      dInp.min = '1'; dInp.max = '100'; dInp.value = String(fin.safeRate);
+      dInp.addEventListener('change', () => { this.posDiscountRate = Math.max(1, Math.min(100, Math.round(Number(dInp.value) || 100))); this.renderPosTab(); });
+    } else {
+      dInp.min = '0'; dInp.value = String(this.posDiscountAmount || 0);
+      dInp.addEventListener('change', () => { this.posDiscountAmount = Math.max(0, Math.round(Number(dInp.value) || 0)); this.renderPosTab(); });
+    }
+    discRow.appendChild(dSel); discRow.appendChild(dInp);
+    payCard.appendChild(discRow);
+
+    const pmRow = document.createElement('div');
+    pmRow.style.cssText = 'display:grid; grid-template-columns:repeat(3, 1fr); gap:6px; margin-bottom:10px;';
+    [{ v: '現金', l: '💵 現金' }, { v: '匯款', l: '🏦 匯款' }, { v: '刷卡', l: '💳 刷卡' }].forEach(pm => {
+      const b = document.createElement('button'); b.type = 'button';
+      b.className = 'm-btn m-btn-sm ' + (this.posPayment === pm.v ? 'm-btn-primary' : 'm-btn-outline');
+      b.textContent = pm.l;
+      b.addEventListener('click', () => { this.posPayment = pm.v; this.renderPosTab(); });
+      pmRow.appendChild(b);
+    });
+    payCard.appendChild(pmRow);
+
+    if (this.posPayment === '現金') {
+      const cashInp = document.createElement('input');
+      cashInp.type = 'number'; cashInp.min = '0'; cashInp.className = 'm-input';
+      cashInp.placeholder = `實收現金（應收 ${fin.netTotal.toLocaleString()}）`;
+      cashInp.value = this.posCashReceived;
+
+      const chgDiv = document.createElement('div');
+      chgDiv.style.cssText = 'font-size:13.5px; font-weight:700; margin:6px 0 8px;';
+      const updChg = () => {
+        const rec = Number(cashInp.value);
+        if (cashInp.value === '' || !Number.isFinite(rec)) { chgDiv.style.color = '#64748b'; chgDiv.textContent = '找零：NT$ 0'; }
+        else if (rec >= fin.netTotal) { chgDiv.style.color = '#15803d'; chgDiv.textContent = `💰 應找現金：NT$ ${(rec - fin.netTotal).toLocaleString()}`; }
+        else { chgDiv.style.color = '#dc2626'; chgDiv.textContent = `⚠️ 尚差：NT$ ${(fin.netTotal - rec).toLocaleString()}`; }
+      };
+      updChg();
+      cashInp.addEventListener('input', () => { this.posCashReceived = cashInp.value; updChg(); });
+
+      const bills = document.createElement('div');
+      bills.style.cssText = 'display:flex; gap:6px; flex-wrap:wrap; margin-top:6px;';
+      [{ l: '剛好', v: fin.netTotal }, { l: '$500', v: 500 }, { l: '$1000', v: 1000 }, { l: '$2000', v: 2000 }].forEach(qb => {
+        const b = document.createElement('button'); b.type = 'button'; b.className = 'm-btn m-btn-outline m-btn-sm'; b.textContent = qb.l;
+        b.addEventListener('click', () => { this.posCashReceived = String(qb.v); cashInp.value = String(qb.v); updChg(); });
+        bills.appendChild(b);
+      });
+      payCard.appendChild(cashInp); payCard.appendChild(bills); payCard.appendChild(chgDiv);
+    } else {
+      const pnInp = document.createElement('input');
+      pnInp.type = 'text'; pnInp.className = 'm-input'; pnInp.style.marginBottom = '10px';
+      pnInp.placeholder = this.posPayment === '匯款' ? '匯款後五碼（選填）' : '刷卡末四碼（選填）';
+      pnInp.value = this.posPayNote;
+      pnInp.addEventListener('input', () => { this.posPayNote = pnInp.value; });
+      payCard.appendChild(pnInp);
+    }
+
+    const invRow = document.createElement('div');
+    invRow.style.cssText = 'display:grid; grid-template-columns:1fr 1fr; gap:6px; margin-bottom:8px;';
+    const invSel = document.createElement('select'); invSel.className = 'm-select';
+    ['二聯式', '三聯式', '免開發票'].forEach(t => {
+      const o = document.createElement('option'); o.value = t; o.textContent = '發票：' + t;
+      if (this.posInvoiceType === t) o.selected = true;
+      invSel.appendChild(o);
+    });
+    invSel.addEventListener('change', () => { this.posInvoiceType = invSel.value; this.renderPosTab(); });
+    invRow.appendChild(invSel);
+
+    if (this.posInvoiceType === '三聯式') {
+      const tInp = document.createElement('input'); tInp.type = 'text'; tInp.maxLength = 8; tInp.className = 'm-input';
+      tInp.placeholder = '8 碼統編'; tInp.value = this.posInvoiceTaxId;
+      tInp.addEventListener('input', () => { this.posInvoiceTaxId = tInp.value.replace(/\D/g, '').slice(0, 8); });
+      invRow.appendChild(tInp);
+    } else if (this.posInvoiceType === '二聯式') {
+      const cSel = document.createElement('select'); cSel.className = 'm-select';
+      ['紙本', '手機條碼', '自然人憑證', '愛心碼'].forEach(c => {
+        const o = document.createElement('option'); o.value = c; o.textContent = c;
+        if (this.posCarrierType === c) o.selected = true;
+        cSel.appendChild(o);
+      });
+      cSel.addEventListener('change', () => { this.posCarrierType = cSel.value; this.renderPosTab(); });
+      invRow.appendChild(cSel);
+    }
+    payCard.appendChild(invRow);
+
+    if (this.posInvoiceType === '二聯式' && this.posCarrierType !== '紙本') {
+      const cInp = document.createElement('input'); cInp.type = 'text'; cInp.className = 'm-input'; cInp.style.marginBottom = '8px';
+      cInp.placeholder = this.posCarrierType === '手機條碼' ? '例：/ABC1234' : '輸入載具編號';
+      cInp.value = this.posCarrierCode;
+      cInp.addEventListener('input', () => { this.posCarrierCode = cInp.value.trim().toUpperCase().slice(0, 32); });
+      payCard.appendChild(cInp);
+    }
+
+    const sumBox = document.createElement('div');
+    sumBox.style.cssText = 'padding:10px 12px; background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; margin:8px 0 10px; font-size:13px; line-height:1.7;';
+    const lines = [
+      `共 ${fin.totalUnits} 件 ｜ 原小計 ${MobileOps.fmtMoney(fin.grossTotal)}`,
+      fin.specialSubtotal > 0 ? `🏷️ 特價品不併折：${MobileOps.fmtMoney(fin.specialSubtotal)}` : '',
+      fin.discountAmount > 0 ? `整筆折扣：-${MobileOps.fmtMoney(fin.discountAmount)}` : ''
+    ].filter(Boolean);
+    const subTxt = document.createElement('div'); subTxt.style.color = '#475569'; subTxt.textContent = lines.join(' ｜ ');
+    const grandTxt = document.createElement('div'); grandTxt.style.cssText = 'font-size:19px; font-weight:700; color:#15803d; margin-top:2px;';
+    grandTxt.textContent = `實收總額：${MobileOps.fmtMoney(fin.netTotal)}`;
+    sumBox.appendChild(subTxt); sumBox.appendChild(grandTxt);
+    payCard.appendChild(sumBox);
+
+    const btnRow = document.createElement('div');
+    btnRow.style.cssText = 'display:grid; grid-template-columns:auto 1fr; gap:8px;';
+    const bClr = document.createElement('button'); bClr.type = 'button'; bClr.className = 'm-btn m-btn-outline'; bClr.textContent = '清空';
+    bClr.addEventListener('click', () => { this._resetPosDraft(); this.renderPosTab(); MobileOps.updateNavBadges(); });
+
+    const bGo = document.createElement('button'); bGo.type = 'button'; bGo.id = 'm-btn-pos-checkout';
+    bGo.className = 'm-btn m-btn-success'; bGo.disabled = hasExceed || this.posCart.length === 0;
+    bGo.textContent = `✅ ${channelLabel} 結帳（${this.posPayment} ${MobileOps.fmtMoney(fin.netTotal)}）`;
+    bGo.addEventListener('click', () => this.submitPosCheckout());
+
+    btnRow.appendChild(bClr); btnRow.appendChild(bGo);
+    payCard.appendChild(btnRow);
+    root.appendChild(payCard);
+  },
+
+  submitPosCheckout: async function() {
+    if (MobileOps.isSubmitting || this.posCart.length === 0) return;
+
+    if (this.posInvoiceType === '三聯式' && this.posInvoiceTaxId && this.posInvoiceTaxId.length !== 8) {
+      alert('三聯式發票統編須為 8 碼數字！');
+      return;
+    }
+    if (this.posInvoiceType === '二聯式' && this.posCarrierType === '手機條碼' && this.posCarrierCode && !/^\/[0-9A-Z.\-+]{7}$/.test(this.posCarrierCode)) {
+      alert('手機條碼載具格式須為「/」開頭加 7 碼英數符號（例如 /ABC1234）！');
+      return;
+    }
+
+    const isStore = this.posLocation === '門市';
+    const channelLabel = isStore ? '門市 POS' : '倉庫 POS';
+    const fin = this._calcPosSummary();
+    const memberObj = this._getSelectedMember();
+    const salesPerson = (MobileOps.admin && MobileOps.admin.name) ? MobileOps.admin.name : '現場人員';
+    if (!confirm(`確定完成【${channelLabel}】手機結帳？\n• 扣帳據點：${this.posLocation} ｜ 收款：${this.posPayment}\n• 實收：${MobileOps.fmtMoney(fin.netTotal)}`)) return;
+
+    MobileOps.isSubmitting = true;
+    const btn = document.getElementById('m-btn-pos-checkout');
+    if (btn) { btn.disabled = true; btn.textContent = '⏳ 鎖定扣庫存結帳中...'; }
+
+    try {
+      const json = await MobileOps.apiPost('createDirectSale', {
+        channel: channelLabel,
+        location: this.posLocation,
+        salesPerson: salesPerson,
+        paymentMethod: this.posPayment,
+        paymentStatus: '已結清',
+        paymentNote: this.posPayNote.trim(),
+        note: `手機 ${channelLabel}` + (this.posNote ? '｜' + this.posNote : ''),
+        member_id: memberObj ? memberObj.member_id : '',
+        matchKey: memberObj ? memberObj.matchKey : '',
+        customerName: memberObj ? memberObj.name : (isStore ? '門市一般客' : '倉庫批發客戶'),
+        orderDiscountMode: this.posDiscountMode,
+        orderDiscountRate: this.posDiscountRate / 100,
+        discountAmount: this.posDiscountAmount,
+        invoiceType: this.posInvoiceType,
+        invoiceTaxId: this.posInvoiceTaxId,
+        carrierType: this.posCarrierType,
+        carrierCode: this.posCarrierCode,
+        items: this.posCart.map(it => ({
+          productId: it.productId, qty: it.qty,
+          baseUnitPrice: it.baseUnitPrice, itemDiscountRate: (it.itemDiscountRate || 100) / 100, unitPrice: it.unitPrice
+        }))
+      });
+      if (json.status !== 'success') { if (MobileOps.handleAuthFailure(json.message)) return; throw new Error(json.message); }
+
+      const d = json.data || {};
+      MobileOps.feedback('ok');
+      MobileOps.showToast(`✅ ${channelLabel} 結帳完成！單號 ${d.sale_id || ''}`, 'ok');
+      if (d.tierUpgrade) alert(`🎉 會員消費達標，自動升級為【${d.tierUpgrade}】！`);
+      this._resetPosDraft();
+      await MobileOps.loadAllData(false);
+    } catch (err) {
+      MobileOps.feedback('error');
+      alert('❌ 手機結帳失敗：' + err.message);
+    } finally {
+      MobileOps.isSubmitting = false;
+      if (btn) btn.disabled = false;
+    }
+  }
+});
