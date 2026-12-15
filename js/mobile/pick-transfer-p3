@@ -1,0 +1,321 @@
+// =========================================================================
+// MobileOps — 模組拆分檔 Part 3/3 (pick-transfer-p3.js)
+// 載入順序無關：自動合併至 window.MobileOps
+// =========================================================================
+window.MobileOps = Object.assign(window.MobileOps || {}, {
+  markActiveOrderReadyForStorePickup: async function(ord) {
+    if (this.isSubmitting) return;
+    if (!confirm(`確定將訂單 [${ord.order_id}] 送往「🟩 門市自取專區」並鎖定門市預扣嗎？\n• 客戶：${ord.customerName}\n• 鎖定後門市現場 POS 無法誤賣此預訂品`)) return;
+
+    this.isSubmitting = true;
+    const btn = document.getElementById('m-btn-send-store');
+    if (btn) { btn.disabled = true; btn.textContent = '⏳ 移交鎖倉中...'; }
+
+    try {
+      const json = await this.apiPost('markOrderReadyForStorePickup', {
+        order_id: ord.order_id,
+        note: '手機撿貨核對完畢送達門市自取專區'
+      });
+      if (json.status !== 'success') { if (this.handleAuthFailure(json.message)) return; throw new Error(json.message); }
+      this.feedback('ok');
+      this.showToast('✅ 已送往門市自取專區並鎖定預扣！', 'ok');
+      delete this.pickCounts[ord.order_id];
+      this.activeOrderId = '';
+      await this.loadAllData(false);
+    } catch (err) {
+      this.feedback('error');
+      alert('❌ 移交門市自取失敗：' + err.message);
+    } finally {
+      this.isSubmitting = false;
+      if (btn) btn.disabled = false;
+    }
+  },
+
+  convertActiveOrderToSale: async function(ord, allDone, isArrivedStore) {
+    if (this.isSubmitting) return;
+    const warnTxt = (!isArrivedStore && !allDone) ? '⚠️ 注意：尚有商品未掃碼核對完畢！\n' : '';
+    const titleDesc = isArrivedStore ? '確認門市客人已取貨並扣門市庫存' : '轉為正式銷售單並扣倉庫實體庫存';
+    if (!confirm(`${warnTxt}確定將訂單 [${ord.order_id}] ${titleDesc}嗎？\n• 客戶：${ord.customerName}\n• 收款：${this.pickPayment} ｜ 發票：${this.pickInvoiceType}`)) return;
+
+    this.isSubmitting = true;
+    const btn = document.getElementById('m-btn-pick-convert');
+    if (btn) { btn.disabled = true; btn.textContent = '⏳ 核銷結案中...'; }
+
+    try {
+      const actionName = isArrivedStore ? 'completeStorePickupOrder' : 'convertOrderToSale';
+      const json = await this.apiPost(actionName, {
+        order_id: ord.order_id,
+        salesPerson: (this.admin && this.admin.name) ? this.admin.name : '現場人員',
+        paymentMethod: this.pickPayment,
+        paymentStatus: '已結清',
+        paymentNote: ord.remittanceCode ? (`匯款後五碼:${ord.remittanceCode}`) : '',
+        invoiceType: this.pickInvoiceType,
+        invoiceTaxId: /^\d{8}$/.test(String(ord.matchKey || '')) ? ord.matchKey : '',
+        note: isArrivedStore ? '手機門市自取核銷結案' : '手機掃碼撿貨核對轉銷'
+      });
+      if (json.status !== 'success') { if (this.handleAuthFailure(json.message)) return; throw new Error(json.message); }
+      this.feedback('ok');
+      this.showToast(`✅ ${isArrivedStore ? '門市取貨結案' : '轉銷出貨'}完成！單號 ${json.data?.sale_id || ''}`, 'ok');
+      delete this.pickCounts[ord.order_id];
+      this.activeOrderId = '';
+      await this.loadAllData(false);
+    } catch (err) {
+      this.feedback('error');
+      alert('❌ 核銷結案失敗：' + err.message);
+    } finally {
+      this.isSubmitting = false;
+      if (btn) btn.disabled = false;
+    }
+  },
+
+  // ================= 5. 模式 2：門市急調支援與跨倉調撥（附雙據點儲位動線） =================
+
+  openQuickTransferForProduct: function(prod, fromLoc, toLoc) {
+    this.quickTrFrom = fromLoc || '倉庫';
+    this.quickTrTo = toLoc || '門市';
+    this.quickTrOpen = true;
+    this.switchTab('transfer');
+    setTimeout(() => {
+      const inp = document.getElementById('m-qtr-sku');
+      if (inp && prod && prod.id) inp.value = prod.id;
+    }, 30);
+  },
+
+  renderTransferTab: function() {
+    const root = document.getElementById('m-transfer-root');
+    if (!root) return;
+    root.textContent = '';
+
+    const urgentCount = this.transfers.filter(t => t.status === '待下架確認' && t.type === '門市急調支援').length;
+    if (urgentCount > 0) {
+      const alertCard = document.createElement('div');
+      alertCard.className = 'm-card urgent';
+      alertCard.style.cssText = 'font-weight:700; color:#9a3412;';
+      alertCard.textContent = `🚨 門市急調通知：有 ${urgentCount} 項倉庫訂單急缺商品待門市下架！請依卡片上的「門市儲位」取貨並點上方「📷 掃碼」立即完成撥倉。`;
+      root.appendChild(alertCard);
+    }
+
+    const bar = document.createElement('div');
+    bar.className = 'm-row-between';
+    bar.style.marginBottom = '10px';
+
+    const leftBtns = document.createElement('div'); leftBtns.style.cssText = 'display:flex; gap:6px;';
+    [{ v: '待下架確認', l: '🟠 待確認' }, { v: '已完成', l: '✅ 已完成' }].forEach(o => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'm-btn m-btn-sm ' + (this.transferStatusFilter === o.v ? 'm-btn-primary' : 'm-btn-outline');
+      b.textContent = o.l;
+      b.addEventListener('click', () => { this.transferStatusFilter = o.v; this.renderTransferTab(); });
+      leftBtns.appendChild(b);
+    });
+
+    const btnQuick = document.createElement('button');
+    btnQuick.type = 'button'; btnQuick.className = 'm-btn m-btn-sm m-btn-blue';
+    btnQuick.textContent = this.quickTrOpen ? '✕ 收合移倉' : '＋ 快速調撥';
+    btnQuick.addEventListener('click', () => { this.quickTrOpen = !this.quickTrOpen; this.renderTransferTab(); });
+
+    bar.appendChild(leftBtns); bar.appendChild(btnQuick);
+    root.appendChild(bar);
+
+    if (this.quickTrOpen) root.appendChild(this._buildQuickTransferCard());
+
+    const getSortKey = tr => {
+      const p = this.productsByNormId[this.normalizeCode(tr.productId)];
+      if (!p) return 'ZZZZ';
+      return tr.fromLocation === '門市' ? (p.stSortKey || 'ZZZZ') : (p.whSortKey || 'ZZZZ');
+    };
+
+    const list = this.transfers
+      .filter(t => t.status === this.transferStatusFilter)
+      .sort((a, b) =>
+        ((a.type === '門市急調支援' ? 0 : 1) - (b.type === '門市急調支援' ? 0 : 1)) ||
+        String(getSortKey(a)).localeCompare(String(getSortKey(b)))
+      );
+
+    if (list.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'm-card m-empty';
+      empty.textContent = this.transferStatusFilter === '待下架確認' ? '✅ 目前沒有待確認的跨據點調撥單' : '尚無已完成調撥紀錄';
+      root.appendChild(empty);
+      return;
+    }
+
+    list.forEach(tr => {
+      const isPending = tr.status === '待下架確認';
+      const isUrgent = isPending && tr.type === '門市急調支援';
+      const liveProd = this.productsByNormId[this.normalizeCode(tr.productId)] || null;
+      const fromLocText = liveProd ? (tr.fromLocation === '門市' ? liveProd.stLocation : liveProd.whLocation) : '';
+      const toLocText = liveProd ? (tr.toLocation === '門市' ? liveProd.stLocation : liveProd.whLocation) : '';
+
+      const card = document.createElement('div');
+      card.className = 'm-card' + (isUrgent ? ' urgent' : '');
+
+      const head = document.createElement('div'); head.className = 'm-card-head';
+      const tagWrap = document.createElement('div'); tagWrap.style.cssText = 'display:flex; gap:6px; flex-wrap:wrap;';
+      const tPill = document.createElement('span');
+      tPill.className = 'm-pill ' + (tr.type === '門市急調支援' ? 'm-pill-warn' : 'm-pill-wh');
+      tPill.textContent = tr.type === '門市急調支援' ? '🚨 門市急調' : '⇄ 主動調撥';
+      const dirPill = document.createElement('span');
+      dirPill.className = 'm-pill';
+      dirPill.textContent = `${tr.fromLocation === '門市' ? '🟩門市' : '🟦倉庫'} ➔ ${tr.toLocation === '門市' ? '🟩門市' : '🟦倉庫'}`;
+      tagWrap.appendChild(tPill); tagWrap.appendChild(dirPill);
+
+      const qtyPill = document.createElement('span');
+      qtyPill.className = 'm-pill m-pill-ok';
+      qtyPill.textContent = `× ${tr.qty} 件`;
+      head.appendChild(tagWrap); head.appendChild(qtyPill);
+
+      const title = document.createElement('div');
+      title.style.cssText = 'font-size:14.5px; font-weight:700; margin-bottom:4px;';
+      title.textContent = `[${tr.productId}] ${tr.name}`;
+
+      // 雙據點儲位導引列：取貨儲位 ➔ 放貨儲位
+      const locRow = document.createElement('div');
+      locRow.className = 'm-loc-row';
+      const locBadges = document.createElement('div');
+      locBadges.className = 'm-loc-badges';
+      locBadges.appendChild(this.createLocBadge(fromLocText, tr.fromLocation, { large: isPending }));
+      const arrow = document.createElement('span');
+      arrow.style.cssText = 'font-weight:700; color:#64748b;';
+      arrow.textContent = '➔';
+      locBadges.appendChild(arrow);
+      locBadges.appendChild(this.createLocBadge(toLocText, tr.toLocation));
+
+      const btnLoc = document.createElement('button');
+      btnLoc.type = 'button'; btnLoc.className = 'm-btn m-btn-outline m-btn-xs';
+      btnLoc.textContent = '✏️ 儲位';
+      btnLoc.addEventListener('click', () => this.openLocationEditor(tr.productId));
+      locRow.appendChild(locBadges); locRow.appendChild(btnLoc);
+
+      const meta = document.createElement('div');
+      meta.style.cssText = 'font-size:12px; color:#64748b; margin-bottom:10px;';
+      meta.textContent = `${tr.transferId}${tr.relatedOrderId ? ' ｜ 訂單 ' + tr.relatedOrderId : ''} ｜ ${tr.requestedBy} (${tr.requestedAt})`;
+
+      card.appendChild(head); card.appendChild(title); card.appendChild(locRow); card.appendChild(meta);
+
+      if (isPending) {
+        const acts = document.createElement('div');
+        acts.style.cssText = 'display:grid; grid-template-columns:1fr auto; gap:8px;';
+        const btnOk = document.createElement('button');
+        btnOk.type = 'button'; btnOk.className = 'm-btn m-btn-success';
+        btnOk.textContent = isUrgent ? '✅ 確認下架並撥入倉庫' : '✅ 確認交接完成';
+        btnOk.addEventListener('click', () => this._confirmTransfer(tr, ''));
+
+        const btnCan = document.createElement('button');
+        btnCan.type = 'button'; btnCan.className = 'm-btn m-btn-outline';
+        btnCan.textContent = '取消';
+        btnCan.addEventListener('click', () => this._cancelTransfer(tr));
+
+        acts.appendChild(btnOk); acts.appendChild(btnCan);
+        card.appendChild(acts);
+      }
+      root.appendChild(card);
+    });
+  },
+
+  _buildQuickTransferCard: function() {
+    const card = document.createElement('div');
+    card.className = 'm-card';
+    card.style.borderColor = '#93c5fd';
+
+    const title = document.createElement('div');
+    title.style.cssText = 'font-weight:700; margin-bottom:8px; color:#1e3a8a;';
+    title.textContent = '⇄ 現場立即移倉調撥（免回電腦）';
+    card.appendChild(title);
+
+    const locRow = document.createElement('div'); locRow.className = 'm-loc-toggle';
+    const b1 = document.createElement('button'); b1.type = 'button';
+    b1.className = 'm-loc-opt' + (this.quickTrFrom === '倉庫' ? ' active-wh' : '');
+    b1.textContent = '🟦 倉庫 ➔ 🟩 門市';
+    b1.addEventListener('click', () => { this.quickTrFrom = '倉庫'; this.quickTrTo = '門市'; this.renderTransferTab(); });
+
+    const b2 = document.createElement('button'); b2.type = 'button';
+    b2.className = 'm-loc-opt' + (this.quickTrFrom === '門市' ? ' active-st' : '');
+    b2.textContent = '🟩 門市 ➔ 🟦 倉庫';
+    b2.addEventListener('click', () => { this.quickTrFrom = '門市'; this.quickTrTo = '倉庫'; this.renderTransferTab(); });
+    locRow.appendChild(b1); locRow.appendChild(b2);
+    card.appendChild(locRow);
+
+    const grid = document.createElement('div');
+    grid.style.cssText = 'display:grid; grid-template-columns:1fr 84px; gap:8px; margin-bottom:8px;';
+    const skuInp = document.createElement('input');
+    skuInp.type = 'text'; skuInp.id = 'm-qtr-sku'; skuInp.className = 'm-input'; skuInp.placeholder = '輸入商品編號';
+    const qtyInp = document.createElement('input');
+    qtyInp.type = 'number'; qtyInp.id = 'm-qtr-qty'; qtyInp.className = 'm-input'; qtyInp.min = '1'; qtyInp.value = '1';
+    grid.appendChild(skuInp); grid.appendChild(qtyInp);
+    card.appendChild(grid);
+
+    const btnGo = document.createElement('button');
+    btnGo.type = 'button'; btnGo.className = 'm-btn m-btn-blue m-btn-full';
+    btnGo.textContent = `🚀 立即移倉（${this.quickTrFrom} ➔ ${this.quickTrTo}）`;
+    btnGo.addEventListener('click', async () => {
+      const sku = this.normalizeCode(skuInp.value);
+      const qty = Math.max(1, parseInt(qtyInp.value, 10) || 1);
+      if (!sku) { alert('請輸入要調撥的商品編號'); return; }
+      if (!confirm(`確定立即移倉 [${sku}] × ${qty} 件（${this.quickTrFrom} ➔ ${this.quickTrTo}）？`)) return;
+      try {
+        const json = await this.apiPost('createTransferRequest', {
+          fromLocation: this.quickTrFrom, toLocation: this.quickTrTo,
+          immediate: true, note: '手機現場立即移倉', items: [{ productId: sku, qty: qty }]
+        });
+        if (json.status !== 'success') { if (this.handleAuthFailure(json.message)) return; throw new Error(json.message); }
+        this.feedback('ok');
+        this.showToast('✅ 立即移倉完成！', 'ok');
+        this.quickTrOpen = false;
+        await this.loadAllData(false);
+      } catch (err) {
+        this.feedback('error');
+        alert('❌ 移倉失敗：' + err.message);
+      }
+    });
+    card.appendChild(btnGo);
+    return card;
+  },
+
+  handleTransferScan: function(normCode) {
+    const match = this.transfers
+      .filter(t => t.status === '待下架確認' && this.normalizeCode(t.productId) === normCode)
+      .sort((a, b) => (a.type === '門市急調支援' ? 0 : 1) - (b.type === '門市急調支援' ? 0 : 1))[0];
+
+    if (!match) {
+      this.feedback('error');
+      this.showToast(`查無商品 [${normCode}] 的待下架調撥單`, 'warn');
+      return;
+    }
+    this.feedback('ok');
+    this._confirmTransfer(match, normCode);
+  },
+
+  _confirmTransfer: async function(tr, scannedCode) {
+    if (this.isSubmitting) return;
+    if (!confirm(`確定完成調撥交接？\n• [${tr.productId}] ${tr.name} × ${tr.qty} 件\n• ${tr.fromLocation} ➔ ${tr.toLocation}`)) return;
+    this.isSubmitting = true;
+    try {
+      const json = await this.apiPost('confirmTransferReceipt', {
+        transferId: tr.transferId, scannedCode: scannedCode || ''
+      });
+      if (json.status !== 'success') { if (this.handleAuthFailure(json.message)) return; throw new Error(json.message); }
+      this.feedback('ok');
+      this.showToast(`✅ [${tr.productId}] 已交接撥入${tr.toLocation}！`, 'ok');
+      await this.loadAllData(false);
+    } catch (err) {
+      this.feedback('error');
+      alert('❌ 確認交接失敗：' + err.message);
+    } finally {
+      this.isSubmitting = false;
+    }
+  },
+
+  _cancelTransfer: async function(tr) {
+    const reason = prompt(`確定取消調撥單 [${tr.transferId}] 並釋放來源鎖定？備註（選填）：`);
+    if (reason === null) return;
+    try {
+      const json = await this.apiPost('cancelTransferRequest', { transferId: tr.transferId, reason: reason });
+      if (json.status !== 'success') { if (this.handleAuthFailure(json.message)) return; throw new Error(json.message); }
+      this.showToast('✅ 已取消調撥並釋放預扣', 'ok');
+      await this.loadAllData(false);
+    } catch (err) {
+      alert('❌ 取消失敗：' + err.message);
+    }
+  }
+});
