@@ -181,9 +181,24 @@
   </header>
 
   <main class="mp-container">
+    <!-- 暫時屏蔽會員專區入口（待官方 LINE 會員專區正式開放時移除此區塊並恢復下方 section 顯示即可） -->
+    <section id="mp-maintenance-gate" class="mp-auth-wrap">
+      <div class="mp-card" style="text-align:center; padding:32px 24px;">
+        <div style="font-size:36px; margin-bottom:10px;">🛠️</div>
+        <h2 style="margin:0 0 10px; font-size:20px;">經銷會員專區系統升級中</h2>
+        <p style="color:#64748b; font-size:14px; line-height:1.7; margin:0 0 20px;">
+          我們正將經銷會員服務全面整合至官方 LINE，目前暫停網頁入口登入。<br>
+          批發合作洽詢、選品看貨或補貨需求，請直接透過官方 LINE 聯繫專人服務。
+        </p>
+        <div style="display:flex; flex-direction:column; gap:10px; max-width:260px; margin:0 auto;">
+          <a href="https://lin.ee/7gVn9gX" target="_blank" rel="noopener noreferrer" class="mp-btn mp-btn-primary" style="text-decoration:none; text-align:center;">💬 聯繫官方 LINE 專人客服</a>
+          <a href="./index.html" class="mp-btn mp-btn-outline" style="text-decoration:none; text-align:center;">← 返回 is Meya 首頁</a>
+        </div>
+      </div>
+    </section>
 
     <!-- ==================== 未登入區：經銷統編登入 ／ 申請成為經銷會員 ==================== -->
-    <section id="mp-auth-section" class="mp-auth-wrap">
+    <section id="mp-auth-section" class="mp-auth-wrap" style="display:none !important;">
       <div class="mp-card">
         <div class="mp-auth-tabs" role="tablist">
           <button type="button" id="mp-tab-btn-login" class="mp-auth-tab active" role="tab" aria-selected="true">經銷統編登入</button>
@@ -256,7 +271,7 @@
     </section>
 
     <!-- ==================== 已登入區：經銷會員儀表板 ==================== -->
-    <section id="mp-dashboard-section" style="display:none;">
+    <section id="mp-dashboard-section" style="display:none !important;">
       <div class="mp-profile-bar">
         <div>
           <div id="mp-profile-name" class="mp-profile-title">經銷會員載入中...</div>
@@ -295,6 +310,8 @@
   <div id="mp-toast" class="mp-toast" role="status" aria-live="polite"></div>
 
   <script src="./js/config.js?v=20261209a"></script>
+  <!-- 暫時停用載入，待官方 LINE 會員開放時恢復：
   <script src="./js/member/portal.js?v=20261209a"></script>
+  -->
 </body>
 </html>
