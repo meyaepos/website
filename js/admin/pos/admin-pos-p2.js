@@ -163,8 +163,9 @@ window.AdminPos = Object.assign(window.AdminPos || {}, {
 
     const locAvail = this._getLocAvail(prod, activeLoc);
     const otherAvail = this._getLocAvail(prod, otherLoc);
+    const isNonInv = typeof this._isNonInventoryProduct === 'function' && this._isNonInventoryProduct(prod);
 
-    if (locAvail <= 0) {
+    if (!isNonInv && locAvail <= 0) {
       if (window.ScannerEngine) ScannerEngine.feedback('error');
       if (otherAvail > 0) {
         const goTransfer = confirm(
@@ -185,7 +186,7 @@ window.AdminPos = Object.assign(window.AdminPos || {}, {
 
     const existing = targetCart.find(i => i.normId === prod.normId);
     if (existing) {
-      if (existing.qty + 1 > locAvail) {
+      if (!isNonInv && existing.qty + 1 > locAvail) {
         if (window.ScannerEngine) ScannerEngine.feedback('error');
         alert(`⚠️ 已達【${activeLoc}】可用庫存上限（僅剩 ${locAvail} 件；另一據點【${otherLoc}】可用 ${otherAvail} 件）。`);
         return;
@@ -199,6 +200,7 @@ window.AdminPos = Object.assign(window.AdminPos || {}, {
         productId: prod.id,
         normId: prod.normId,
         name: prod.name,
+        isNonInventory: isNonInv,
         isSpecialPrice: Boolean(prod.isSpecialPrice),
         retailPrice: Number(prod.price || 0),
         baseUnitPrice: basePrice,
@@ -325,7 +327,8 @@ window.AdminPos = Object.assign(window.AdminPos || {}, {
         const locAvail = isRetail ? item.stAvailable : item.whAvailable;
         const otherAvail = isRetail ? item.whAvailable : item.stAvailable;
         const locLabel = isRetail ? item.stLocation : item.whLocation;
-        const isExceed = item.qty > locAvail;
+        const isNonInv = Boolean(item.isNonInventory);
+        const isExceed = !isNonInv && item.qty > locAvail;
         const tr = document.createElement('tr');
 
         const tdProd = document.createElement('td');
@@ -352,13 +355,19 @@ window.AdminPos = Object.assign(window.AdminPos || {}, {
         const tdStock = document.createElement('td');
         tdStock.style.whiteSpace = 'nowrap';
         const mainChip = document.createElement('div');
-        mainChip.className = isRetail ? 'pos-loc-chip-st' : 'pos-loc-chip-wh';
-        mainChip.textContent = `${isRetail ? '🟩門' : '🟦倉'} ${locAvail}`;
-        tdStock.appendChild(mainChip);
-        const subRef = document.createElement('div');
-        subRef.style.cssText = 'font-size:10.5px; color:#64748b; margin-top:2px;';
-        subRef.textContent = `${isRetail ? '倉' : '門'}餘 ${otherAvail}`;
-        tdStock.appendChild(subRef);
+        if (isNonInv) {
+          mainChip.className = 'pos-loc-chip-wh';
+          mainChip.textContent = '🧾 免扣庫存';
+          tdStock.appendChild(mainChip);
+        } else {
+          mainChip.className = isRetail ? 'pos-loc-chip-st' : 'pos-loc-chip-wh';
+          mainChip.textContent = `${isRetail ? '🟩門' : '🟦倉'} ${locAvail}`;
+          tdStock.appendChild(mainChip);
+          const subRef = document.createElement('div');
+          subRef.style.cssText = 'font-size:10.5px; color:#64748b; margin-top:2px;';
+          subRef.textContent = `${isRetail ? '倉' : '門'}餘 ${otherAvail}`;
+          tdStock.appendChild(subRef);
+        }
         if (isExceed) {
           const warn = document.createElement('div');
           warn.style.cssText = 'font-size:11px; color:#dc2626; font-weight:700; margin-top:2px;';
@@ -403,13 +412,13 @@ window.AdminPos = Object.assign(window.AdminPos || {}, {
         const qInp = document.createElement('input');
         qInp.type = 'number';
         qInp.min = '1';
-        qInp.max = String(Math.max(1, locAvail));
+        if (!isNonInv) qInp.max = String(Math.max(1, locAvail));
         qInp.className = 'input-ctrl';
         qInp.style.width = '60px';
         qInp.value = String(item.qty);
         qInp.addEventListener('change', () => {
           const want = Math.max(1, Math.floor(Number(qInp.value) || 1));
-          if (want > locAvail) {
+          if (!isNonInv && want > locAvail) {
             alert(`⚠️ 【${activeLoc}】可用庫存僅剩 ${locAvail} 件！`);
             item.qty = Math.max(1, locAvail);
           } else {
