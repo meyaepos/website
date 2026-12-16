@@ -314,7 +314,7 @@ window.AdminPos = Object.assign(window.AdminPos || {}, {
     noteInp.placeholder = '選填門市交易備註';
     rightBox.appendChild(noteInp);
 
-    const hasExceed = this.retailCart.some(it => it.qty > it.stAvailable);
+    const hasExceed = this.retailCart.some(it => !it.isNonInventory && it.qty > it.stAvailable);
     const checkoutBtn = document.createElement('button');
     checkoutBtn.type = 'button'; checkoutBtn.id = 'btn-pos-retail-checkout';
     checkoutBtn.className = 'btn btn-success full-width';
@@ -438,7 +438,7 @@ window.AdminPos = Object.assign(window.AdminPos || {}, {
     noteInp.placeholder = '出貨單備註（例：黑貓宅配、現場點交）';
     rightBox.appendChild(noteInp);
 
-    const hasExceed = this.directCart.some(it => it.qty > it.whAvailable);
+    const hasExceed = this.directCart.some(it => !it.isNonInventory && it.qty > it.whAvailable);
     const submitBtn = document.createElement('button');
     submitBtn.type = 'button'; submitBtn.id = 'btn-pos-direct-checkout';
     submitBtn.className = 'btn btn-success full-width';
