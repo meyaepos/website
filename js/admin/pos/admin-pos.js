@@ -193,6 +193,18 @@ window.AdminPos = Object.assign(window.AdminPos || {}, {
     return Number.isFinite(n) ? ('NT$ ' + Math.round(n).toLocaleString()) : 'NT$ 0';
   },
 
+  _isNonInventoryProduct: function(prod) {
+    if (!prod) return false;
+    const name = String(prod.name || '').trim();
+    const id = String(prod.id || '').trim().toUpperCase();
+    const mainCat = String(prod.mainCategory || '').trim();
+    const subCat = String(prod.subCategory || '').trim();
+    if (/(補金額|超商運費|郵局運費|進貨運費|^訂金$)/.test(name)) return true;
+    if (/^(DEP00001|FREIGHTIN01|FREIGHTIN02|10001|10002)$/.test(id)) return true;
+    if (mainCat === '其他' || mainCat === '預設中分類' || subCat === 'O-其他' || subCat === '預設分類') return true;
+    return false;
+  },
+
   _getLocAvail: function(prod, loc) {
     if (!prod) return 0;
     if (loc === '門市') return Number(prod.stAvailable || 0);
@@ -314,21 +326,40 @@ window.AdminPos = Object.assign(window.AdminPos || {}, {
 
   _searchProducts: function(rawQuery, limit) {
     const q = String(rawQuery || '').trim().toLowerCase();
-    const qNorm = this._normalizeCode(rawQuery).toLowerCase();
+    const qNormUpper = this._normalizeCode(rawQuery);
+    const qNorm = qNormUpper.toLowerCase();
     if (!q) return [];
     const maxLen = limit || 12;
     const exact = [];
+    const exactIds = new Set();
+    const prefix = [];
     const partial = [];
+
+    // 先以 O(1) 精準命中商品編號（避免輸入短編號如 1~5 時被前面大量局部命中截斷）
+    if (qNormUpper && this.productsByNormId[qNormUpper]) {
+      const hit = this.productsByNormId[qNormUpper];
+      exact.push(hit);
+      exactIds.add(hit.normId || hit.id);
+    }
+
     for (let i = 0; i < this.products.length; i++) {
       const p = this.products[i];
+      const key = p.normId || p.id;
+      if (exactIds.has(key)) continue;
       const idLow = String(p.id || '').toLowerCase();
       const normLow = String(p.normId || '').toLowerCase();
       const nameLow = String(p.name || '').toLowerCase();
-      if (qNorm && normLow === qNorm) exact.push(p);
-      else if (idLow.includes(q) || (qNorm && normLow.includes(qNorm)) || nameLow.includes(q)) partial.push(p);
-      if (exact.length + partial.length >= maxLen * 2) break;
+
+      if (idLow === q || (qNorm && normLow === qNorm)) {
+        exact.push(p);
+        exactIds.add(key);
+      } else if (prefix.length < maxLen && (idLow.startsWith(q) || nameLow.startsWith(q))) {
+        prefix.push(p);
+      } else if (partial.length < maxLen && (idLow.includes(q) || (qNorm && normLow.includes(qNorm)) || nameLow.includes(q))) {
+        partial.push(p);
+      }
     }
-    return exact.concat(partial).slice(0, maxLen);
+    return exact.concat(prefix, partial).slice(0, maxLen);
   },
 
   _bindHybridScanInput: function(inputEl, onEnterCode, onInputChange) {
@@ -400,10 +431,16 @@ window.AdminPos = Object.assign(window.AdminPos || {}, {
       const locAvail = this._getLocAvail(p, activeLoc);
       const otherLoc = activeLoc === '門市' ? '倉庫' : '門市';
       const otherAvail = this._getLocAvail(p, otherLoc);
-      right.style.cssText = 'font-size:11.5px; white-space:nowrap; font-weight:600; color:' + (locAvail > 0 ? '#15803d' : '#dc2626');
-      right.textContent = `${this._fmtMoney(unitP)} ｜ ${activeLoc}可用 ${locAvail}` +
-        (locText ? `（📍${locText}）` : '') +
-        (locAvail <= 0 && otherAvail > 0 ? ` ｜ ${otherLoc}有 ${otherAvail}` : '');
+      const isNonInv = this._isNonInventoryProduct(p);
+      if (isNonInv) {
+        right.style.cssText = 'font-size:11.5px; white-space:nowrap; font-weight:600; color:#2563eb';
+        right.textContent = `${this._fmtMoney(unitP)} ｜ 🧾 帳務項目（免扣庫存・可改價）`;
+      } else {
+        right.style.cssText = 'font-size:11.5px; white-space:nowrap; font-weight:600; color:' + (locAvail > 0 ? '#15803d' : '#dc2626');
+        right.textContent = `${this._fmtMoney(unitP)} ｜ ${activeLoc}可用 ${locAvail}` +
+          (locText ? `（📍${locText}）` : '') +
+          (locAvail <= 0 && otherAvail > 0 ? ` ｜ ${otherLoc}有 ${otherAvail}` : '');
+      }
 
       row.appendChild(left);
       row.appendChild(right);
@@ -466,4 +503,3 @@ window.AdminPos = Object.assign(window.AdminPos || {}, {
 });
 
 document.addEventListener('DOMContentLoaded', () => window.AdminPos.init());
-
