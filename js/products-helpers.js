@@ -12,18 +12,29 @@
 
   const DEFAULT_CATEGORY_TREE = [
     { name: '新品專區 NEW IN', type: 'AUTO_NEW', sortOrder: 10, children: [] },
-    { name: IP_CATEGORY_NAME, type: 'NORMAL', sortOrder: 20, children: [] },
+    {
+      name: IP_CATEGORY_NAME,
+      type: 'NORMAL',
+      sortOrder: 20,
+      children: ['袋子', '杯子', '生活小物']
+    },
     {
       name: '飾品 JEWELRY',
       type: 'NORMAL',
       sortOrder: 30,
-      children: ['日常配飾／戒指', '日常配飾／耳環', '日常配飾／項鍊', '日常配飾／手環 手鍊', LUXURY_VIRTUAL_NAME]
+      children: ['日常配飾／戒指', '日常配飾／耳環', '日常配飾／項鍊', '日常配飾／手環 手鍊', '飾品大禮包', LUXURY_VIRTUAL_NAME]
     },
     {
       name: '髮飾 HAIR ACCESSORIES',
       type: 'NORMAL',
       sortOrder: 40,
       children: ['Hairpin 髮夾／鯊魚夾', 'Scrunchie 髮圈／大腸髮圈']
+    },
+    {
+      name: '眼鏡／配件 EYEWEAR & ACCESSORIES',
+      type: 'NORMAL',
+      sortOrder: 50,
+      children: ['太陽眼鏡／眼鏡', '精選配件']
     }
   ];
 
