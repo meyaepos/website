@@ -18,34 +18,50 @@ window.AdminProducts = Object.assign(window.AdminProducts || {}, {
   // 備援預設雙層分類（正常情況由後端 CategoryDB 即時提供；輕奢銀耀為前台動態館不列於此）
   FALLBACK_CATEGORIES: [
     { name: '新品專區 NEW IN', type: 'AUTO_NEW', sortOrder: 10, children: [] },
-    { name: '品牌授權IP商品', type: 'NORMAL', sortOrder: 20, children: [] },
+    {
+      name: '品牌授權IP商品',
+      type: 'NORMAL',
+      sortOrder: 20,
+      children: ['袋子', '杯子', '生活小物']
+    },
     {
       name: '飾品 JEWELRY',
       type: 'NORMAL',
       sortOrder: 30,
-      children: ['日常配飾／戒指', '日常配飾／耳環', '日常配飾／項鍊', '日常配飾／手環 手鍊']
+      children: ['日常配飾／戒指', '日常配飾／耳環', '日常配飾／項鍊', '日常配飾／手環 手鍊', '飾品大禮包']
     },
     {
       name: '髮飾 HAIR ACCESSORIES',
       type: 'NORMAL',
       sortOrder: 40,
       children: ['Hairpin 髮夾／鯊魚夾', 'Scrunchie 髮圈／大腸髮圈']
+    },
+    {
+      name: '眼鏡／配件 EYEWEAR & ACCESSORIES',
+      type: 'NORMAL',
+      sortOrder: 50,
+      children: ['太陽眼鏡／眼鏡', '精選配件']
     }
   ],
 
-  // 備援單一最相關分類關鍵字規則（與後端 CategoryDB 同步；優先順序：品牌授權IP商品 > 飾品/髮飾精準品項）
+  // 備援單一最相關分類關鍵字規則（與後端 CategoryDB 同步；優先順序：品牌授權IP商品 > 飾品/髮飾/眼鏡精準品項）
   FALLBACK_CATEGORY_RULES: [
+    { main: '品牌授權IP商品', sub: '袋子', keywords: ['手提袋', '購物袋', '麻布袋', '帆布袋', '托特袋', '束口袋', '收納袋', '零錢包', '化妝包', '提袋', '袋子'] },
+    { main: '品牌授權IP商品', sub: '杯子', keywords: ['馬克杯', '保溫杯', '隨行杯', '吸管杯', '玻璃杯', '陶瓷杯', '冰霸杯', '水杯', '杯子'] },
     {
       main: '品牌授權IP商品',
-      sub: '',
-      keywords: ['wiggle', '品牌授權', '授權ip', '聯名ip', '三麗鷗', '庫洛米', '美樂蒂', '凱蒂貓', 'hello kitty', '史努比', 'snoopy', '蠟筆小新', '吉伊卡哇', 'chiikawa', '迪士尼', 'care bears', '線條小狗']
+      sub: '生活小物',
+      keywords: ['wiggle', '品牌授權', '授權ip', '聯名ip', '三麗鷗', '庫洛米', '美樂蒂', '凱蒂貓', 'hello kitty', '史努比', 'snoopy', '蠟筆小新', '吉伊卡哇', 'chiikawa', '迪士尼', 'care bears', '線條小狗', 'ip小物', '生活小物']
     },
     { main: '飾品 JEWELRY', sub: '日常配飾／戒指', keywords: ['戒指', '對戒', '尾戒', '指環', '線戒', '開口戒', '活口戒', '鑽戒', '銀戒', '素戒'] },
     { main: '飾品 JEWELRY', sub: '日常配飾／耳環', keywords: ['耳環', '耳針', '耳夾', '耳扣', '耳骨', '耳釘', '耳線', '耳墜', '耳勾', '耳掛'] },
     { main: '飾品 JEWELRY', sub: '日常配飾／項鍊', keywords: ['項鍊', '項鏈', '鎖骨鍊', '鎖骨鏈', '頸鍊', '頸鏈', '墜飾', '吊墜', '毛衣鍊'] },
     { main: '飾品 JEWELRY', sub: '日常配飾／手環 手鍊', keywords: ['手鍊', '手鏈', '手環', '手鐲', '腳鍊', '腳鏈', '手繩'] },
+    { main: '飾品 JEWELRY', sub: '飾品大禮包', keywords: ['飾品大禮包', '大禮包', '禮包', '飾品禮盒', '禮盒組', '福袋'] },
     { main: '髮飾 HAIR ACCESSORIES', sub: 'Hairpin 髮夾／鯊魚夾', keywords: ['髮夾', '發夾', '鯊魚夾', '鴨嘴夾', '抓夾', '邊夾', '一字夾', '香蕉夾', '彈簧夾', '瀏海夾', '水滴夾', 'bb夾', 'hairpin'] },
-    { main: '髮飾 HAIR ACCESSORIES', sub: 'Scrunchie 髮圈／大腸髮圈', keywords: ['髮圈', '發圈', '大腸', '髮束', '髮繩', '髮帶', '馬尾扣', 'scrunchie'] }
+    { main: '髮飾 HAIR ACCESSORIES', sub: 'Scrunchie 髮圈／大腸髮圈', keywords: ['髮圈', '發圈', '大腸', '髮束', '髮繩', '髮帶', '馬尾扣', 'scrunchie'] },
+    { main: '眼鏡／配件 EYEWEAR & ACCESSORIES', sub: '太陽眼鏡／眼鏡', keywords: ['太陽眼鏡', '墨鏡', '平光眼鏡', '防藍光眼鏡', '方框太陽眼鏡', '圓框太陽眼鏡', '果凍框太陽眼鏡', '眼鏡', '眼鏡盒', '眼鏡鍊'] },
+    { main: '眼鏡／配件 EYEWEAR & ACCESSORIES', sub: '精選配件', keywords: ['胸針', '別針', '絲巾', '領巾', '圍巾', '帽子', '皮帶', '腰帶', '包掛', '掛飾', '配件'] }
   ],
 
   currentPage: 1,
@@ -255,6 +271,11 @@ window.AdminProducts = Object.assign(window.AdminProducts || {}, {
     const parentPath = (parts.length > 1 ? parts.slice(0, -1).join(' ') : '').toLowerCase().trim();
     if (!nameText && !parentPath) return [];
 
+    const combinedText = nameText + ' ' + parentPath;
+    if (['補金額', '超商運費', '郵局運費', '進貨運費', '訂金', 'o-其他', '預設分類', '預設中分類'].some(k => combinedText.indexOf(k) !== -1)) {
+      return [];
+    }
+
     const rules = this.getActiveCategoryRules();
     let bestRule = null;
     let bestScore = -1;
@@ -273,8 +294,11 @@ window.AdminProducts = Object.assign(window.AdminProducts || {}, {
         }
 
         if (score > 0) {
-          // 品牌授權IP商品具備最高業務優先權，避免授權IP品項被歸到一般飾品／髮飾
-          if (rule.main === this.IP_CATEGORY_NAME) score += 200;
+          // 品牌授權IP商品具備最高業務優先權，具體子類（袋子／杯子）優先於泛用「生活小物」
+          if (rule.main === this.IP_CATEGORY_NAME) {
+            score += 200;
+            if (rule.sub && rule.sub !== '生活小物') score += 80;
+          }
           // 規則順序越前在同分時微幅優先
           score -= idx * 0.01;
           if (score > ruleBestScore) ruleBestScore = score;
