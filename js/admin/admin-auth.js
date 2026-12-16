@@ -214,8 +214,32 @@ window.AdminCore = Object.assign(window.AdminCore || {}, {
     const idBadge = document.getElementById('admin-identity-badge');
     if (idBadge) {
       const groupText = adminInfo.roleGroup ? ' [' + adminInfo.roleGroup + ']' : '';
-      idBadge.textContent = '👤 ' + (adminInfo.name || '人員') + groupText;
-      idBadge.style.display = 'inline-block';
+      const displayName = (adminInfo.name || '人員') + groupText;
+      const picUrl = String(adminInfo.pictureUrl || '').trim();
+      idBadge.textContent = '';
+
+      if (/^https:\/\//i.test(picUrl)) {
+        const avatarImg = document.createElement('img');
+        avatarImg.className = 'admin-identity-avatar';
+        avatarImg.src = picUrl;
+        avatarImg.alt = adminInfo.name || '人員頭像';
+        avatarImg.referrerPolicy = 'no-referrer';
+        avatarImg.onerror = function() {
+          const fallback = document.createElement('span');
+          fallback.textContent = '👤';
+          if (avatarImg.parentNode) avatarImg.parentNode.replaceChild(fallback, avatarImg);
+        };
+        idBadge.appendChild(avatarImg);
+      } else {
+        const iconSpan = document.createElement('span');
+        iconSpan.textContent = '👤';
+        idBadge.appendChild(iconSpan);
+      }
+
+      const nameSpan = document.createElement('span');
+      nameSpan.textContent = displayName;
+      idBadge.appendChild(nameSpan);
+      idBadge.style.display = 'inline-flex';
     }
 
     this.applyRoleVisibility(perms);
