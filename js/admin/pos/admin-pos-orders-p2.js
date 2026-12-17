@@ -26,6 +26,49 @@ window.AdminPosOrders = Object.assign(window.AdminPosOrders || {}, {
     head.appendChild(titleWrap); head.appendChild(btnReload);
     root.appendChild(head);
 
+    const invCard = document.createElement('div');
+    invCard.id = 'pos-sales-invoice-summary-wrap';
+    invCard.style.cssText = 'background:#f8fafc; border:1px solid #cbd5e1; border-radius:10px; padding:12px 14px; margin-bottom:12px;';
+
+    const invHead = document.createElement('div');
+    invHead.style.cssText = 'display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:8px;';
+    const invTitle = document.createElement('strong');
+    invTitle.style.cssText = 'font-size:13.5px; color:#0f172a;';
+    invTitle.textContent = '📊 光貿電子發票月統計（統編 A / 統編 B 完整金額總覽）';
+
+    const invCtrl = document.createElement('div');
+    invCtrl.style.cssText = 'display:flex; align-items:center; gap:6px; flex-wrap:wrap;';
+    const ymInp = document.createElement('input');
+    ymInp.type = 'month';
+    ymInp.id = 'pos-inv-summary-month';
+    ymInp.className = 'input-ctrl';
+    ymInp.style.cssText = 'padding:4px 8px; font-size:12.5px;';
+    const nowD = new Date();
+    ymInp.value = `${nowD.getFullYear()}-${String(nowD.getMonth() + 1).padStart(2, '0')}`;
+    ymInp.addEventListener('change', () => this.loadMonthlyInvoiceSummary(ymInp.value));
+
+    const btnInvReload = document.createElement('button');
+    btnInvReload.type = 'button';
+    btnInvReload.className = 'btn btn-outline btn-xs';
+    btnInvReload.textContent = '🔄 查詢當月發票額';
+    btnInvReload.addEventListener('click', () => this.loadMonthlyInvoiceSummary(ymInp.value));
+
+    invCtrl.appendChild(ymInp);
+    invCtrl.appendChild(btnInvReload);
+    invHead.appendChild(invTitle);
+    invHead.appendChild(invCtrl);
+    invCard.appendChild(invHead);
+
+    const invBody = document.createElement('div');
+    invBody.id = 'pos-inv-summary-body';
+    invBody.style.cssText = 'display:grid; grid-template-columns:repeat(auto-fit, minmax(200px, 1fr)); gap:8px;';
+    const invHint = document.createElement('div');
+    invHint.style.cssText = 'font-size:12px; color:#64748b;';
+    invHint.textContent = '點擊右側「🔄 查詢當月發票額」即可即時讀取統編 A / 統編 B 本月開立張數與含稅總金額。';
+    invBody.appendChild(invHint);
+    invCard.appendChild(invBody);
+    root.appendChild(invCard);
+
     const kpiRow = document.createElement('div');
     kpiRow.id = 'pos-sales-kpi-row'; kpiRow.className = 'pos-kpi-row';
     root.appendChild(kpiRow);
@@ -92,6 +135,68 @@ window.AdminPosOrders = Object.assign(window.AdminPosOrders || {}, {
     const sBody = document.createElement('tbody'); sBody.id = 'pos-sales-tbody'; sTbl.appendChild(sBody);
     sWrap.appendChild(sTbl);
     root.appendChild(sWrap);
+  },
+
+  loadMonthlyInvoiceSummary: async function(yearMonth) {
+    const body = document.getElementById('pos-inv-summary-body');
+    if (!body) return;
+    const ym = String(yearMonth || document.getElementById('pos-inv-summary-month')?.value || '').trim();
+    body.textContent = '';
+    const loading = document.createElement('div');
+    loading.style.cssText = 'font-size:12px; color:#64748b;';
+    loading.textContent = '⏳ 正在讀取光貿電子發票月統計...';
+    body.appendChild(loading);
+
+    try {
+      const json = await AdminCore.apiPost('getInvoiceMonthlySummary', { yearMonth: ym });
+      if (json.status !== 'success') {
+        if (AdminCore.handleAuthFailure(json.message)) return;
+        throw new Error(json.message || '讀取失敗');
+      }
+      const d = json.data || {};
+      const comps = Array.isArray(d.companies) ? d.companies : [];
+      body.textContent = '';
+
+      comps.forEach(c => {
+        const card = document.createElement('div');
+        card.style.cssText = 'background:#fff; border:1px solid #e2e8f0; border-radius:8px; padding:10px 12px;';
+        const title = document.createElement('div');
+        title.style.cssText = 'font-size:12.5px; font-weight:700; color:#1e293b;';
+        title.textContent = `🏢 ${c.name || ('統編 ' + c.code)}${c.maskedTaxId ? '（' + c.maskedTaxId + '）' : '（未設定）'}`;
+
+        const amt = document.createElement('div');
+        amt.style.cssText = 'font-size:18px; font-weight:800; color:#0f766e; margin:4px 0;';
+        amt.textContent = AdminPos._fmtMoney(c.totalAmount || 0);
+
+        const sub = document.createElement('div');
+        sub.style.cssText = 'font-size:11.5px; color:#475569; line-height:1.5;';
+        sub.textContent = `有效 ${c.issuedCount || 0} 張（三聯 ${c.b2bCount || 0} / 二聯 ${c.b2cCount || 0} / 雲端 ${c.cloudCount || 0}）｜未稅 ${AdminPos._fmtMoney(c.salesAmount || 0)}・稅額 ${AdminPos._fmtMoney(c.taxAmount || 0)}` +
+          (c.voidedCount > 0 ? `｜已作廢 ${c.voidedCount} 張（${AdminPos._fmtMoney(c.voidedAmount || 0)}）` : '');
+
+        card.appendChild(title); card.appendChild(amt); card.appendChild(sub);
+        body.appendChild(card);
+      });
+
+      const totalCard = document.createElement('div');
+      totalCard.style.cssText = 'background:#ecfdf5; border:1px solid #a7f3d0; border-radius:8px; padding:10px 12px;';
+      const tTitle = document.createElement('div');
+      tTitle.style.cssText = 'font-size:12.5px; font-weight:700; color:#065f46;';
+      tTitle.textContent = `🧾 ${d.month || ym} 雙公司合計`;
+      const tAmt = document.createElement('div');
+      tAmt.style.cssText = 'font-size:18px; font-weight:800; color:#047857; margin:4px 0;';
+      tAmt.textContent = AdminPos._fmtMoney(d.grandTotalAmount || 0);
+      const tSub = document.createElement('div');
+      tSub.style.cssText = 'font-size:11.5px; color:#065f46;';
+      tSub.textContent = `共開立 ${d.grandIssuedCount || 0} 張有效電子發票（資料來源：電子發票紀錄）`;
+      totalCard.appendChild(tTitle); totalCard.appendChild(tAmt); totalCard.appendChild(tSub);
+      body.appendChild(totalCard);
+    } catch (err) {
+      body.textContent = '';
+      const errEl = document.createElement('div');
+      errEl.style.cssText = 'font-size:12px; color:#b45309;';
+      errEl.textContent = '⚠️ 尚未讀取到發票月統計：' + err.message;
+      body.appendChild(errEl);
+    }
   },
 
   _renderSalesKpis: function() {
@@ -344,10 +449,28 @@ window.AdminPosOrders = Object.assign(window.AdminPosOrders || {}, {
     });
     dValInp.addEventListener('input', () => this._refreshConvertPreview());
 
+    const issuerSel = document.createElement('select'); issuerSel.id = 'pos-conv-issuer'; issuerSel.className = 'input-ctrl';
+    [{ v: 'A', l: '統編 A（預設）' }, { v: 'B', l: '統編 B' }].forEach(c => {
+      const o = document.createElement('option'); o.value = c.v; o.textContent = c.l; issuerSel.appendChild(o);
+    });
+
     const invTypeSel = document.createElement('select'); invTypeSel.id = 'pos-conv-inv-type'; invTypeSel.className = 'input-ctrl';
     ['三聯式', '二聯式', '免開發票'].forEach(v => { const o = document.createElement('option'); o.value = v; o.textContent = v; invTypeSel.appendChild(o); });
 
-    const invTaxInp = document.createElement('input'); invTaxInp.type = 'text'; invTaxInp.maxLength = 8; invTaxInp.id = 'pos-conv-inv-tax'; invTaxInp.className = 'input-ctrl'; invTaxInp.placeholder = '三聯式 8 碼統編';
+    const invTaxInp = document.createElement('input'); invTaxInp.type = 'text'; invTaxInp.maxLength = 8; invTaxInp.id = 'pos-conv-inv-tax'; invTaxInp.className = 'input-ctrl';
+    invTaxInp.placeholder = '買受方 8 碼統編（填滿自動轉三聯）';
+    invTaxInp.addEventListener('input', () => {
+      const clean = invTaxInp.value.replace(/\D/g, '').slice(0, 8);
+      if (invTaxInp.value !== clean) invTaxInp.value = clean;
+    });
+
+    const carrierTypeSel = document.createElement('select'); carrierTypeSel.id = 'pos-conv-carrier-type'; carrierTypeSel.className = 'input-ctrl';
+    ['紙本', '手機條碼', '自然人憑證', '光貿會員', '愛心碼'].forEach(c => {
+      const o = document.createElement('option'); o.value = c; o.textContent = '載具：' + c; carrierTypeSel.appendChild(o);
+    });
+
+    const carrierCodeInp = document.createElement('input'); carrierCodeInp.type = 'text'; carrierCodeInp.maxLength = 64; carrierCodeInp.id = 'pos-conv-carrier-code'; carrierCodeInp.className = 'input-ctrl';
+    carrierCodeInp.placeholder = '選填：手機條碼 /ABC1234 或愛心碼';
 
     const pNoteInp = document.createElement('input'); pNoteInp.type = 'text'; pNoteInp.id = 'pos-conv-pay-note'; pNoteInp.className = 'input-ctrl';
     const noteInp = document.createElement('input'); noteInp.type = 'text'; noteInp.id = 'pos-conv-note'; noteInp.className = 'input-ctrl';
@@ -357,8 +480,11 @@ window.AdminPosOrders = Object.assign(window.AdminPosOrders || {}, {
     grid.appendChild(makeField('收款狀態', psSel));
     grid.appendChild(makeField('整筆折扣方式（特價品不併用）', dmSel));
     grid.appendChild(makeField('折扣數值（金額或折數%）', dValInp));
+    grid.appendChild(makeField('開立發票單位（光貿 A/B）', issuerSel));
     grid.appendChild(makeField('電子發票類型', invTypeSel));
-    grid.appendChild(makeField('發票統編（選填）', invTaxInp));
+    grid.appendChild(makeField('買受方統編（選填）', invTaxInp));
+    grid.appendChild(makeField('二聯載具類型', carrierTypeSel));
+    grid.appendChild(makeField('載具編號／愛心碼', carrierCodeInp));
     grid.appendChild(makeField('收款備註（匯款後五碼 / 卡號）', pNoteInp, true));
     grid.appendChild(makeField('出貨／自取備註', noteInp, true));
     body.appendChild(grid);
@@ -435,8 +561,14 @@ window.AdminPosOrders = Object.assign(window.AdminPosOrders || {}, {
     document.getElementById('pos-conv-disc-mode').value = 'AMOUNT';
     document.getElementById('pos-conv-disc-val').value = '0';
     const isTaxId = /^\d{8}$/.test(String(ord.matchKey || ''));
+    const issuerEl = document.getElementById('pos-conv-issuer');
+    if (issuerEl) issuerEl.value = 'A';
     document.getElementById('pos-conv-inv-type').value = isTaxId ? '三聯式' : '二聯式';
     document.getElementById('pos-conv-inv-tax').value = isTaxId ? ord.matchKey : '';
+    const ctEl = document.getElementById('pos-conv-carrier-type');
+    if (ctEl) ctEl.value = '紙本';
+    const ccEl = document.getElementById('pos-conv-carrier-code');
+    if (ccEl) ccEl.value = '';
     document.getElementById('pos-conv-pay-note').value = ord.remittanceCode ? (`匯款後五碼:${ord.remittanceCode}`) : '';
     document.getElementById('pos-conv-note').value = ord.note || '';
 
