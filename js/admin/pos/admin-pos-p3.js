@@ -266,6 +266,7 @@ window.AdminPos = Object.assign(window.AdminPos || {}, {
     const taxId = isRetail ? this.retailInvoiceTaxId : this.directInvoiceTaxId;
     const carrierType = isRetail ? this.retailCarrierType : this.directCarrierType;
     const carrierCode = isRetail ? this.retailCarrierCode : this.directCarrierCode;
+    const issuerCode = (isRetail ? this.retailIssuerCode : this.directIssuerCode) || 'A';
     const rerender = () => isRetail ? this._renderRetailWorkspace() : this._renderDirectWorkspace();
 
     const box = document.createElement('div');
@@ -273,11 +274,28 @@ window.AdminPos = Object.assign(window.AdminPos || {}, {
 
     const lbl = document.createElement('label');
     lbl.className = 'field-label';
-    lbl.textContent = '🧾 電子發票設定（預埋欄位・未來自動對接開立）';
+    lbl.textContent = '🧾 光貿電子發票（雙公司統編 A/B 切換・結帳自動開立）';
     box.appendChild(lbl);
 
-    const row1 = document.createElement('div');
-    row1.style.cssText = 'display:grid; grid-template-columns:1fr 1fr; gap:6px;';
+    const rowTop = document.createElement('div');
+    rowTop.style.cssText = 'display:grid; grid-template-columns:1fr 1fr; gap:6px; margin-bottom:6px;';
+
+    const issuerSel = document.createElement('select');
+    issuerSel.className = 'input-ctrl';
+    [
+      { code: 'A', label: '開立單位：統編 A（預設）' },
+      { code: 'B', label: '開立單位：統編 B' }
+    ].forEach(c => {
+      const o = document.createElement('option');
+      o.value = c.code;
+      o.textContent = c.label;
+      if (issuerCode === c.code) o.selected = true;
+      issuerSel.appendChild(o);
+    });
+    issuerSel.addEventListener('change', () => {
+      if (isRetail) this.retailIssuerCode = issuerSel.value; else this.directIssuerCode = issuerSel.value;
+    });
+    rowTop.appendChild(issuerSel);
 
     const tSel = document.createElement('select');
     tSel.className = 'input-ctrl';
@@ -290,45 +308,56 @@ window.AdminPos = Object.assign(window.AdminPos || {}, {
       if (isRetail) this.retailInvoiceType = tSel.value; else this.directInvoiceType = tSel.value;
       rerender();
     });
-    row1.appendChild(tSel);
+    rowTop.appendChild(tSel);
+    box.appendChild(rowTop);
 
-    if (invType === '三聯式') {
+    if (invType !== '免開發票') {
+      const row2 = document.createElement('div');
+      row2.style.cssText = invType === '二聯式'
+        ? 'display:grid; grid-template-columns:1fr 1fr; gap:6px;'
+        : 'display:grid; grid-template-columns:1fr; gap:6px;';
+
       const taxInp = document.createElement('input');
       taxInp.type = 'text';
       taxInp.maxLength = 8;
       taxInp.className = 'input-ctrl';
-      taxInp.placeholder = '買受人 8 碼統編';
+      taxInp.placeholder = invType === '三聯式' ? '買受人 8 碼統編（必填）' : '買受方 8 碼統編（選填，填寫自動轉三聯）';
       taxInp.value = taxId;
       taxInp.addEventListener('input', () => {
         const clean = taxInp.value.replace(/\D/g, '').slice(0, 8);
+        if (taxInp.value !== clean) taxInp.value = clean;
         if (isRetail) this.retailInvoiceTaxId = clean; else this.directInvoiceTaxId = clean;
       });
-      row1.appendChild(taxInp);
-    } else if (invType === '二聯式') {
-      const cSel = document.createElement('select');
-      cSel.className = 'input-ctrl';
-      ['紙本', '手機條碼', '自然人憑證', '愛心碼'].forEach(c => {
-        const o = document.createElement('option'); o.value = c; o.textContent = '載具：' + c;
-        if (carrierType === c) o.selected = true;
-        cSel.appendChild(o);
-      });
-      cSel.addEventListener('change', () => {
-        if (isRetail) this.retailCarrierType = cSel.value; else this.directCarrierType = cSel.value;
-        rerender();
-      });
-      row1.appendChild(cSel);
+      row2.appendChild(taxInp);
+
+      if (invType === '二聯式') {
+        const cSel = document.createElement('select');
+        cSel.className = 'input-ctrl';
+        ['紙本', '手機條碼', '自然人憑證', '光貿會員', '愛心碼'].forEach(c => {
+          const o = document.createElement('option'); o.value = c; o.textContent = '載具：' + c;
+          if (carrierType === c) o.selected = true;
+          cSel.appendChild(o);
+        });
+        cSel.addEventListener('change', () => {
+          if (isRetail) this.retailCarrierType = cSel.value; else this.directCarrierType = cSel.value;
+          rerender();
+        });
+        row2.appendChild(cSel);
+      }
+      box.appendChild(row2);
     }
-    box.appendChild(row1);
 
     if (invType === '二聯式' && carrierType !== '紙本') {
       const codeInp = document.createElement('input');
       codeInp.type = 'text';
       codeInp.className = 'input-ctrl full-width';
       codeInp.style.marginTop = '6px';
-      codeInp.placeholder = carrierType === '手機條碼' ? '例：/ABC1234（斜線＋7碼）' : '輸入載具編號或愛心碼';
+      codeInp.placeholder = carrierType === '手機條碼'
+        ? '例：/ABC1234（斜線＋7碼）'
+        : (carrierType === '光貿會員' ? '輸入會員手機或 Email 識別碼' : '輸入載具編號或愛心碼');
       codeInp.value = carrierCode;
       codeInp.addEventListener('input', () => {
-        const v = codeInp.value.trim().toUpperCase().slice(0, 32);
+        const v = codeInp.value.trim().toUpperCase().slice(0, 64);
         if (isRetail) this.retailCarrierCode = v; else this.directCarrierCode = v;
       });
       box.appendChild(codeInp);
