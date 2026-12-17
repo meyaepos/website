@@ -1,122 +1,64 @@
 // =========================================================================
 // AdminLabels — 模組拆分檔 Part 4/4 (admin-labels-p4.js)
 // 載入順序無關：自動合併至 window.AdminLabels
+// 升級：新增平板友善「列印預覽與控制視窗」，避免直接跳轉系統列印畫面卡住無法返回
 // =========================================================================
 window.AdminLabels = Object.assign(window.AdminLabels || {}, {
   _buildTagCardElement: function(prod, isPreview) {
     const s = this.settings;
-    const totalH = this._getTotalTagHeightMm(s);
-    const cleanCode = this.normalizeScanCode(prod.id);
-    const catTag = this.getCategoryShortTag(prod);
-    const priceNum = Number(prod.price || 0);
-
     const card = document.createElement('div');
-    card.className = 'qr-tag-card' + (isPreview ? ' qr-tag-demo-frame' : '');
+    card.className = 'qr-tag-card' + (isPreview ? ' preview-mode' : '');
     card.style.width = `${s.widthMm}mm`;
-    card.style.height = `${totalH}mm`;
 
-    // 建立「QR Code ＋ 人眼辨識碼」區域
-    const makeQrBlock = (heightMm, includeMeta) => {
-      const zone = document.createElement('div');
-      zone.className = 'qr-print-zone';
-      zone.style.height = `${heightMm}mm`;
+    const makeQrBlock = (blockHeightMm, includeContent) => {
+      const blk = document.createElement('div');
+      blk.className = 'qr-tag-half';
+      blk.style.height = `${blockHeightMm}mm`;
+      if (!includeContent) return blk;
 
-      const qrWrap = document.createElement('div');
-      qrWrap.className = 'qr-svg-wrap';
-      qrWrap.appendChild(this._createQrSvgElement(cleanCode, s.qrSizeMm));
-      zone.appendChild(qrWrap);
+      const qrBox = document.createElement('div');
+      qrBox.className = 'qr-svg-wrap';
+      qrBox.style.width = `${s.qrSizeMm}mm`;
+      qrBox.style.height = `${s.qrSizeMm}mm`;
+      this._renderQrInto(qrBox, prod.id, s.qrSizeMm);
+      blk.appendChild(qrBox);
 
-      const codeLine = document.createElement('div');
-      codeLine.className = 'qr-code-human';
-      codeLine.style.fontSize = `${s.codeFontSizePt}pt`;
-      codeLine.textContent = cleanCode;
-      zone.appendChild(codeLine);
+      const idEl = document.createElement('div');
+      idEl.className = 'qr-tag-id';
+      idEl.textContent = prod.id;
+      blk.appendChild(idEl);
 
-      if (includeMeta) {
-        if ((s.showCategory && catTag) || s.showName) {
-          const metaLine = document.createElement('div');
-          metaLine.className = 'qr-meta-line';
-          metaLine.style.fontSize = `${s.metaFontSizePt}pt`;
-          if (s.showCategory && catTag) {
-            const catBox = document.createElement('span');
-            catBox.className = 'qr-meta-cat';
-            catBox.textContent = catTag;
-            metaLine.appendChild(catBox);
-          }
-          if (s.showName && prod.name) {
-            metaLine.appendChild(document.createTextNode(String(prod.name)));
-          }
-          zone.appendChild(metaLine);
-        }
-
-        if (s.showPrice && priceNum > 0) {
-          const priceLine = document.createElement('div');
-          priceLine.className = 'qr-price-line';
-          priceLine.style.fontSize = `${s.metaFontSizePt + 0.5}pt`;
-          priceLine.textContent = 'NT$ ' + priceNum.toLocaleString();
-          zone.appendChild(priceLine);
-        }
+      if (s.showName && prod.name) {
+        const nm = document.createElement('div');
+        nm.className = 'qr-tag-name';
+        nm.textContent = prod.name;
+        blk.appendChild(nm);
       }
 
-      return zone;
-    };
-
-    // 建立「純品名／類別／售價」區域（雙面折疊模式下半用）
-    const makeMetaOnlyBlock = (heightMm) => {
-      const zone = document.createElement('div');
-      zone.className = 'qr-print-zone';
-      zone.style.height = `${heightMm}mm`;
-
-      const codeLine = document.createElement('div');
-      codeLine.className = 'qr-code-human';
-      codeLine.style.fontSize = `${Math.max(7, s.codeFontSizePt - 1)}pt`;
-      codeLine.textContent = cleanCode;
-      zone.appendChild(codeLine);
-
-      if ((s.showCategory && catTag) || s.showName) {
-        const metaLine = document.createElement('div');
-        metaLine.className = 'qr-meta-line';
-        metaLine.style.fontSize = `${s.metaFontSizePt}pt`;
-        if (s.showCategory && catTag) {
-          const catBox = document.createElement('span');
-          catBox.className = 'qr-meta-cat';
-          catBox.textContent = catTag;
-          metaLine.appendChild(catBox);
-        }
-        if (s.showName && prod.name) {
-          metaLine.appendChild(document.createTextNode(String(prod.name)));
-        }
-        zone.appendChild(metaLine);
+      if (s.showPrice && Number(prod.price) > 0) {
+        const pr = document.createElement('div');
+        pr.className = 'qr-tag-price';
+        pr.textContent = `NT$ ${Number(prod.price).toLocaleString()}`;
+        blk.appendChild(pr);
       }
-
-      if (s.showPrice && priceNum > 0) {
-        const priceLine = document.createElement('div');
-        priceLine.className = 'qr-price-line';
-        priceLine.style.fontSize = `${s.metaFontSizePt + 1}pt`;
-        priceLine.textContent = 'NT$ ' + priceNum.toLocaleString();
-        zone.appendChild(priceLine);
-      }
-
-      return zone;
+      return blk;
     };
 
     if (s.layoutMode === 'full_single') {
       card.appendChild(makeQrBlock(s.printHeightMm, true));
-    } else if (s.layoutMode === 'split_dual') {
-      card.appendChild(makeQrBlock(s.topBlankMm, false));
-      const cut = document.createElement('div');
-      cut.className = 'qr-cut-divider' + (isPreview ? ' preview-only' : '');
-      cut.style.height = `${s.cutGapMm}mm`;
-      card.appendChild(cut);
-      card.appendChild(makeMetaOnlyBlock(s.printHeightMm));
-    } else {
-      // 預設模式 bottom_only：上半部完全留白，下半部（預設 40×45mm）為真實 QR ＋ 辨識碼列印區
-      const blank = document.createElement('div');
-      blank.className = 'qr-blank-zone' + (isPreview ? ' preview-only' : '');
-      blank.style.height = `${s.topBlankMm}mm`;
-      if (isPreview && s.topBlankMm >= 8) {
-        blank.textContent = `上半部空白保留區 (${s.topBlankMm}mm・列印不輸出)`;
+    } else if (s.layoutMode === 'fold_double') {
+      card.appendChild(makeQrBlock(s.topBlankMm, true));
+      if (s.cutGapMm > 0) {
+        const cut = document.createElement('div');
+        cut.className = 'qr-cut-divider' + (isPreview ? ' preview-only' : '');
+        cut.style.height = `${s.cutGapMm}mm`;
+        card.appendChild(cut);
       }
+      card.appendChild(makeQrBlock(s.printHeightMm, true));
+    } else {
+      const blank = document.createElement('div');
+      blank.className = 'qr-tag-blank' + (isPreview ? ' preview-only' : '');
+      blank.style.height = `${s.topBlankMm}mm`;
       card.appendChild(blank);
 
       if (s.cutGapMm > 0) {
@@ -180,6 +122,92 @@ window.AdminLabels = Object.assign(window.AdminLabels || {}, {
     }
   },
 
+  _openPrintControlModal: function(targetItems, totalCount) {
+    const old = document.getElementById('meya-print-modal-backdrop');
+    if (old) old.remove();
+
+    const s = this.settings;
+    const totalH = this._getTotalTagHeightMm(s);
+
+    const backdrop = document.createElement('div');
+    backdrop.id = 'meya-print-modal-backdrop';
+    backdrop.className = 'no-print';
+    backdrop.style.cssText = 'position:fixed; inset:0; background:rgba(15,23,42,0.62); z-index:9999; display:flex; align-items:center; justify-content:center; padding:16px;';
+
+    const box = document.createElement('div');
+    box.style.cssText = 'background:#ffffff; width:100%; max-width:640px; max-height:90vh; border-radius:14px; display:flex; flex-direction:column; overflow:hidden; box-shadow:0 20px 48px rgba(0,0,0,0.28);';
+
+    // 頂部標題列與明顯關閉鈕
+    const head = document.createElement('div');
+    head.style.cssText = 'padding:14px 18px; border-bottom:1px solid #e2e8f0; display:flex; justify-content:space-between; align-items:center; gap:10px; background:#f8fafc;';
+    const title = document.createElement('div');
+    title.style.cssText = 'font-weight:700; font-size:15.5px; color:#0f172a;';
+    title.textContent = `🖨️ 列印確認預覽（共 ${totalCount} 張｜${s.widthMm}×${totalH}mm）`;
+    const closeX = document.createElement('button');
+    closeX.type = 'button';
+    closeX.className = 'btn btn-outline btn-xs';
+    closeX.textContent = '✕ 關閉';
+    closeX.addEventListener('click', () => backdrop.remove());
+    head.appendChild(title);
+    head.appendChild(closeX);
+    box.appendChild(head);
+
+    // 平板列印設定提醒條
+    const tip = document.createElement('div');
+    tip.style.cssText = 'padding:10px 18px; background:#eff6ff; border-bottom:1px solid #bfdbfe; font-size:12.5px; color:#1e40af; line-height:1.55;';
+    tip.textContent = s.printerType === 'a4'
+      ? '提示：目前已選 A4 排版；點下方「開始列印」後若設定卡住，隨時按返回即可回到此視窗重試。'
+      : '提示：安卓平板點「開始列印」若預覽跳成「ISO A4」，請於列印視窗切換紙張尺寸或改用標籤機 App（如 Niimbot／Xprinter）；取消後仍會停留在本畫面，不會跳離後台。';
+    box.appendChild(tip);
+
+    // 可捲動標籤預覽區
+    const body = document.createElement('div');
+    body.style.cssText = 'padding:16px 18px; overflow-y:auto; flex:1; background:#f1f5f9; display:flex; flex-wrap:wrap; gap:10px; justify-content:center; align-items:flex-start;';
+    const maxPreview = Math.min(totalCount, 12);
+    let rendered = 0;
+    targetItems.forEach(item => {
+      const qty = Math.max(1, Math.min(500, Number(item.qty) || 1));
+      for (let i = 0; i < qty && rendered < maxPreview; i++) {
+        body.appendChild(this._buildTagCardElement(item, true));
+        rendered++;
+      }
+    });
+    if (totalCount > maxPreview) {
+      const more = document.createElement('div');
+      more.style.cssText = 'width:100%; text-align:center; font-size:12px; color:#64748b; padding:6px 0;';
+      more.textContent = `（預覽顯示前 ${maxPreview} 張，實際將列印完整 ${totalCount} 張）`;
+      body.appendChild(more);
+    }
+    box.appendChild(body);
+
+    // 底部操作按鈕列（返回 / 重新開啟列印）
+    const foot = document.createElement('div');
+    foot.style.cssText = 'padding:12px 18px; border-top:1px solid #e2e8f0; display:flex; flex-wrap:wrap; justify-content:flex-end; gap:8px; background:#ffffff;';
+
+    const backBtn = document.createElement('button');
+    backBtn.type = 'button';
+    backBtn.className = 'btn btn-outline';
+    backBtn.textContent = '← 關閉返回標籤頁';
+    backBtn.addEventListener('click', () => backdrop.remove());
+
+    const printBtn = document.createElement('button');
+    printBtn.type = 'button';
+    printBtn.className = 'btn btn-primary';
+    printBtn.style.cssText = 'font-weight:700; padding:8px 18px;';
+    printBtn.textContent = `🖨️ 開始列印（${totalCount} 張）`;
+    printBtn.addEventListener('click', () => {
+      this._applyDynamicPrintPageRule();
+      window.print();
+    });
+
+    foot.appendChild(backBtn);
+    foot.appendChild(printBtn);
+    box.appendChild(foot);
+
+    backdrop.appendChild(box);
+    document.body.appendChild(backdrop);
+  },
+
   executeVectorPrint: function(onlyChecked) {
     const targetItems = onlyChecked
       ? this.printQueue.filter(it => this.queueCheckedSet.has(it.id))
@@ -213,6 +241,7 @@ window.AdminLabels = Object.assign(window.AdminLabels || {}, {
       }
     });
 
-    window.print();
+    // 先彈出站內列印預覽控制視窗，避免平板直接被系統列印畫面鎖住
+    this._openPrintControlModal(targetItems, totalCount);
   }
 });
