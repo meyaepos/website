@@ -3,4 +3,4 @@ Allow: /
 Disallow: /scripts/
 Disallow: /.github/
 
-Sitemap: https://meyaepos.github.io/website/sitemap.xml
+Sitemap: https://www.kking.com.tw/sitemap.xml
