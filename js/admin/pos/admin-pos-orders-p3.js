@@ -10,15 +10,29 @@ window.AdminPosOrders = Object.assign(window.AdminPosOrders || {}, {
 
     const discMode = document.getElementById('pos-conv-disc-mode').value;
     const discVal = Number(document.getElementById('pos-conv-disc-val').value || 0);
-    const invType = document.getElementById('pos-conv-inv-type').value;
+    const issuerCode = document.getElementById('pos-conv-issuer')?.value || 'A';
+    const invTypeRaw = document.getElementById('pos-conv-inv-type').value;
     const invTax = document.getElementById('pos-conv-inv-tax').value.replace(/\D/g, '').slice(0, 8);
-    if (invType === '三聯式' && invTax && invTax.length !== 8) {
+    const invType = (invTypeRaw !== '免開發票' && invTax.length === 8) ? '三聯式' : invTypeRaw;
+    const carrierType = document.getElementById('pos-conv-carrier-type')?.value || '紙本';
+    const carrierCode = String(document.getElementById('pos-conv-carrier-code')?.value || '').trim().toUpperCase().slice(0, 64);
+
+    if (invType !== '免開發票' && invTax && invTax.length !== 8) {
+      alert('買受方統一編號必須為 8 碼數字（若不需統編請留空）！');
+      return;
+    }
+    if (invType === '三聯式' && invTax.length !== 8) {
       alert('三聯式發票統一編號須為 8 碼數字！');
+      return;
+    }
+    if (invType === '二聯式' && carrierType === '手機條碼' && carrierCode && !/^\/[0-9A-Z.\-+]{7}$/.test(carrierCode)) {
+      alert('手機條碼載具格式須為「/」開頭加上 7 碼英數符號（例如 /ABC1234）！');
       return;
     }
 
     const isStore = this.convertingMode === 'STORE_PICKUP';
     const actionName = isStore ? 'completeStorePickupOrder' : 'convertOrderToSale';
+    const ordSnapshot = this.convertingOrder;
 
     AdminPos.isSubmitting = true;
     const btn = document.getElementById('btn-pos-confirm-convert');
@@ -26,23 +40,68 @@ window.AdminPosOrders = Object.assign(window.AdminPosOrders || {}, {
 
     try {
       const json = await AdminCore.apiPost(actionName, {
-        order_id: this.convertingOrder.order_id,
+        order_id: ordSnapshot.order_id,
         salesPerson: salesPerson,
         paymentMethod: document.getElementById('pos-conv-payment').value,
         paymentStatus: document.getElementById('pos-conv-pay-status').value,
         orderDiscountMode: discMode,
         orderDiscountRate: discMode === 'RATE' ? (discVal / 100) : 1,
         discountAmount: discMode === 'AMOUNT' ? discVal : 0,
+        issuerCode: issuerCode,
         invoiceType: invType,
         invoiceTaxId: invTax,
+        carrierType: carrierType,
+        carrierCode: carrierCode,
         paymentNote: document.getElementById('pos-conv-pay-note').value.trim(),
         note: document.getElementById('pos-conv-note').value.trim()
       });
       if (json.status !== 'success') { if (AdminCore.handleAuthFailure(json.message)) return; throw new Error(json.message); }
       const d = json.data || {};
-      alert(`✅ ${isStore ? '門市客人取貨結案完成' : '訂單已轉為正式銷售單'}！\n• 銷售單號：${d.sale_id || ''}（核銷據點：${d.location || (isStore ? '門市' : '倉庫')}）\n• 實收：${AdminPos._fmtMoney(d.netTotal || 0)}${d.tierUpgrade ? `\n🎉 會員自動升級為【${d.tierUpgrade}】！` : ''}`);
+
+      let invoiceMsg = '';
+      if (invType !== '免開發票' && d.sale_id) {
+        if (btn) btn.textContent = '⏳ 正在開立光貿電子發票...';
+        try {
+          const invJson = await AdminCore.apiPost('issueEInvoice', {
+            orderId: d.sale_id,
+            issuerCode: issuerCode,
+            invoiceType: invType,
+            invoiceTaxId: invTax,
+            buyerName: ordSnapshot.customerName || '消費者',
+            carrierType: carrierType,
+            carrierCode: carrierCode,
+            netTotal: d.netTotal || 0,
+            note: document.getElementById('pos-conv-note').value.trim(),
+            items: (ordSnapshot.items || []).map(it => ({
+              name: it.name || it.productId,
+              qty: Number(it.requestedQty || it.qty || 1),
+              unitPrice: Number(it.unitPrice || 0),
+              unit: it.unit || '件'
+            }))
+          });
+          if (invJson.status === 'success' && invJson.data && invJson.data.invoiceNumber) {
+            const iv = invJson.data;
+            invoiceMsg = `\n🧾 光貿發票已開立（${iv.issuerName || ('統編 ' + issuerCode)}）：${iv.invoiceNumber}` +
+              (iv.randomNumber ? `（隨機碼 ${iv.randomNumber}）` : '') +
+              (iv.isCloudInvoice ? '｜雲端發票' : '');
+          } else {
+            invoiceMsg = `\n⚠️ 訂單已轉銷成功，但發票尚未開立：${invJson.message || '請確認 GAS 指令碼屬性與字軌設定'}`;
+          }
+        } catch (invErr) {
+          invoiceMsg = `\n⚠️ 訂單已轉銷成功，但發票尚未開立：${invErr.message}`;
+        }
+      }
+
+      alert(
+        `✅ ${isStore ? '門市客人取貨結案完成' : '訂單已轉為正式銷售單'}！\n` +
+        `• 銷售單號：${d.sale_id || ''}（核銷據點：${d.location || (isStore ? '門市' : '倉庫')}）\n` +
+        `• 實收：${AdminPos._fmtMoney(d.netTotal || 0)}` +
+        invoiceMsg +
+        (d.tierUpgrade ? `\n🎉 會員自動升級為【${d.tierUpgrade}】！` : '')
+      );
       document.getElementById('pos-convert-modal').classList.remove('open');
       await AdminPos.loadBootstrap();
+      if (typeof this.loadMonthlyInvoiceSummary === 'function') this.loadMonthlyInvoiceSummary();
     } catch (err) {
       alert('❌ 核銷結案失敗：' + err.message);
     } finally {
