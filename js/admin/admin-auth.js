@@ -1,9 +1,14 @@
 /**
  * 檔案路徑：/js/admin/admin-auth.js
- * 模組 1B：管理員專區驗證子模組（雙層密碼登入、官方 LINE LIFF 掃碼 2FA 輪詢與登出清場）
+ * 模組 1B：管理員專區驗證子模組（雙層密碼登入、LINE LIFF 一鍵轉跳＋掃碼 2FA 輪詢、閒置自動鎖定與切換人員）
  * 掛載於 window.AdminCore，完全相容所有既有模組之呼叫介面
  */
 window.AdminCore = Object.assign(window.AdminCore || {}, {
+  IDLE_LOCK_MS: 30 * 60 * 1000, // 平板／電腦無操作閒置 30 分鐘自動鎖定
+  _idleTimer: null,
+  _lastActivityMs: 0,
+  _idleEventsBound: false,
+
   getSessionToken: function() {
     return sessionStorage.getItem('MEYA_SESSION_TOKEN') || '';
   },
@@ -22,8 +27,8 @@ window.AdminCore = Object.assign(window.AdminCore || {}, {
         AdminState.authPolicy = json.policy;
         if (descEl) {
           descEl.textContent = json.policy.requireLine2fa
-            ? '雙重安全驗證模式：輸入密碼後需以官方 LINE 掃碼確認身分'
-            : '雙層分權安全模式（支援超級管理員與一般人員密碼・關閉分頁即登出）';
+            ? '雙重安全驗證模式：輸入密碼後可開啟本機 LINE 或掃碼確認身分'
+            : '雙層分權安全模式（支援超級管理員與一般人員密碼・閒置 30 分鐘自動鎖定）';
         }
       }
     } catch (_) {
@@ -36,12 +41,12 @@ window.AdminCore = Object.assign(window.AdminCore || {}, {
 
   tryRestoreSession: async function() {
     const descEl = document.getElementById('login-policy-desc');
-    if (descEl) descEl.textContent = '⏳ 偵測到有效工作階段，正在恢復後台...';
+    if (descEl) descEl.textContent = '⏳ 偵測到本分頁尚未登出的工作階段，正在核對身分...';
 
     try {
       const data = await this.apiPost('getAdminDashboard');
       if (data.status === 'success') {
-        this.unlockAdminUI(data);
+        this.unlockAdminUI(data, true);
         return true;
       }
     } catch (_) {}
@@ -77,7 +82,7 @@ window.AdminCore = Object.assign(window.AdminCore || {}, {
         throw new Error(loginJson.message || '驗證失敗');
       }
 
-      // 若後端開啟 REQUIRE_LINE_2FA，自動切入 LINE 掃碼二次驗證步驟
+      // 若後端開啟 LINE 2FA，自動切入 LINE 一鍵轉跳／掃碼二次驗證步驟
       if (loginJson.data && loginJson.data.requireLine2fa === true && loginJson.data.challengeId) {
         this.enterLine2faStep(loginJson.data);
         return;
@@ -86,11 +91,11 @@ window.AdminCore = Object.assign(window.AdminCore || {}, {
       sessionStorage.setItem('MEYA_SESSION_TOKEN', loginJson.data.sessionToken);
 
       if (loginJson.dashboard && loginJson.dashboard.status === 'success') {
-        this.unlockAdminUI(loginJson.dashboard);
+        this.unlockAdminUI(loginJson.dashboard, false);
       } else {
         const dashData = await this.apiPost('getAdminDashboard');
         if (dashData.status !== 'success') throw new Error(dashData.message || '讀取後台資料失敗');
-        this.unlockAdminUI(dashData);
+        this.unlockAdminUI(dashData, false);
       }
     } catch (err) {
       if (errBox) {
@@ -103,7 +108,7 @@ window.AdminCore = Object.assign(window.AdminCore || {}, {
     }
   },
 
-  // ================= LINE LIFF 掃碼二次驗證流程 =================
+  // ================= LINE LIFF 轉跳與掃碼二次驗證流程 =================
 
   enterLine2faStep: function(chalData) {
     this._stop2faPolling();
@@ -124,6 +129,22 @@ window.AdminCore = Object.assign(window.AdminCore || {}, {
 
     if (qrBox) {
       qrBox.textContent = '';
+
+      // 1. 新增：手機／平板／電腦一鍵轉跳 LINE 驗證按鈕（免拿第二支手機掃碼）
+      const directBtn = document.createElement('a');
+      directBtn.href = authUrl;
+      directBtn.target = '_blank';
+      directBtn.rel = 'noopener noreferrer';
+      directBtn.textContent = '開啟本機 LINE 驗證身分';
+      directBtn.style.cssText = 'display:flex; align-items:center; justify-content:center; gap:6px; width:100%; padding:11px 14px; margin:0 0 10px; background:#06C755; color:#ffffff; border-radius:8px; font-size:14px; font-weight:700; text-decoration:none; box-sizing:border-box;';
+      qrBox.appendChild(directBtn);
+
+      const orHint = document.createElement('div');
+      orHint.textContent = '或以手機 LINE 掃描下方 QR Code';
+      orHint.style.cssText = 'font-size:12px; color:#64748b; margin-bottom:8px;';
+      qrBox.appendChild(orHint);
+
+      // 2. 保留：QR Code 供另一台手機掃描
       if (typeof window.qrcode === 'function') {
         const qr = window.qrcode(0, 'M');
         qr.addData(authUrl);
@@ -135,14 +156,14 @@ window.AdminCore = Object.assign(window.AdminCore || {}, {
         qrBox.appendChild(img);
       } else {
         const fallback = document.createElement('div');
-        fallback.textContent = '請使用 LINE 開啟人員驗證頁完成登入';
+        fallback.textContent = '請點擊上方綠色按鈕開啟 LINE 完成驗證';
         qrBox.appendChild(fallback);
       }
     }
 
     if (statusEl) {
       const roleHint = chalData.passwordTier === 'SUPER_ADMIN' ? '超級管理員' : '一般人員';
-      statusEl.textContent = `密碼已驗證（${roleHint}），請於 3 分鐘內以手機 LINE 掃碼確認身分...`;
+      statusEl.textContent = `密碼已驗證（${roleHint}），驗證完成後切回此分頁將自動解鎖（限時 3 分鐘）...`;
     }
 
     this._twoFaPollTimer = setInterval(() => this._pollLine2faOnce(), 2500);
@@ -167,15 +188,15 @@ window.AdminCore = Object.assign(window.AdminCore || {}, {
         sessionStorage.setItem('MEYA_SESSION_TOKEN', json.data.sessionToken);
         this.cancelLine2faFlow(true);
         if (json.dashboard && json.dashboard.status === 'success') {
-          this.unlockAdminUI(json.dashboard);
+          this.unlockAdminUI(json.dashboard, false);
         } else {
           const dash = await this.apiPost('getAdminDashboard');
-          if (dash.status === 'success') this.unlockAdminUI(dash);
+          if (dash.status === 'success') this.unlockAdminUI(dash, false);
         }
       } else if (json.data.state === 'EXPIRED') {
         this._stop2faPolling();
         const statusEl = document.getElementById('login-2fa-status');
-        if (statusEl) statusEl.textContent = '⚠️ 掃碼驗證已逾時，請返回重新輸入密碼產生新 QR Code。';
+        if (statusEl) statusEl.textContent = '⚠️ 驗證已逾時，請返回重新輸入密碼產生新連結與 QR Code。';
       }
     } catch (_) {}
   },
@@ -200,9 +221,49 @@ window.AdminCore = Object.assign(window.AdminCore || {}, {
     }
   },
 
+  // ================= 平板閒置自動鎖定與保護 =================
+
+  _startIdleMonitor: function() {
+    this._lastActivityMs = Date.now();
+    if (!this._idleEventsBound) {
+      this._idleEventsBound = true;
+      const touchActivity = () => {
+        const now = Date.now();
+        if (now - this._lastActivityMs > 15000) {
+          this._lastActivityMs = now;
+        }
+      };
+      ['pointerdown', 'touchstart', 'keydown', 'scroll'].forEach(evt => {
+        window.addEventListener(evt, touchActivity, { passive: true });
+      });
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible' && this.getSessionToken()) {
+          if (Date.now() - this._lastActivityMs >= this.IDLE_LOCK_MS) {
+            this.lockAndLogout('閒置超過 30 分鐘，系統已自動鎖定，請重新驗證身分');
+          }
+        }
+      });
+    }
+
+    if (this._idleTimer) clearInterval(this._idleTimer);
+    this._idleTimer = setInterval(() => {
+      if (!this.getSessionToken()) return;
+      if (Date.now() - this._lastActivityMs >= this.IDLE_LOCK_MS) {
+        this.lockAndLogout('閒置超過 30 分鐘，系統已自動鎖定，請重新驗證身分');
+      }
+    }, 30000);
+  },
+
+  _stopIdleMonitor: function() {
+    if (this._idleTimer) {
+      clearInterval(this._idleTimer);
+      this._idleTimer = null;
+    }
+  },
+
   // ================= 解鎖與安全登出清場 =================
 
-  unlockAdminUI: function(dashData) {
+  unlockAdminUI: function(dashData, isRestored) {
     document.getElementById('login-screen').classList.add('hidden');
     document.getElementById('admin-app').classList.add('unlocked');
 
@@ -239,15 +300,34 @@ window.AdminCore = Object.assign(window.AdminCore || {}, {
       const nameSpan = document.createElement('span');
       nameSpan.textContent = displayName;
       idBadge.appendChild(nameSpan);
+
+      const issuedHint = adminInfo.issuedAt
+        ? new Date(adminInfo.issuedAt).toLocaleTimeString('zh-TW', { hour: '2-digit', minute: '2-digit' })
+        : '';
       idBadge.style.display = 'inline-flex';
+      idBadge.style.cursor = 'pointer';
+      idBadge.title = `目前身分：${displayName}${issuedHint ? '（驗證時間 ' + issuedHint + '）' : ''}｜點擊可切換人員或重新驗證`;
+      idBadge.onclick = () => {
+        const msg = `目前登入身分：${displayName}${issuedHint ? '\n上次 LINE 驗證時間：' + issuedHint : ''}\n\n要立即登出並切換其他人員／重新驗證嗎？`;
+        if (window.confirm(msg)) {
+          this.lockAndLogout('已切換登出，請重新輸入密碼並以 LINE 確認身分');
+        }
+      };
     }
 
+    this._startIdleMonitor();
     this.applyRoleVisibility(perms);
     this.applyDashboardData(dashData);
+
+    if (isRestored) {
+      const descEl = document.getElementById('login-policy-desc');
+      if (descEl) descEl.textContent = '雙重安全驗證模式：輸入密碼後可開啟本機 LINE 或掃碼確認身分';
+    }
   },
 
-  lockAndLogout: async function() {
+  lockAndLogout: async function(lockReason) {
     this._stop2faPolling();
+    this._stopIdleMonitor();
     const token = this.getSessionToken();
     if (token && typeof CONFIG !== 'undefined' && CONFIG.GAS_API_URL) {
       try {
@@ -279,6 +359,13 @@ window.AdminCore = Object.assign(window.AdminCore || {}, {
     const inp = document.getElementById('login-token-input');
     if (inp) { inp.value = ''; inp.focus(); }
     const errBox = document.getElementById('login-error-msg');
-    if (errBox) errBox.style.display = 'none';
+    if (errBox) {
+      if (lockReason) {
+        errBox.textContent = lockReason;
+        errBox.style.display = 'block';
+      } else {
+        errBox.style.display = 'none';
+      }
+    }
   }
 });
