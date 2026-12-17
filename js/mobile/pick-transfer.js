@@ -1,6 +1,6 @@
 /**
  * 檔案路徑：/js/mobile/pick-transfer.js
- * 模組：手機現場作業核心中樞（雙密碼登入與 2FA 待機 ＋ 雙模掃碼 ＋ 四層儲位動線撿貨與門市自取 ＋ 急調與調撥）
+ * 模組：手機現場作業核心中樞（雙密碼登入＋LINE 一鍵轉跳與掃碼 2FA＋閒置自動鎖定＋雙模掃碼＋四層儲位動線撿貨與門市自取＋急調與調撥）
  *
  * 內建第一階段基礎資安防護：
  * 1. 全檔採用純 DOM (createElement + textContent) 安全建構，零 innerHTML 防 XSS
@@ -9,6 +9,7 @@
  * 4. 撿貨防拿錯核對、移交門市自取鎖倉、儲位修改留痕與調撥掃碼二核均採前端防呆＋後端 LockService 原子鎖定雙重保護
  */
 window.MobileOps = Object.assign(window.MobileOps || {}, {
+  IDLE_LOCK_MS: 30 * 60 * 1000, // 手機無操作閒置 30 分鐘自動鎖定
   activeTab: 'pick',
   isLoading: false,
   isSubmitting: false,
@@ -42,6 +43,9 @@ window.MobileOps = Object.assign(window.MobileOps || {}, {
   _toastTimer: null,
   _twoFaTimer: null,
   _challengeId: '',
+  _idleTimer: null,
+  _lastActivityMs: 0,
+  _idleEventsBound: false,
 
   init: function() {
     this._bindCoreEvents();
@@ -223,7 +227,7 @@ window.MobileOps = Object.assign(window.MobileOps || {}, {
     return false;
   },
 
-  // ================= 1. 登入、LINE 2FA 待機與安全登出 =================
+  // ================= 1. 登入、LINE 一鍵轉跳＋掃碼 2FA 與安全登出 =================
 
   _bindCoreEvents: function() {
     const form = document.getElementById('m-login-form');
@@ -294,8 +298,8 @@ window.MobileOps = Object.assign(window.MobileOps || {}, {
       const json = await res.json();
       if (json.status === 'success' && json.policy && descEl) {
         descEl.textContent = json.policy.requireLine2fa
-          ? '輸入密碼後需掃描官方 LINE QR 確認身分'
-          : '請輸入一般人員或超級管理員密碼（關閉分頁自動登出）';
+          ? '輸入密碼後可一鍵開啟本機 LINE 或掃碼確認身分'
+          : '請輸入一般人員或超級管理員密碼（閒置 30 分鐘自動鎖定）';
       }
     } catch (_) {
       if (descEl) descEl.textContent = '無法連線驗證伺服器，請確認網路連線';
@@ -360,6 +364,22 @@ window.MobileOps = Object.assign(window.MobileOps || {}, {
 
     if (qrBox) {
       qrBox.textContent = '';
+
+      // 1. 新增：手機直接點擊轉跳本機 LINE 驗證按鈕（免掃自己螢幕的 QR Code）
+      const directBtn = document.createElement('a');
+      directBtn.href = url;
+      directBtn.target = '_blank';
+      directBtn.rel = 'noopener noreferrer';
+      directBtn.textContent = '開啟本機 LINE 驗證身分';
+      directBtn.style.cssText = 'display:flex; align-items:center; justify-content:center; gap:6px; width:100%; min-height:44px; padding:10px 14px; margin:0 0 10px; background:#06C755; color:#ffffff; border-radius:8px; font-size:15px; font-weight:700; text-decoration:none; box-sizing:border-box;';
+      qrBox.appendChild(directBtn);
+
+      const orHint = document.createElement('div');
+      orHint.textContent = '或以另一支手機 LINE 掃描下方 QR Code';
+      orHint.style.cssText = 'font-size:12px; color:#64748b; margin-bottom:8px;';
+      qrBox.appendChild(orHint);
+
+      // 2. 保留：QR Code 供其他裝置掃描
       if (typeof window.qrcode === 'function') {
         const qr = window.qrcode(0, 'M');
         qr.addData(url);
@@ -371,7 +391,7 @@ window.MobileOps = Object.assign(window.MobileOps || {}, {
         qrBox.appendChild(img);
       }
     }
-    if (st) st.textContent = '密碼已確認，請於 3 分鐘內以官方 LINE 掃碼完成登入...';
+    if (st) st.textContent = '密碼已確認，點擊上方按鈕開啟 LINE 驗證完成後，切回此頁將自動解鎖（限時 3 分鐘）...';
 
     this._twoFaTimer = setInterval(async () => {
       try {
@@ -390,7 +410,7 @@ window.MobileOps = Object.assign(window.MobileOps || {}, {
           await this.loadAllData(false);
         } else if (j.data.state === 'EXPIRED') {
           this._stop2faPolling();
-          if (st) st.textContent = '⚠️ 驗證逾時，請返回重新輸入密碼。';
+          if (st) st.textContent = '⚠️ 驗證逾時，請返回重新輸入密碼產生新連結與 QR Code。';
         }
       } catch (_) {}
     }, 2500);
@@ -413,6 +433,38 @@ window.MobileOps = Object.assign(window.MobileOps || {}, {
     }
   },
 
+  _startIdleMonitor: function() {
+    this._lastActivityMs = Date.now();
+    if (!this._idleEventsBound) {
+      this._idleEventsBound = true;
+      const touchActivity = () => {
+        const now = Date.now();
+        if (now - this._lastActivityMs > 15000) this._lastActivityMs = now;
+      };
+      ['pointerdown', 'touchstart', 'keydown', 'scroll'].forEach(evt => {
+        window.addEventListener(evt, touchActivity, { passive: true });
+      });
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible' && this.getSessionToken()) {
+          if (Date.now() - this._lastActivityMs >= this.IDLE_LOCK_MS) {
+            this.lockAndLogout('閒置超過 30 分鐘，系統已自動鎖定，請重新驗證身分');
+          }
+        }
+      });
+    }
+    if (this._idleTimer) clearInterval(this._idleTimer);
+    this._idleTimer = setInterval(() => {
+      if (!this.getSessionToken()) return;
+      if (Date.now() - this._lastActivityMs >= this.IDLE_LOCK_MS) {
+        this.lockAndLogout('閒置超過 30 分鐘，系統已自動鎖定，請重新驗證身分');
+      }
+    }, 30000);
+  },
+
+  _stopIdleMonitor: function() {
+    if (this._idleTimer) { clearInterval(this._idleTimer); this._idleTimer = null; }
+  },
+
   _unlockUI: function() {
     document.getElementById('m-login-screen')?.classList.add('hidden');
     document.getElementById('m-app')?.classList.add('unlocked');
@@ -422,11 +474,13 @@ window.MobileOps = Object.assign(window.MobileOps || {}, {
       const role = (this.admin && this.admin.roleGroup) ? ` [${this.admin.roleGroup}]` : '';
       uEl.textContent = `👤 ${name}${role}`;
     }
+    this._startIdleMonitor();
     this.switchTab(this.activeTab);
   },
 
-  lockAndLogout: async function() {
+  lockAndLogout: async function(lockReason) {
     this._stop2faPolling();
+    this._stopIdleMonitor();
     await this.closeCameraScanner();
 
     const tk = this.getSessionToken();
@@ -452,10 +506,20 @@ window.MobileOps = Object.assign(window.MobileOps || {}, {
       MobileStockCashier.resetState();
     }
 
+    this._cancel2fa(true);
     document.getElementById('m-app')?.classList.remove('unlocked');
     document.getElementById('m-login-screen')?.classList.remove('hidden');
     const inp = document.getElementById('m-login-token');
     if (inp) inp.value = '';
+    const errEl = document.getElementById('m-login-err');
+    if (errEl) {
+      if (lockReason) {
+        errEl.textContent = lockReason;
+        errEl.style.display = 'block';
+      } else {
+        errEl.style.display = 'none';
+      }
+    }
   },
 
   // ================= 2. 載入真實雲端資料與分頁切換 =================
