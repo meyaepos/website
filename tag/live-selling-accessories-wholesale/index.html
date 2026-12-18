@@ -17,8 +17,8 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Alex+Brush&family=Cormorant+Garamond:wght@400;500;600&family=Noto+Sans+TC:wght@300;400;500;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/css/variables.css?v=20261206">
-  <link rel="stylesheet" href="/css/style.css?v=20261206">
+  <link rel="stylesheet" href="/css/variables.css?v=20261217">
+  <link rel="stylesheet" href="/css/style.css?v=20261217">
   <style>
   .seo-main { max-width: 1120px; margin: 0 auto; padding: 36px 24px 72px; color: #333333; }
   .seo-main-narrow { max-width: 860px; }
@@ -124,6 +124,13 @@
   </script>
 </head>
 <body class="cart-disabled">
+  <div class="announcement-bar">
+    <div class="marquee-container">
+      <div class="marquee-content" id="marquee-content">全館滿1888超商免運</div>
+      <div class="marquee-content" id="marquee-content-clone" aria-hidden="true"></div>
+    </div>
+  </div>
+
   <header class="site-header" id="site-header">
     <div class="header-container">
       <a href="/" class="site-logo" aria-label="返回 is Meya 首頁">
@@ -277,6 +284,64 @@
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="18 15 12 9 6 15"></polyline></svg>
     </button>
   </div>
+  <script>
+(function(){
+  var mainEl = document.getElementById('marquee-content');
+  var cloneEl = document.getElementById('marquee-content-clone');
+  var bar = document.querySelector('.announcement-bar');
+  if (mainEl) {
+    try {
+      var cachedRaw = localStorage.getItem('MEYA_PUBLIC_WEBSITE_CACHE_V2');
+      if (cachedRaw) {
+        var cached = JSON.parse(cachedRaw);
+        var list = cached && cached.data && Array.isArray(cached.data.announcements)
+          ? cached.data.announcements.map(function(s){ return String(s || '').trim(); }).filter(Boolean)
+          : [];
+        if (list.length > 0) mainEl.textContent = list.join('　　✦　　');
+      }
+    } catch (e) {}
+    var container = mainEl.parentElement;
+    if (cloneEl) cloneEl.style.display = 'none';
+    if (container) {
+      container.style.display = 'block';
+      container.style.width = '100%';
+      container.style.overflow = 'hidden';
+      mainEl.style.display = 'inline-block';
+      mainEl.style.whiteSpace = 'nowrap';
+      mainEl.style.animation = 'none';
+      var paused = false;
+      var speedPxPerSec = 72;
+      var x = container.clientWidth || window.innerWidth;
+      var lastTime = 0;
+      mainEl.style.transform = 'translate3d(' + x + 'px, 0, 0)';
+      if (bar) {
+        bar.addEventListener('mouseenter', function(){ paused = true; });
+        bar.addEventListener('mouseleave', function(){ paused = false; });
+      }
+      function step(now) {
+        if (!lastTime) lastTime = now;
+        var dt = Math.min((now - lastTime) / 1000, 0.05);
+        lastTime = now;
+        if (!paused) {
+          x -= speedPxPerSec * dt;
+          var textWidth = mainEl.offsetWidth || 200;
+          var containerWidth = container.clientWidth || window.innerWidth;
+          if (x < -textWidth) x = containerWidth;
+          mainEl.style.transform = 'translate3d(' + x + 'px, 0, 0)';
+        }
+        requestAnimationFrame(step);
+      }
+      requestAnimationFrame(step);
+    }
+  }
+  var header = document.getElementById('site-header');
+  if (header) {
+    window.addEventListener('scroll', function(){
+      header.classList.toggle('scrolled', window.scrollY > 12);
+    }, { passive: true });
+  }
+})();
+</script>
   
 </body>
 </html>
