@@ -6,23 +6,47 @@
  * 1. 所有寫入操作一律走 AdminCore.apiPost，後端強制二次驗證超級管理員權限
  * 2. 全畫面採用 DOM API 與 textContent 渲染，零未跳脫 innerHTML（杜絕 XSS）
  * 3. 取消資格（停用）即時觸發後端撤銷快取，並由後端防鎖死保護最後一位超級管理員
+ * 4. 內建獨立 DOMContentLoaded 保底掛載與重試按鈕，徹底解決切頁卡在「載入模組中...」問題
  */
 window.AdminStaffAuth = {
   initialized: false,
+  isLoading: false,
   items: [],
   summary: null,
 
   init: function() {
     if (this.initialized) return;
     this.initialized = true;
+
     if (window.AdminCore && typeof AdminCore.onTabActivated === 'function') {
       AdminCore.onTabActivated('tab-staff-auth', () => this.load());
+    }
+
+    // 雙重保底：直接監聽側邊欄按鈕點擊，避免載入時序差異造成未觸發
+    const navItem = document.querySelector('.nav-item[data-tab="tab-staff-auth"]');
+    if (navItem) {
+      navItem.addEventListener('click', () => {
+        setTimeout(() => {
+          const panel = document.getElementById('tab-staff-auth');
+          if (panel && panel.classList.contains('active') && !this.isLoading) {
+            this.load();
+          }
+        }, 40);
+      });
+    }
+
+    // 若載入完成當下已停留在「內部人員權限管理」分頁，立即自動載入
+    const activePanel = document.getElementById('tab-staff-auth');
+    if (activePanel && activePanel.classList.contains('active')) {
+      setTimeout(() => this.load(), 60);
     }
   },
 
   load: async function() {
     const root = document.getElementById('staff-auth-root');
-    if (!root) return;
+    if (!root || this.isLoading) return;
+    this.isLoading = true;
+
     root.textContent = '';
     const loading = document.createElement('p');
     loading.style.cssText = 'color:#64748b; padding:18px 0;';
@@ -30,7 +54,7 @@ window.AdminStaffAuth = {
     root.appendChild(loading);
 
     try {
-      const json = await AdminCore.apiPost('getStaffAuthList');
+      const json = await AdminCore.apiPost('getStaffAuthList', {});
       if (json.status !== 'success') {
         if (AdminCore.handleAuthFailure(json.message)) return;
         throw new Error(json.message || '載入人員名單失敗');
@@ -40,21 +64,30 @@ window.AdminStaffAuth = {
       this.summary = data.summary || {};
 
       // 同步更新側邊欄待審核紅點
-      if (AdminCore && typeof AdminCore._applySidebarBadges === 'function') {
-        const pendingCnt = this.items.filter(x => x.status === '待審核').length;
-        const staffBadge = document.getElementById('nav-staff-app-badge');
-        if (staffBadge) {
-          staffBadge.textContent = String(pendingCnt);
-          staffBadge.style.display = pendingCnt > 0 ? 'inline-block' : 'none';
-        }
+      const pendingCnt = this.items.filter(x => x.status === '待審核').length;
+      const staffBadge = document.getElementById('nav-staff-app-badge');
+      if (staffBadge) {
+        staffBadge.textContent = String(pendingCnt);
+        staffBadge.style.display = pendingCnt > 0 ? 'inline-block' : 'none';
       }
       this.render();
     } catch (err) {
       root.textContent = '';
+      const errWrap = document.createElement('div');
+      errWrap.style.cssText = 'padding:16px; background:#fee2e2; border:1px solid #fecaca; border-radius:8px; color:#b91c1c;';
       const errP = document.createElement('p');
-      errP.style.cssText = 'color:#b91c1c; padding:14px; background:#fee2e2; border-radius:8px;';
-      errP.textContent = '❌ 載入失敗：' + err.message;
-      root.appendChild(errP);
+      errP.style.margin = '0 0 10px';
+      errP.textContent = '❌ 載入內部人員權限名單失敗：' + (err && err.message ? err.message : '未知錯誤');
+      const retryBtn = document.createElement('button');
+      retryBtn.type = 'button';
+      retryBtn.className = 'btn btn-outline';
+      retryBtn.textContent = '🔄 重新載入';
+      retryBtn.addEventListener('click', () => this.load());
+      errWrap.appendChild(errP);
+      errWrap.appendChild(retryBtn);
+      root.appendChild(errWrap);
+    } finally {
+      this.isLoading = false;
     }
   },
 
@@ -164,7 +197,6 @@ window.AdminStaffAuth = {
       managedItems.forEach(item => {
         const tr = document.createElement('tr');
 
-        // 狀態
         const tdStatus = document.createElement('td');
         const pill = this._el('span', {
           className: 'pill ' + (item.status === '啟用' ? 'pill-ok' : 'pill-off'),
@@ -175,16 +207,13 @@ window.AdminStaffAuth = {
         tdStatus.appendChild(pill);
         tr.appendChild(tdStatus);
 
-        // 姓名 / UID
         const tdName = document.createElement('td');
         tdName.appendChild(this._el('div', { style: 'font-weight:700;' }, item.name || '-'));
         tdName.appendChild(this._el('div', { style: 'font-size:11.5px; color:#64748b;' }, item.maskedUid));
         tr.appendChild(tdName);
 
-        // 角色分組
         tr.appendChild(this._el('td', { style: 'font-weight:600;' }, item.roleGroup));
 
-        // 五大模組標籤
         const tdPerms = document.createElement('td');
         const pWrap = this._el('div', { style: 'display:flex; flex-wrap:wrap; gap:4px;' });
         const perms = item.permissions || {};
@@ -208,13 +237,11 @@ window.AdminStaffAuth = {
         tdPerms.appendChild(pWrap);
         tr.appendChild(tdPerms);
 
-        // 備註與更新時間
         const tdNote = document.createElement('td');
         tdNote.appendChild(this._el('div', { style: 'font-size:12.5px;' }, item.note || '-'));
         tdNote.appendChild(this._el('div', { style: 'font-size:11px; color:#64748b; margin-top:2px;' }, `審核：${item.reviewedBy || '-'}｜更新：${item.updatedAt || '-'}`));
         tr.appendChild(tdNote);
 
-        // 操作按鈕
         const tdOps = document.createElement('td');
         const opsWrap = this._el('div', { style: 'display:flex; gap:6px; flex-wrap:wrap;' });
 
@@ -280,7 +307,6 @@ window.AdminStaffAuth = {
     });
     box.appendChild(makeField('角色分組', roleSel));
 
-    // 五大模組勾選區
     const permBox = this._el('div', { style: 'margin-bottom:12px; padding:10px 12px; background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px;' });
     permBox.appendChild(this._el('div', { style: 'font-size:12.5px; font-weight:600; margin-bottom:8px;' }, '授權模組勾選：'));
     const perms = item.permissions || {};
@@ -397,3 +423,10 @@ window.AdminStaffAuth = {
     }
   }
 };
+
+// 獨立保底初始化：不論腳本載入先後，皆確保分頁事件正確掛載
+if (document.readyState === 'loading') {
+  document.addEventListener('DOMContentLoaded', () => window.AdminStaffAuth.init());
+} else {
+  window.AdminStaffAuth.init();
+}
