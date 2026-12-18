@@ -1,7 +1,7 @@
 // =========================================================================
 // AdminPos — 模組拆分檔 Part 3/4 (admin-pos-p3.js)
 // 載入順序無關：自動合併至 window.AdminPos
-// 升級：統編／手機／姓名／會員編號快速搜尋 ＋ 門市支援經銷會員批價直拿 ＋ 後台一鍵建立訂單預扣數量
+// 升級：統編／手機快速搜尋 ＋ 門市／倉庫經銷會員選項與「前往會員系統新增」捷徑 ＋ 光貿雙統編電子發票
 // =========================================================================
 window.AdminPos = Object.assign(window.AdminPos || {}, {
   _buildMemberPicker: function(mode) {
@@ -12,12 +12,28 @@ window.AdminPos = Object.assign(window.AdminPos || {}, {
     const wrap = document.createElement('div');
     wrap.style.marginBottom = '10px';
 
+    const lblRow = document.createElement('div');
+    lblRow.style.cssText = 'display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:4px; flex-wrap:wrap;';
     const lbl = document.createElement('label');
     lbl.className = 'field-label';
+    lbl.style.margin = '0';
     lbl.textContent = isRetail
       ? '客戶身分（散客／經銷會員皆可拿貨結帳・支援統編／手機搜尋）'
       : '經銷商 / 批發客戶（對標商品主檔批價・支援統編／手機搜尋）';
-    wrap.appendChild(lbl);
+
+    const jumpCrmBtn = document.createElement('button');
+    jumpCrmBtn.type = 'button';
+    jumpCrmBtn.className = 'btn btn-outline btn-xs';
+    jumpCrmBtn.style.cssText = 'font-size:11.5px; padding:2px 8px;';
+    jumpCrmBtn.textContent = '👥 前往會員系統新增 ↗';
+    jumpCrmBtn.addEventListener('click', () => {
+      if (window.AdminCore && typeof AdminCore.activateTab === 'function') {
+        AdminCore.activateTab('tab-crm-members');
+      }
+    });
+    lblRow.appendChild(lbl);
+    lblRow.appendChild(jumpCrmBtn);
+    wrap.appendChild(lblRow);
 
     const applyMember = m => {
       if (isRetail) this.retailMember = m || null;
@@ -71,7 +87,9 @@ window.AdminPos = Object.assign(window.AdminPos || {}, {
           const empty = document.createElement('div');
           empty.className = 'pos-ac-item';
           empty.style.color = '#64748b';
-          empty.textContent = '查無符合統編／手機／姓名的會員';
+          empty.textContent = this.members.length === 0
+            ? '目前尚未導入會員名單，請點上方「前往會員系統新增」'
+            : '查無符合統編／手機／姓名的會員';
           acList.appendChild(empty);
           acList.classList.add('open');
         } else {
@@ -137,6 +155,13 @@ window.AdminPos = Object.assign(window.AdminPos || {}, {
       applyMember(sel.value ? (this.members.find(m => m.member_id === sel.value) || null) : null);
     });
     wrap.appendChild(sel);
+
+    if (this.members.length === 0) {
+      const hint = document.createElement('div');
+      hint.style.cssText = 'font-size:11.5px; color:#64748b; margin-top:4px;';
+      hint.textContent = 'ℹ️ 目前尚無已啟用的經銷會員（0 筆），於「會員系統」建檔或導入後按右上角「🔄 同步庫存與單據」即可選取。';
+      wrap.appendChild(hint);
+    }
 
     if (currentMember) {
       const badge = document.createElement('div');
