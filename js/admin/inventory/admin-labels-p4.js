@@ -1,7 +1,8 @@
 // =========================================================================
 // AdminLabels — 模組拆分檔 Part 4/4 (admin-labels-p4.js)
+// 檔案路徑：/js/admin/inventory/admin-labels-p4.js
 // 載入順序無關：自動合併至 window.AdminLabels
-// 升級：新增平板友善「列印預覽與控制視窗」，避免直接跳轉系統列印畫面卡住無法返回
+// 修復：改用 admin-labels-p3 之 _createQrSvgElement 產生向量 QR，排除重新同步資料報錯
 // =========================================================================
 window.AdminLabels = Object.assign(window.AdminLabels || {}, {
   _buildTagCardElement: function(prod, isPreview) {
@@ -20,7 +21,14 @@ window.AdminLabels = Object.assign(window.AdminLabels || {}, {
       qrBox.className = 'qr-svg-wrap';
       qrBox.style.width = `${s.qrSizeMm}mm`;
       qrBox.style.height = `${s.qrSizeMm}mm`;
-      this._renderQrInto(qrBox, prod.id, s.qrSizeMm);
+      if (typeof this._createQrSvgElement === 'function') {
+        qrBox.appendChild(this._createQrSvgElement(prod.id, s.qrSizeMm));
+      } else {
+        const fallback = document.createElement('div');
+        fallback.style.cssText = `width:${s.qrSizeMm}mm; height:${s.qrSizeMm}mm; border:1px dashed #94a3b8; display:flex; align-items:center; justify-content:center; font-size:9px; color:#64748b;`;
+        fallback.textContent = 'QR';
+        qrBox.appendChild(fallback);
+      }
       blk.appendChild(qrBox);
 
       const idEl = document.createElement('div');
@@ -137,7 +145,6 @@ window.AdminLabels = Object.assign(window.AdminLabels || {}, {
     const box = document.createElement('div');
     box.style.cssText = 'background:#ffffff; width:100%; max-width:640px; max-height:90vh; border-radius:14px; display:flex; flex-direction:column; overflow:hidden; box-shadow:0 20px 48px rgba(0,0,0,0.28);';
 
-    // 頂部標題列與明顯關閉鈕
     const head = document.createElement('div');
     head.style.cssText = 'padding:14px 18px; border-bottom:1px solid #e2e8f0; display:flex; justify-content:space-between; align-items:center; gap:10px; background:#f8fafc;';
     const title = document.createElement('div');
@@ -152,7 +159,6 @@ window.AdminLabels = Object.assign(window.AdminLabels || {}, {
     head.appendChild(closeX);
     box.appendChild(head);
 
-    // 平板列印設定提醒條
     const tip = document.createElement('div');
     tip.style.cssText = 'padding:10px 18px; background:#eff6ff; border-bottom:1px solid #bfdbfe; font-size:12.5px; color:#1e40af; line-height:1.55;';
     tip.textContent = s.printerType === 'a4'
@@ -160,7 +166,6 @@ window.AdminLabels = Object.assign(window.AdminLabels || {}, {
       : '提示：安卓平板點「開始列印」若預覽跳成「ISO A4」，請於列印視窗切換紙張尺寸或改用標籤機 App（如 Niimbot／Xprinter）；取消後仍會停留在本畫面，不會跳離後台。';
     box.appendChild(tip);
 
-    // 可捲動標籤預覽區
     const body = document.createElement('div');
     body.style.cssText = 'padding:16px 18px; overflow-y:auto; flex:1; background:#f1f5f9; display:flex; flex-wrap:wrap; gap:10px; justify-content:center; align-items:flex-start;';
     const maxPreview = Math.min(totalCount, 12);
@@ -180,7 +185,6 @@ window.AdminLabels = Object.assign(window.AdminLabels || {}, {
     }
     box.appendChild(body);
 
-    // 底部操作按鈕列（返回 / 重新開啟列印）
     const foot = document.createElement('div');
     foot.style.cssText = 'padding:12px 18px; border-top:1px solid #e2e8f0; display:flex; flex-wrap:wrap; justify-content:flex-end; gap:8px; background:#ffffff;';
 
@@ -241,7 +245,6 @@ window.AdminLabels = Object.assign(window.AdminLabels || {}, {
       }
     });
 
-    // 先彈出站內列印預覽控制視窗，避免平板直接被系統列印畫面鎖住
     this._openPrintControlModal(targetItems, totalCount);
   }
 });
