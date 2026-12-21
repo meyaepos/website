@@ -1,6 +1,8 @@
 // =========================================================================
 // AdminProducts — 模組拆分檔 Part 2/4 (admin-products-p2.js)
+// 檔案路徑：/js/admin/admin-products-p2.js
 // 載入順序無關：自動合併至 window.AdminProducts
+// 升級：新增「📋 一鍵匯入商品資訊（P 欄備註 ➔ N 欄商品資訊）」與圖庫彈窗編輯欄位自動掛載
 // =========================================================================
 window.AdminProducts = Object.assign(window.AdminProducts || {}, {
   runAutoClassifyUnset: async function() {
@@ -53,6 +55,155 @@ window.AdminProducts = Object.assign(window.AdminProducts || {}, {
       if (btn) {
         btn.disabled = false;
         btn.textContent = origText;
+      }
+    }
+  },
+
+  // ================= 0A. 一鍵自進銷存主檔 P 欄「備註」轉錄至網站呈現庫 N 欄「商品資訊」 =================
+
+  _ensureProductInfoSyncUi: function() {
+    // 1. 工具列自動掛載「📋 一鍵匯入商品資訊」按鈕（免手動修改 Meya-hq-8k4x.html）
+    if (!document.getElementById('btn-sync-product-info')) {
+      const anchorBtn = document.getElementById('btn-auto-classify-unset') || document.getElementById('btn-reload');
+      if (anchorBtn && anchorBtn.parentElement) {
+        const syncBtn = document.createElement('button');
+        syncBtn.type = 'button';
+        syncBtn.id = 'btn-sync-product-info';
+        syncBtn.className = 'btn btn-outline';
+        syncBtn.title = '一鍵將進銷存商品主檔 P 欄「備註」轉錄至網站呈現庫 N 欄「商品資訊」';
+        syncBtn.textContent = '📋 一鍵匯入商品資訊';
+        syncBtn.addEventListener('click', () => this.runSyncProductInfoFromMasterNote());
+        anchorBtn.parentElement.insertBefore(syncBtn, anchorBtn.nextSibling);
+      }
+    }
+
+    // 2. 圖庫與上架彈窗自動掛載「商品資訊（N 欄）」多行編輯欄與「帶入主檔備註」按鈕
+    if (!document.getElementById('web-inp-product-info')) {
+      const descInput = document.getElementById('web-inp-desc');
+      const descWrap = descInput ? descInput.parentElement : null;
+      if (descWrap && descWrap.parentElement) {
+        const infoWrap = document.createElement('div');
+        infoWrap.style.gridColumn = '1 / -1';
+
+        const headRow = document.createElement('div');
+        headRow.style.cssText = 'display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:3px;';
+
+        const lbl = document.createElement('label');
+        lbl.className = 'field-label';
+        lbl.htmlFor = 'web-inp-product-info';
+        lbl.style.cssText = 'font-size:11px; margin:0;';
+        lbl.textContent = '商品資訊（N 欄・材質／尺寸規格，顯示於官網商品分類下方，支援換行）';
+
+        const copyBtn = document.createElement('button');
+        copyBtn.type = 'button';
+        copyBtn.id = 'btn-copy-master-note';
+        copyBtn.className = 'btn btn-outline btn-xs';
+        copyBtn.style.cssText = 'padding:2px 8px; font-size:11px;';
+        copyBtn.textContent = '📋 帶入主檔備註';
+        copyBtn.addEventListener('click', () => this.copyMasterNoteToProductInfo());
+
+        headRow.appendChild(lbl);
+        headRow.appendChild(copyBtn);
+
+        const textarea = document.createElement('textarea');
+        textarea.id = 'web-inp-product-info';
+        textarea.className = 'input-ctrl full-width';
+        textarea.rows = 3;
+        textarea.placeholder = '例如：\n材質：925純銀\n鍊長 54 cm\n延長鍊 5 cm';
+        textarea.style.cssText = 'padding:6px 8px; font-size:12px; line-height:1.5; resize:vertical;';
+
+        infoWrap.appendChild(headRow);
+        infoWrap.appendChild(textarea);
+        descWrap.parentElement.insertBefore(infoWrap, descWrap);
+      }
+    }
+  },
+
+  copyMasterNoteToProductInfo: function() {
+    const p = this.activeMatchProduct;
+    const ta = document.getElementById('web-inp-product-info');
+    if (!p || !ta) return;
+    const web = p._web || {};
+    const masterNote = String(web.masterNote || p['備註'] || '').trim();
+    if (!masterNote) {
+      alert('此商品在進銷存主檔的 P 欄「備註」目前為空白。');
+      return;
+    }
+    if (ta.value.trim() && ta.value.trim() !== masterNote) {
+      if (!confirm('目前已填寫商品資訊，確定要用進銷存主檔 P 欄「備註」覆蓋嗎？')) return;
+    }
+    ta.value = masterNote;
+  },
+
+  runSyncProductInfoFromMasterNote: async function() {
+    const showcaseProducts = (AdminState.products || []).filter(p => p._web && p._web.exists);
+    let emptyReadyCount = 0;
+    let existingDiffCount = 0;
+
+    showcaseProducts.forEach(p => {
+      const web = p._web || {};
+      const note = String(web.masterNote || p['備註'] || '').trim();
+      const info = String(web.productInfo || '').trim();
+      if (!note) return;
+      if (!info) emptyReadyCount++;
+      else if (info !== note) existingDiffCount++;
+    });
+
+    let overwriteExisting = false;
+    if (emptyReadyCount > 0) {
+      const msg = [
+        '📋 即將執行「一鍵轉錄商品資訊（進銷存主檔 P 欄備註 ➔ 網站呈現庫 N 欄商品資訊）」',
+        `• 偵測到 N 欄尚為空白、可直接補齊的商品：${emptyReadyCount} 件`,
+        '• 安全保護：預設僅補齊空白項目，不會覆蓋您已手動微調過的商品資訊。',
+        '',
+        '確定要立即轉錄嗎？'
+      ].join('\n');
+      if (!confirm(msg)) return;
+    } else if (existingDiffCount > 0) {
+      const overwriteMsg = [
+        '📋 目前所有有備註的官網商品皆已填寫「商品資訊（N 欄）」。',
+        `• 偵測到有 ${existingDiffCount} 件商品的 N 欄內容與進銷存主檔最新 P 欄「備註」不同。`,
+        '',
+        '是否要以進銷存主檔最新的 P 欄「備註」強制覆寫更新這批商品？'
+      ].join('\n');
+      if (!confirm(overwriteMsg)) return;
+      overwriteExisting = true;
+    } else {
+      alert('✅ 目前所有官網商品的 N 欄「商品資訊」都已與進銷存主檔 P 欄「備註」同步，無需更新！');
+      return;
+    }
+
+    const btn = document.getElementById('btn-sync-product-info');
+    const origText = btn ? btn.textContent : '';
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = '⏳ 轉錄商品資訊中...';
+    }
+
+    try {
+      const json = await AdminCore.apiPost('syncProductInfoFromMasterNote', {
+        overwriteExisting: overwriteExisting
+      });
+      if (json.status !== 'success') {
+        if (AdminCore.handleAuthFailure(json.message)) return;
+        throw new Error(json.message);
+      }
+      const d = json.data || {};
+      const lines = [
+        '✅ 商品資訊（N 欄）批次轉錄完成！',
+        `• 成功寫入／更新：${d.updatedCount || 0} 件`,
+        `• 保留既有內容略過：${d.skippedExistingCount || 0} 件`,
+        `• 內容已相同免改：${d.unchangedCount || 0} 件`,
+        `• 主檔 P 欄備註空白：${d.skippedEmptyMasterCount || 0} 件`
+      ];
+      alert(lines.join('\n'));
+      AdminCore.loadDashboard();
+    } catch (err) {
+      alert('❌ 轉錄商品資訊失敗：' + err.message);
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = origText || '📋 一鍵匯入商品資訊';
       }
     }
   },
@@ -168,7 +319,7 @@ window.AdminProducts = Object.assign(window.AdminProducts || {}, {
       '⚠️ 最後安全確認：即將執行「一鍵自動抓圖歸檔上架」',
       `• 預計處理商品：${targets.length} 件（僅限未上架且未綁圖）`,
       '• 嚴格保護：後端將再次驗證，已下架 / 已上架 / 已有圖商品一律拒絕處理',
-      '• 自動規則：依雲端檔名自然排序，第 1 張為主圖，並鎖定 1 個最相關主分類後上架',
+      '• 自動規則：依雲端檔名自然排序，第 1 張為主圖，並鎖定 1 個最相關主分類與主檔備註後上架',
       '• 後續動作：完成後請務必人工複核主圖順序與分類結果',
       '',
       '確認要立即開始分批執行嗎？'
@@ -312,6 +463,8 @@ window.AdminProducts = Object.assign(window.AdminProducts || {}, {
   // ================= 0C. 2K CDN 高清點擊放大燈箱 =================
 
   setupHdLightbox: function() {
+    this._ensureProductInfoSyncUi();
+
     const stage = document.querySelector('.canvas-stage');
 
     if (stage && !document.getElementById('canvas-zoom-hint')) {
@@ -397,8 +550,5 @@ window.AdminProducts = Object.assign(window.AdminProducts || {}, {
   closeHdLightbox: function() {
     const box = document.getElementById('hd-zoom-lightbox');
     if (box) box.classList.remove('open');
-  },
-
-  // ================= 1. 商品主檔與官網單一主分類狀態列表 =================
-
+  }
 });
