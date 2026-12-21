@@ -3,10 +3,10 @@
  * 模組 1A：管理員專區核心中樞（全域狀態、五大折疊選單路由、API 通訊、資料同步與 KPI）
  * 搭配子模組：/js/admin/admin-auth.js（雙層密碼登入、LINE 2FA 輪詢與登出清場）
  *
- * 內建第一階段基礎資安防護：
+ * 內建第一階段基礎資安防護 ＋ 子模組渲染錯誤隔離：
  * 1. 所有受保護 API 全面走 POST JSON Body，杜絕 Session Token 暴露於 URL Query String
  * 2. 依後端回傳之 permissions 動態隱藏未授權模組並攔截 activateTab，同時後端同步強制驗權
- * 3. 全檔零未消毒 innerHTML，強化 escapeHtml 與圖片 https:// 協定白名單
+ * 3. applyDashboardData 各子模組獨立 try/catch 隔離，單一子模組異常絕不波及商品主檔列表同步
  */
 window.CORE_PRODUCT_KEYS = ['id', 'name', 'price', '條碼', '庫存數量', '商品狀態', '更新時間'];
 
@@ -40,13 +40,18 @@ window.AdminCore = Object.assign(window.AdminCore || {}, {
 
     this.bindCoreEvents();
 
-    if (window.AdminProducts) window.AdminProducts.init();
-    if (window.AdminMediaUpload) window.AdminMediaUpload.init();
-    if (window.AdminExcel) window.AdminExcel.init();
-    if (window.AdminContent) window.AdminContent.init();
-    if (window.AdminLabels) window.AdminLabels.init();
-    if (window.AdminSite) window.AdminSite.init();
-    if (window.AdminStaffAuth) window.AdminStaffAuth.init();
+    const safeInit = (label, mod) => {
+      if (!mod || typeof mod.init !== 'function') return;
+      try { mod.init(); } catch (err) { console.error(`[AdminCore] ${label} 初始化異常:`, err); }
+    };
+
+    safeInit('AdminProducts', window.AdminProducts);
+    safeInit('AdminMediaUpload', window.AdminMediaUpload);
+    safeInit('AdminExcel', window.AdminExcel);
+    safeInit('AdminContent', window.AdminContent);
+    safeInit('AdminLabels', window.AdminLabels);
+    safeInit('AdminSite', window.AdminSite);
+    safeInit('AdminStaffAuth', window.AdminStaffAuth);
 
     if (typeof this.initAuth === 'function') {
       await this.initAuth();
@@ -207,6 +212,13 @@ window.AdminCore = Object.assign(window.AdminCore || {}, {
   },
 
   loadDashboard: async function() {
+    const reloadBtn = document.getElementById('btn-reload');
+    const origReloadText = reloadBtn ? reloadBtn.textContent : '';
+    if (reloadBtn) {
+      reloadBtn.disabled = true;
+      reloadBtn.textContent = '⏳ 同步中...';
+    }
+
     const tbody = document.getElementById('product-tbody');
     if (tbody) {
       tbody.textContent = '';
@@ -228,6 +240,11 @@ window.AdminCore = Object.assign(window.AdminCore || {}, {
       this.applyDashboardData(data);
     } catch (err) {
       this.renderProductTableError('載入失敗：' + err.message);
+    } finally {
+      if (reloadBtn) {
+        reloadBtn.disabled = false;
+        reloadBtn.textContent = origReloadText || '🔄 重新同步資料';
+      }
     }
   },
 
@@ -345,24 +362,46 @@ window.AdminCore = Object.assign(window.AdminCore || {}, {
     AdminState.errors = data.errors || [];
     AdminState.products = Array.isArray(data.products) ? data.products : [];
 
-    this._applySidebarBadges(data.sidebarBadges);
-    this.recomputeProductFolderMatches();
-    this.updateKpis();
+    const safeRun = (label, fn) => {
+      try { fn(); } catch (subErr) { console.error(`[AdminCore] ${label} 更新異常:`, subErr); }
+    };
+
+    safeRun('SidebarBadges', () => this._applySidebarBadges(data.sidebarBadges));
+    safeRun('FolderMatches', () => this.recomputeProductFolderMatches());
+    safeRun('KPIs', () => this.updateKpis());
 
     if (this.hasPermission('website')) {
-      if (window.AdminProducts && typeof window.AdminProducts.renderTable === 'function') {
-        window.AdminProducts.renderTable(true);
-      }
-      if (window.AdminContent) window.AdminContent.renderAll();
-      if (window.AdminSite) window.AdminSite.renderAll(data.config || {});
+      safeRun('AdminProducts', () => {
+        if (window.AdminProducts && typeof window.AdminProducts.renderTable === 'function') {
+          window.AdminProducts.renderTable(true);
+        }
+      });
+      safeRun('AdminContent', () => {
+        if (window.AdminContent && typeof window.AdminContent.renderAll === 'function') {
+          window.AdminContent.renderAll();
+        }
+      });
+      safeRun('AdminSite', () => {
+        if (window.AdminSite && typeof window.AdminSite.renderAll === 'function') {
+          window.AdminSite.renderAll(data.config || {});
+        }
+      });
       if (AdminState.rawFoldersNeedSync && !AdminState.rawFoldersScanning) {
         this.triggerBackgroundRawFolderScan(false);
       }
     }
 
     if (this.hasPermission('inventory')) {
-      if (window.AdminExcel) window.AdminExcel.renderExportOptions(data.exportSheets || []);
-      if (window.AdminLabels) window.AdminLabels.syncData(data.config || {}, data.labelQueue || [], data.labelDbSource || '');
+      safeRun('AdminExcel', () => {
+        if (window.AdminExcel && typeof window.AdminExcel.renderExportOptions === 'function') {
+          window.AdminExcel.renderExportOptions(data.exportSheets || []);
+        }
+      });
+      safeRun('AdminLabels', () => {
+        if (window.AdminLabels && typeof window.AdminLabels.syncData === 'function') {
+          window.AdminLabels.syncData(data.config || {}, data.labelQueue || [], data.labelDbSource || '');
+        }
+      });
     }
   },
 
