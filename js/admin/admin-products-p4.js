@@ -1,9 +1,15 @@
 // =========================================================================
 // AdminProducts — 模組拆分檔 Part 4/4 (admin-products-p4.js)
+// 檔案路徑：/js/admin/admin-products-p4.js
 // 載入順序無關：自動合併至 window.AdminProducts
+// 升級：圖庫與上架彈窗支援讀寫 N 欄「商品資訊」並提供一鍵帶入主檔 P 欄備註
 // =========================================================================
 window.AdminProducts = Object.assign(window.AdminProducts || {}, {
   openMatchModal: async function(product) {
+    if (typeof this._ensureProductInfoSyncUi === 'function') {
+      this._ensureProductInfoSyncUi();
+    }
+
     this.activeProductId = String(product.id);
     this.activeMatchProduct = product;
     this.webCatManuallyEdited = false;
@@ -28,6 +34,17 @@ window.AdminProducts = Object.assign(window.AdminProducts || {}, {
 
     document.getElementById('web-inp-title').value = web.title || '';
     document.getElementById('web-inp-desc').value = web.description || '';
+
+    const infoInp = document.getElementById('web-inp-product-info');
+    if (infoInp) {
+      infoInp.value = web.productInfo || '';
+    }
+    const copyNoteBtn = document.getElementById('btn-copy-master-note');
+    if (copyNoteBtn) {
+      const hasNote = Boolean(String(web.masterNote || product['備註'] || '').trim());
+      copyNoteBtn.disabled = !hasNote;
+      copyNoteBtn.textContent = hasNote ? '📋 帶入主檔備註' : '主檔無備註';
+    }
 
     if (existingCats.length > 0) {
       this.renderMultiCategoryCheckboxes('web-multi-cat-box', existingCats, () => {
@@ -323,11 +340,12 @@ window.AdminProducts = Object.assign(window.AdminProducts || {}, {
     const btn = document.getElementById('btn-upload-bind');
     const statusEl = document.getElementById('match-status-text');
     btn.disabled = true;
-    statusEl.textContent = '⚡ 正在將原圖 File ID 與單一主分類寫入形象網站庫...';
+    statusEl.textContent = '⚡ 正在將原圖 File ID、主分類與商品資訊寫入形象網站庫...';
 
     try {
       const galleryIds = this.selectedQueue.map(img => img.id);
       const selectedCats = this.readSelectedCategoriesFromBox('web-multi-cat-box');
+      const infoEl = document.getElementById('web-inp-product-info');
 
       const res = await AdminCore.apiPost('bindWebsiteShowcase', {
         productId: this.activeProductId,
@@ -340,6 +358,7 @@ window.AdminProducts = Object.assign(window.AdminProducts || {}, {
         price: document.getElementById('web-inp-price').value.trim(),
         title: document.getElementById('web-inp-title').value.trim(),
         description: document.getElementById('web-inp-desc').value.trim(),
+        productInfo: infoEl ? infoEl.value.trim() : '',
         coverId: galleryIds[0],
         galleryIds: galleryIds
       });
