@@ -1,6 +1,6 @@
 /**
  * 檔案路徑：/js/site-common.js
- * is Meya 形象網站全站共用核心引擎 A（資安消毒、公開資料快取同步、頂部無縫跑馬燈）
+ * is Meya 形象網站全站共用核心引擎 A（資安消毒、公開資料快取同步、N 欄商品資訊渲染、不限格式 Logo 自動偵測、頂部無縫跑馬燈）
  * 搭配子模組：
  *   - /js/site-member-bridge.js（經銷會員橋接器，含 MEMBER_PORTAL_ENABLED 總開關）
  *   - /js/site-ui.js（全站共用商品詳情彈窗與 2K 高清放大燈箱）
@@ -12,7 +12,79 @@
  */
 (function() {
   const OFFICIAL_LINE_URL = 'https://lin.ee/7gVn9gX';
-  const PUBLIC_CACHE_KEY = 'MEYA_PUBLIC_WEBSITE_CACHE_V2';
+  const PUBLIC_CACHE_KEY = 'MEYA_PUBLIC_WEBSITE_CACHE_V3';
+  const LOGO_CACHE_KEY = 'MEYA_RESOLVED_LOGO_SRC_V1';
+  const LOGO_EXT_CANDIDATES = ['png', 'jpg', 'jpeg', 'webp', 'svg'];
+
+  // ================= 0. 全站 Logo 不限格式自動偵測（assets/images/logo.*） =================
+
+  function _applyResolvedLogoToDom(imgs, resolvedUrl) {
+    imgs.forEach(img => {
+      if (img.getAttribute('src') !== resolvedUrl) {
+        img.src = resolvedUrl;
+      }
+      img.style.display = 'block';
+      const sibling = img.nextElementSibling;
+      if (sibling && sibling.classList && sibling.classList.contains('logo-script')) {
+        sibling.style.display = 'none';
+      }
+    });
+  }
+
+  function _probeImageUrl(url) {
+    return new Promise(resolve => {
+      const tester = new Image();
+      tester.onload = () => resolve(tester.naturalWidth > 0 ? url : '');
+      tester.onerror = () => resolve('');
+      tester.src = url;
+    });
+  }
+
+  async function initAutoLogoDetection() {
+    const imgs = Array.from(document.querySelectorAll('img.logo-img, img.footer-logo-img'));
+    if (imgs.length === 0) return;
+
+    const firstRawSrc = String(imgs[0].getAttribute('src') || './assets/images/logo.png').trim();
+    const baseMatch = firstRawSrc.match(/^(.*\/logo)\.[a-z0-9]+(?:\?.*)?$/i);
+    if (!baseMatch) return;
+    const basePath = baseMatch[1];
+
+    // 若原本的 logo.png 已成功載入，直接快取並結束
+    const alreadyOk = imgs.some(img => img.complete && img.naturalWidth > 0);
+    if (alreadyOk) {
+      try { sessionStorage.setItem(LOGO_CACHE_KEY, firstRawSrc); } catch (_) {}
+      _applyResolvedLogoToDom(imgs, firstRawSrc);
+      return;
+    }
+
+    // 檢查同分頁快取是否已解析出正確格式
+    let cachedLogo = '';
+    try { cachedLogo = sessionStorage.getItem(LOGO_CACHE_KEY) || ''; } catch (_) {}
+    if (cachedLogo && cachedLogo.indexOf(basePath + '.') === 0) {
+      const okCached = await _probeImageUrl(cachedLogo);
+      if (okCached) {
+        _applyResolvedLogoToDom(imgs, okCached);
+        return;
+      }
+    }
+
+    // 依序自動嘗試 png / jpg / jpeg / webp / svg，命中即套用至全頁 Logo
+    for (let i = 0; i < LOGO_EXT_CANDIDATES.length; i++) {
+      const candidateUrl = basePath + '.' + LOGO_EXT_CANDIDATES[i];
+      const okUrl = await _probeImageUrl(candidateUrl);
+      if (okUrl) {
+        try { sessionStorage.setItem(LOGO_CACHE_KEY, okUrl); } catch (_) {}
+        _applyResolvedLogoToDom(imgs, okUrl);
+        return;
+      }
+    }
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', () => { initAutoLogoDetection(); });
+  } else {
+    initAutoLogoDetection();
+  }
 
   // ================= 1. 資安消毒與共用格式化工具 =================
 
@@ -124,6 +196,16 @@
 
     if (catStrings.length > 0) pushSpec('商品分類', catStrings.join('、'));
 
+    // 緊接於「商品分類」下方呈現 N 欄「商品資訊」（多行材質／尺寸自動保留換行）
+    const rawProductInfo = String(product['商品資訊'] || '').trim();
+    if (rawProductInfo) {
+      usedLabels.add('商品資訊');
+      specs.push({
+        label: '商品資訊',
+        value: rawProductInfo.indexOf('\n') !== -1 ? ('\n' + rawProductInfo) : rawProductInfo
+      });
+    }
+
     const chineseLabelMap = {
       '商品說明': '商品說明',
       '文案說明': '商品說明',
@@ -136,7 +218,7 @@
     };
 
     const blockedKeys = new Set([
-      'id', 'name', 'price', 'image', 'images', '狀態', '分類',
+      'id', 'name', 'price', 'image', 'images', '狀態', '分類', '商品資訊',
       'mainCategory', 'subCategory', 'categories', 'sortOrder',
       'publishedAt', 'updatedAt', 'slug', 'tags', 'robots'
     ]);
@@ -158,7 +240,7 @@
   }
 
   function getProductSearchText(product) {
-    const parts = [product.id, product.name, product['分類'], product['商品說明']];
+    const parts = [product.id, product.name, product['分類'], product['商品資訊'], product['商品說明']];
     if (Array.isArray(product.categories)) {
       product.categories.forEach(c => {
         if (c && typeof c === 'object') {
@@ -294,6 +376,7 @@
   window.MeyaSite = Object.assign(window.MeyaSite || {}, {
     OFFICIAL_LINE_URL,
     PUBLIC_CACHE_KEY,
+    initAutoLogoDetection,
     parseValidPrice,
     normalizeSkuCode,
     formatCdnImageUrl,
