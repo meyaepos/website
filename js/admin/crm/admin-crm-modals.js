@@ -5,6 +5,9 @@
  * 內建第一階段基礎資安防護：
  * 1. 全程採純 DOM (createElement + textContent) 安全建構，零 innerHTML 防 XSS
  * 2. 所有寫入皆透過 AdminCore.apiPost 安全通道送出，不硬編碼任何試算表 ID 或密鑰
+ *
+ * 2026-12-28 升級：
+ * 編輯會員視窗完整納入 11 個原系統與延伸欄位（原系統編號、會員卡號、地區、性別、生日、原價格等級、原會員等級、入會營業點、入會日期、積點、最近消費日），在後台即可直接檢視與編修，無須開啟試算表。
  */
 window.AdminCrmModals = Object.assign(window.AdminCrmModals || {}, {
   isSaving: false,
@@ -50,7 +53,7 @@ window.AdminCrmModals = Object.assign(window.AdminCrmModals || {}, {
     });
   },
 
-  // ================= 1. 新增 / 編修會員與聯絡人（顯示 LIFF_UID 自動綁定狀態） =================
+  // ================= 1. 新增 / 編修會員與聯絡人（顯示 LIFF_UID 自動綁定狀態 ＋ 原系統完整欄位） =================
 
   _ensureMemberEditModal: function() {
     if (document.getElementById('crm-member-modal')) return;
@@ -61,7 +64,7 @@ window.AdminCrmModals = Object.assign(window.AdminCrmModals || {}, {
 
     const box = document.createElement('div');
     box.className = 'modal-box edit-modal-box';
-    box.style.maxWidth = '780px';
+    box.style.maxWidth = '820px';
 
     const head = document.createElement('div');
     head.className = 'modal-head';
@@ -127,7 +130,7 @@ window.AdminCrmModals = Object.assign(window.AdminCrmModals || {}, {
       { v: '公司經銷', l: '🏢 公司經銷（8 碼統編對標）' },
       { v: '個人經銷', l: '👤 個人經銷（電話對標）' }
     ]));
-    grid.appendChild(makeInput('crm-f-name', '公司名稱 / 客戶姓名 *', 'text', '例：星光飾品有限公司 / 王小姐', true));
+    grid.appendChild(makeInput('crm-f-name', '公司名稱 / 客戶姓名 *', 'text', '例：經銷-陳馨尹 / 星光飾品有限公司', true));
     grid.appendChild(makeInput('crm-f-taxid', '統一編號（公司經銷必填 8 碼）', 'text', '例：93428866'));
     grid.appendChild(makeInput('crm-f-phone', '主要聯絡電話（個人經銷必填）', 'text', '例：0912345678'));
     grid.appendChild(makeInput('crm-f-email', '訂單通知 Email（留空則下單不寄給買方）', 'email', 'buyer@example.com', true));
@@ -144,6 +147,30 @@ window.AdminCrmModals = Object.assign(window.AdminCrmModals || {}, {
     ]));
     grid.appendChild(makeInput('crm-f-note', '內部備註', 'text', '選填客戶屬性或合作條件', true));
     body.appendChild(grid);
+
+    // 原系統與延伸會員資料區塊（免開試算表直接檢視／修改）
+    const extSec = document.createElement('div');
+    extSec.style.cssText = 'margin-top:16px; padding-top:14px; border-top:1px solid #e2e8f0;';
+    const extTitle = document.createElement('strong');
+    extTitle.style.cssText = 'display:block; font-size:13.5px; color:#0f172a; margin-bottom:10px;';
+    extTitle.textContent = '📋 原系統與延伸會員資料（地區、卡號、生日、積點與入會消費紀錄）';
+    extSec.appendChild(extTitle);
+
+    const extGrid = document.createElement('div');
+    extGrid.className = 'edit-fields-grid';
+    extGrid.appendChild(makeInput('crm-f-legacy-id', '原系統會員編號', 'text', '例：C0197'));
+    extGrid.appendChild(makeInput('crm-f-card-no', '會員卡號', 'text', '例：C0197'));
+    extGrid.appendChild(makeInput('crm-f-region', '地區', 'text', '例：台北市 / 梧棲 / 台中'));
+    extGrid.appendChild(makeInput('crm-f-gender', '性別', 'text', '例：F / M'));
+    extGrid.appendChild(makeInput('crm-f-birthday', '生日（YYYY-MM-DD）', 'text', '例：1982-03-28'));
+    extGrid.appendChild(makeInput('crm-f-points', '積點', 'number', '0'));
+    extGrid.appendChild(makeInput('crm-f-legacy-price', '原價格等級', 'text', '例：現在售價'));
+    extGrid.appendChild(makeInput('crm-f-legacy-level', '原會員等級', 'text', '例：1'));
+    extGrid.appendChild(makeInput('crm-f-join-store', '入會營業點', 'text', '例：韓王朝服飾精品店'));
+    extGrid.appendChild(makeInput('crm-f-join-date', '入會日期（YYYY-MM-DD）', 'text', '例：2026-04-14'));
+    extGrid.appendChild(makeInput('crm-f-last-purchase', '最近消費日（YYYY-MM-DD）', 'text', '例：2026-09-30'));
+    extSec.appendChild(extGrid);
+    body.appendChild(extSec);
 
     // 多聯絡人與 LIFF_UID 自動綁定狀態區塊
     const contactSec = document.createElement('div');
@@ -247,6 +274,19 @@ window.AdminCrmModals = Object.assign(window.AdminCrmModals || {}, {
     setVal('crm-f-extra-disc', member ? member.extraDiscount : 1);
     setVal('crm-f-status', member ? member.status : '啟用');
     setVal('crm-f-note', member ? member.note : '');
+
+    // 原系統與延伸欄位
+    setVal('crm-f-legacy-id', member ? member.legacyMemberId : '');
+    setVal('crm-f-card-no', member ? member.cardNo : '');
+    setVal('crm-f-region', member ? member.region : '');
+    setVal('crm-f-gender', member ? member.gender : '');
+    setVal('crm-f-birthday', member ? member.birthday : '');
+    setVal('crm-f-points', member ? (member.points || 0) : 0);
+    setVal('crm-f-legacy-price', member ? member.legacyPriceLevel : '');
+    setVal('crm-f-legacy-level', member ? member.legacyMemberLevel : '');
+    setVal('crm-f-join-store', member ? member.joinStore : '');
+    setVal('crm-f-join-date', member ? member.joinDate : '');
+    setVal('crm-f-last-purchase', member ? member.lastPurchaseDate : '');
 
     this.editingContacts = (member && Array.isArray(member.contacts) && member.contacts.length > 0)
       ? member.contacts.map(c => ({ ...c }))
@@ -352,6 +392,17 @@ window.AdminCrmModals = Object.assign(window.AdminCrmModals || {}, {
       extraDiscount: getVal('crm-f-extra-disc') || '1',
       status: getVal('crm-f-status'),
       note: getVal('crm-f-note'),
+      legacyMemberId: getVal('crm-f-legacy-id'),
+      cardNo: getVal('crm-f-card-no'),
+      region: getVal('crm-f-region'),
+      gender: getVal('crm-f-gender'),
+      birthday: getVal('crm-f-birthday'),
+      points: getVal('crm-f-points') || '0',
+      legacyPriceLevel: getVal('crm-f-legacy-price'),
+      legacyMemberLevel: getVal('crm-f-legacy-level'),
+      joinStore: getVal('crm-f-join-store'),
+      joinDate: getVal('crm-f-join-date'),
+      lastPurchaseDate: getVal('crm-f-last-purchase'),
       contacts: this.editingContacts.filter(c => String(c.name || '').trim() !== '')
     };
 
