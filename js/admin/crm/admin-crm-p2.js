@@ -1,8 +1,15 @@
 // =========================================================================
 // AdminCrm — 模組拆分檔 Part 2/4 (admin-crm-p2.js)
 // 載入順序無關：自動合併至 window.AdminCrm
+//
+// 2026-12-28 升級：
+// 1. 強化全域會員搜尋：支援電話（含 09 / 9 開頭與橫線模糊比對）、統編、姓名、公司名稱、MEYA 編號、原系統編號、卡號、地區、Email、營業點、備註與聯絡窗口
+// 2. 新增「地區」動態篩選下拉選單、即時命中筆數提示與一鍵清除篩選
+// 3. 會員總表直接完整呈現原系統延伸資料（原系統編號、卡號、地區、性別、生日、原價格／會員等級、積點、入會日、入會營業點、最近消費日），免開試算表
 // =========================================================================
 window.AdminCrm = Object.assign(window.AdminCrm || {}, {
+  memberRegionFilter: 'ALL',
+
   _renderMembersScaffold: function() {
     const root = document.getElementById('crm-members-root');
     if (!root) return;
@@ -16,7 +23,7 @@ window.AdminCrm = Object.assign(window.AdminCrm || {}, {
     h3.textContent = '會員底檔對標、多聯絡人與經銷分級管理（MEYA000001 起編）';
     const desc = document.createElement('p');
     desc.className = 'card-desc';
-    desc.textContent = '直接對標原系統導入底檔之批價欄位；顧客進入 LIFF 時自動抓取 LIFF_UID 並以「統編」或「電話」比對原經銷底檔綁定。';
+    desc.textContent = '直接對標原系統導入底檔之批價欄位與完整會員資料；支援電話、統編、姓名、公司名稱與地區即時檢索，免開試算表即可管理。';
     titleWrap.appendChild(h3);
     titleWrap.appendChild(desc);
 
@@ -93,14 +100,15 @@ window.AdminCrm = Object.assign(window.AdminCrm || {}, {
 
     const fBar = document.createElement('div');
     fBar.className = 'toolbar-group';
-    fBar.style.cssText = 'margin-bottom:12px; gap:8px; flex-wrap:wrap;';
+    fBar.style.cssText = 'margin-bottom:12px; gap:8px; flex-wrap:wrap; align-items:center;';
 
     const searchInp = document.createElement('input');
     searchInp.type = 'text';
     searchInp.id = 'crm-member-search';
     searchInp.className = 'input-ctrl';
-    searchInp.style.minWidth = '260px';
-    searchInp.placeholder = '搜尋統編、電話、公司/客戶名、MEYA編號或聯絡人...';
+    searchInp.style.minWidth = '300px';
+    searchInp.style.flex = '1 1 300px';
+    searchInp.placeholder = '🔍 搜尋電話、統編、姓名、公司名稱、原編號(C0197)、MEYA編號、地區、Email或聯絡人...';
     searchInp.addEventListener('input', () => {
       this.memberSearch = searchInp.value;
       this._renderMembersTable();
@@ -136,9 +144,45 @@ window.AdminCrm = Object.assign(window.AdminCrm || {}, {
       this._renderMembersTable();
     });
 
+    const regionSel = document.createElement('select');
+    regionSel.id = 'crm-member-region-filter';
+    regionSel.className = 'input-ctrl';
+    const defRegOpt = document.createElement('option');
+    defRegOpt.value = 'ALL';
+    defRegOpt.textContent = '全部地區';
+    regionSel.appendChild(defRegOpt);
+    regionSel.addEventListener('change', () => {
+      this.memberRegionFilter = regionSel.value;
+      this._renderMembersTable();
+    });
+
+    const btnResetFilter = document.createElement('button');
+    btnResetFilter.type = 'button';
+    btnResetFilter.className = 'btn btn-outline btn-xs';
+    btnResetFilter.textContent = '✕ 清除篩選';
+    btnResetFilter.addEventListener('click', () => {
+      this.memberSearch = '';
+      this.memberTypeFilter = 'ALL';
+      this.memberTierFilter = 'ALL';
+      this.memberRegionFilter = 'ALL';
+      searchInp.value = '';
+      typeSel.value = 'ALL';
+      tierSel.value = 'ALL';
+      regionSel.value = 'ALL';
+      this._renderMembersTable();
+    });
+
+    const countBadge = document.createElement('span');
+    countBadge.id = 'crm-member-count-badge';
+    countBadge.style.cssText = 'font-size:12.5px; color:#475569; font-weight:600; margin-left:auto;';
+    countBadge.textContent = '';
+
     fBar.appendChild(searchInp);
     fBar.appendChild(typeSel);
     fBar.appendChild(tierSel);
+    fBar.appendChild(regionSel);
+    fBar.appendChild(btnResetFilter);
+    fBar.appendChild(countBadge);
     panelList.appendChild(fBar);
 
     const tWrap = document.createElement('div');
@@ -146,7 +190,14 @@ window.AdminCrm = Object.assign(window.AdminCrm || {}, {
     const tbl = document.createElement('table');
     const thead = document.createElement('thead');
     const hTr = document.createElement('tr');
-    ['會員編號 / 類型', '客戶名稱 / 搜尋對標鍵', '聯絡窗口與 LIFF UID 綁定', '目前等級與主檔批價對標', '購物車 / 狀態', '操作'].forEach(txt => {
+    [
+      '會員編號 / 原編號',
+      '客戶名稱 / 電話統編 / 地區個資',
+      '聯絡窗口與 LIFF UID 綁定',
+      '目前等級與主檔批價對標',
+      '積點 / 消費與入會紀錄',
+      '操作'
+    ].forEach(txt => {
       const th = document.createElement('th');
       th.textContent = txt;
       hTr.appendChild(th);
@@ -299,22 +350,59 @@ window.AdminCrm = Object.assign(window.AdminCrm || {}, {
 
   _syncTierFilterDropdown: function() {
     const sel = document.getElementById('crm-member-tier-filter');
+    if (sel) {
+      const prev = sel.value || 'ALL';
+      sel.textContent = '';
+
+      const allOpt = document.createElement('option');
+      allOpt.value = 'ALL';
+      allOpt.textContent = '全部經銷等級';
+      sel.appendChild(allOpt);
+
+      this.tierRules.forEach(r => {
+        const opt = document.createElement('option');
+        opt.value = r.name;
+        opt.textContent = r.name;
+        sel.appendChild(opt);
+      });
+      if (Array.from(sel.options).some(o => o.value === prev)) sel.value = prev;
+    }
+    this._syncRegionFilterDropdown();
+  },
+
+  _syncRegionFilterDropdown: function() {
+    const sel = document.getElementById('crm-member-region-filter');
     if (!sel) return;
-    const prev = sel.value || 'ALL';
+    const prev = this.memberRegionFilter || sel.value || 'ALL';
     sel.textContent = '';
 
     const allOpt = document.createElement('option');
     allOpt.value = 'ALL';
-    allOpt.textContent = '全部經銷等級';
+    allOpt.textContent = '全部地區';
     sel.appendChild(allOpt);
 
-    this.tierRules.forEach(r => {
-      const opt = document.createElement('option');
-      opt.value = r.name;
-      opt.textContent = r.name;
-      sel.appendChild(opt);
+    const counts = {};
+    (this.members || []).forEach(m => {
+      const reg = String(m.region || '').trim();
+      if (!reg) return;
+      counts[reg] = (counts[reg] || 0) + 1;
     });
-    if (Array.from(sel.options).some(o => o.value === prev)) sel.value = prev;
+
+    Object.keys(counts)
+      .sort((a, b) => counts[b] - counts[a] || a.localeCompare(b, 'zh-Hant'))
+      .forEach(reg => {
+        const opt = document.createElement('option');
+        opt.value = reg;
+        opt.textContent = `📍 ${reg} (${counts[reg]})`;
+        sel.appendChild(opt);
+      });
+
+    if (Array.from(sel.options).some(o => o.value === prev)) {
+      sel.value = prev;
+    } else {
+      this.memberRegionFilter = 'ALL';
+      sel.value = 'ALL';
+    }
   },
 
   _renderMembersTable: function() {
@@ -323,24 +411,44 @@ window.AdminCrm = Object.assign(window.AdminCrm || {}, {
     tbody.textContent = '';
 
     const kw = String(this.memberSearch || '').trim().toLowerCase();
+    const kwDigits = kw.replace(/\D/g, '');
+    const activeRegion = this.memberRegionFilter || 'ALL';
+
     const filtered = this.members.filter(m => {
       if (this.memberTypeFilter !== 'ALL' && m.memberType !== this.memberTypeFilter) return false;
       if (this.memberTierFilter !== 'ALL' && m.tier !== this.memberTierFilter) return false;
+      if (activeRegion !== 'ALL' && String(m.region || '').trim() !== activeRegion) return false;
+
       if (kw) {
         const contactHaystack = (m.contacts || [])
           .map(c => `${c.name} ${c.role} ${c.phone} ${c.email} ${c.liffUid}`)
           .join(' ')
           .toLowerCase();
-        const hit = String(m.member_id || '').toLowerCase().includes(kw) ||
-          String(m.name || '').toLowerCase().includes(kw) ||
-          String(m.taxId || '').includes(kw) ||
-          String(m.phone || '').includes(kw) ||
-          String(m.email || '').toLowerCase().includes(kw) ||
-          contactHaystack.includes(kw);
+        const textHaystack = [
+          m.member_id, m.legacyMemberId, m.cardNo, m.name, m.taxId, m.phone,
+          m.email, m.region, m.gender, m.birthday, m.legacyPriceLevel,
+          m.legacyMemberLevel, m.joinStore, m.note, contactHaystack
+        ].join(' ').toLowerCase();
+
+        let hit = textHaystack.includes(kw);
+        if (!hit && kwDigits.length >= 3) {
+          const digitHaystack = [
+            m.taxId, m.phone, m.legacyMemberId, m.cardNo,
+            (m.contacts || []).map(c => c.phone).join(' ')
+          ].join(' ').replace(/\D/g, '');
+          if (digitHaystack.includes(kwDigits)) hit = true;
+        }
         if (!hit) return false;
       }
       return true;
     });
+
+    const countBadge = document.getElementById('crm-member-count-badge');
+    if (countBadge) {
+      countBadge.textContent = this.loaded
+        ? `顯示 ${filtered.length} / 共 ${this.members.length} 戶`
+        : '';
+    }
 
     if (filtered.length === 0) {
       const tr = document.createElement('tr');
@@ -356,6 +464,7 @@ window.AdminCrm = Object.assign(window.AdminCrm || {}, {
     filtered.forEach(m => {
       const tr = document.createElement('tr');
 
+      // 第 1 欄：會員編號 / 類型 / 原系統編號與卡號
       const tdId = document.createElement('td');
       const idStrong = document.createElement('strong');
       idStrong.textContent = m.member_id;
@@ -368,21 +477,59 @@ window.AdminCrm = Object.assign(window.AdminCrm || {}, {
       tdId.appendChild(idStrong);
       tdId.appendChild(typeWrap);
 
+      if (m.legacyMemberId || m.cardNo) {
+        const legDiv = document.createElement('div');
+        legDiv.style.cssText = 'font-size:11.5px; color:#475569; margin-top:4px;';
+        const parts = [];
+        if (m.legacyMemberId) parts.push(`原編號：${m.legacyMemberId}`);
+        if (m.cardNo && m.cardNo !== m.legacyMemberId) parts.push(`卡號：${m.cardNo}`);
+        legDiv.textContent = parts.join(' ｜ ');
+        tdId.appendChild(legDiv);
+      }
+
+      // 第 2 欄：客戶名稱 / 電話統編 / 地區、性別、生日、Email
       const tdName = document.createElement('td');
+      const nameRow = document.createElement('div');
+      nameRow.style.cssText = 'display:flex; align-items:center; gap:6px; flex-wrap:wrap;';
       const nameDiv = document.createElement('strong');
       nameDiv.textContent = m.name;
+      nameRow.appendChild(nameDiv);
+      if (m.region) {
+        const regPill = document.createElement('span');
+        regPill.className = 'pill pill-off';
+        regPill.style.fontSize = '11px';
+        regPill.textContent = `📍 ${m.region}`;
+        nameRow.appendChild(regPill);
+      }
+      tdName.appendChild(nameRow);
+
       const keyDiv = document.createElement('div');
       keyDiv.style.cssText = 'font-size:12px; color:#2563eb; margin-top:2px;';
-      keyDiv.textContent = m.memberType === '公司經銷'
-        ? `統編對標：${m.taxId || '未填'}${m.phone ? ' ｜ 電話：' + m.phone : ''}`
-        : `電話對標：${m.phone || '未填'}`;
-      const mailDiv = document.createElement('div');
-      mailDiv.style.cssText = 'font-size:11.5px; color:#64748b;';
-      mailDiv.textContent = m.email ? ('通知信箱：' + m.email) : '（未留通知 Email）';
-      tdName.appendChild(nameDiv);
+      const keyParts = [];
+      if (m.taxId) keyParts.push(`統編：${m.taxId}`);
+      if (m.phone) keyParts.push(`電話：${m.phone}`);
+      keyDiv.textContent = keyParts.length > 0 ? keyParts.join(' ｜ ') : '（未填統編／電話）';
       tdName.appendChild(keyDiv);
-      tdName.appendChild(mailDiv);
 
+      const metaParts = [];
+      if (m.gender) metaParts.push(`性別：${m.gender}`);
+      if (m.birthday) metaParts.push(`生日：${m.birthday}`);
+      if (m.email) metaParts.push(m.email);
+      if (metaParts.length > 0) {
+        const metaDiv = document.createElement('div');
+        metaDiv.style.cssText = 'font-size:11.5px; color:#64748b; margin-top:2px; word-break:break-all;';
+        metaDiv.textContent = metaParts.join(' ｜ ');
+        tdName.appendChild(metaDiv);
+      }
+
+      if (m.note) {
+        const noteDiv = document.createElement('div');
+        noteDiv.style.cssText = 'font-size:11px; color:#b45309; margin-top:2px;';
+        noteDiv.textContent = `備註：${m.note}`;
+        tdName.appendChild(noteDiv);
+      }
+
+      // 第 3 欄：聯絡窗口與 LIFF UID 綁定
       const tdContacts = document.createElement('td');
       const contacts = Array.isArray(m.contacts) ? m.contacts : [];
       if (contacts.length === 0) {
@@ -406,6 +553,7 @@ window.AdminCrm = Object.assign(window.AdminCrm || {}, {
         }
       }
 
+      // 第 4 欄：目前等級與主檔批價對標 + 原系統等級
       const tdTier = document.createElement('td');
       const tierPill = document.createElement('span');
       tierPill.className = 'pill pill-ok';
@@ -422,16 +570,49 @@ window.AdminCrm = Object.assign(window.AdminCrm || {}, {
       tdTier.appendChild(lockBadge);
       tdTier.appendChild(priceSub);
 
+      if (m.legacyPriceLevel || m.legacyMemberLevel) {
+        const legTierDiv = document.createElement('div');
+        legTierDiv.style.cssText = 'font-size:11px; color:#64748b; margin-top:2px;';
+        const ltParts = [];
+        if (m.legacyPriceLevel) ltParts.push(`原價別：${m.legacyPriceLevel}`);
+        if (m.legacyMemberLevel) ltParts.push(`原等級：${m.legacyMemberLevel}`);
+        legTierDiv.textContent = ltParts.join(' ｜ ');
+        tdTier.appendChild(legTierDiv);
+      }
+
+      // 第 5 欄：積點 / 消費 / 入會紀錄 / 購物車與狀態
       const tdCart = document.createElement('td');
+      const statsDiv = document.createElement('div');
+      statsDiv.style.cssText = 'font-size:12px; color:#0f172a; font-weight:600;';
+      const pts = Number(m.points) || 0;
+      const spent = Number(m.totalSpent) || 0;
+      statsDiv.textContent = `積點：${pts.toLocaleString()} 點 ｜ 累計：${this._fmtMoney(spent)}`;
+      tdCart.appendChild(statsDiv);
+
+      if (m.lastPurchaseDate || m.joinDate || m.joinStore) {
+        const dateDiv = document.createElement('div');
+        dateDiv.style.cssText = 'font-size:11px; color:#475569; margin-top:2px; line-height:1.45;';
+        const dParts = [];
+        if (m.lastPurchaseDate) dParts.push(`最近消費：${m.lastPurchaseDate}`);
+        if (m.joinDate) dParts.push(`入會：${m.joinDate}`);
+        if (m.joinStore) dParts.push(`營業點：${m.joinStore}`);
+        dateDiv.textContent = dParts.join(' ｜ ');
+        tdCart.appendChild(dateDiv);
+      }
+
+      const statusWrap = document.createElement('div');
+      statusWrap.style.cssText = 'margin-top:4px; display:flex; align-items:center; gap:6px; flex-wrap:wrap;';
       const cartPill = document.createElement('span');
       cartPill.className = 'pill ' + (m.cartQty > 0 ? 'pill-ready' : 'pill-off');
       cartPill.textContent = m.cartQty > 0 ? `🛒 購物車 ${m.cartQty} 件` : '購物車空';
-      const stDiv = document.createElement('div');
-      stDiv.style.cssText = 'font-size:11.5px; color:#64748b; margin-top:3px;';
-      stDiv.textContent = `狀態：${m.status}`;
-      tdCart.appendChild(cartPill);
-      tdCart.appendChild(stDiv);
+      const stSpan = document.createElement('span');
+      stSpan.style.cssText = 'font-size:11.5px; color:' + (m.status === '停用' ? '#dc2626' : '#16a34a') + '; font-weight:600;';
+      stSpan.textContent = `● ${m.status}`;
+      statusWrap.appendChild(cartPill);
+      statusWrap.appendChild(stSpan);
+      tdCart.appendChild(statusWrap);
 
+      // 第 6 欄：操作
       const tdAct = document.createElement('td');
       tdAct.style.whiteSpace = 'nowrap';
 
@@ -450,7 +631,7 @@ window.AdminCrm = Object.assign(window.AdminCrm || {}, {
       const btnEdit = document.createElement('button');
       btnEdit.type = 'button';
       btnEdit.className = 'btn btn-primary btn-xs';
-      btnEdit.textContent = '✏️ 編輯 / 聯絡人';
+      btnEdit.textContent = '✏️ 完整資料 / 編輯';
       btnEdit.addEventListener('click', () => {
         if (window.AdminCrmModals) AdminCrmModals.openMemberModal(m);
       });
