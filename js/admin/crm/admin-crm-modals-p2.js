@@ -1,6 +1,11 @@
 // =========================================================================
 // AdminCrmModals — 模組拆分檔 Part 2/2 (admin-crm-modals-p2.js)
 // 載入順序無關：自動合併至 window.AdminCrmModals
+//
+// 2026-12-28 升級：
+// 1. 智慧偵測標題列：自動跳過舊系統匯出 CSV/Excel 第 1 列「會員資料」大標題，精準鎖定真實欄位列
+// 2. 保留原始姓名與全部 11 個延伸欄位（會員編號、會員卡號、地區、性別、生日、價格等級、會員等級、入會營業點、入會日期、積點、最近消費日）
+// 3. 自動補回台灣 9 碼手機開頭 0（9xxxxxxxx -> 09xxxxxxxx）、清除 Email &nbsp;、正規化日期，並提供預設經銷等級與批價欄位選擇
 // =========================================================================
 window.AdminCrmModals = Object.assign(window.AdminCrmModals || {}, {
   openApproveModal: function(app) {
@@ -209,12 +214,12 @@ window.AdminCrmModals = Object.assign(window.AdminCrmModals || {}, {
 
     const box = document.createElement('div');
     box.className = 'modal-box edit-modal-box';
-    box.style.maxWidth = '720px';
+    box.style.maxWidth = '860px';
 
     const head = document.createElement('div');
     head.className = 'modal-head';
     const title = document.createElement('span');
-    title.textContent = '📥 匯入原系統經銷會員底檔（供 LIFF 進站統編／電話自動對標）';
+    title.textContent = '📥 匯入原系統經銷會員底檔（完整保留原欄位 ＋ 自動補齊手機前導 0）';
     const closeX = document.createElement('button');
     closeX.type = 'button';
     closeX.className = 'btn btn-icon-close';
@@ -230,12 +235,12 @@ window.AdminCrmModals = Object.assign(window.AdminCrmModals || {}, {
     const guide = document.createElement('p');
     guide.className = 'card-desc';
     guide.style.marginBottom = '10px';
-    guide.textContent = '支援 .xlsx / .xls / .csv；系統自動辨識「客戶名稱/公司名稱、統編、電話/手機、聯絡人、Email、等級、批價欄位」，匯入後顧客刷進 LIFF 輸入統編或電話即可自動完成綁定。';
+    guide.textContent = '支援 .xlsx / .xls / .csv；自動略過首列大標題（如「會員資料」），完整保留原姓名、會員編號、卡號、地區、性別、生日、原等級、入會營業點、入會日期、積點與最近消費日，並自動修正 9 碼手機缺 0 與 Email 空白字元。';
     body.appendChild(guide);
 
     const topCtrl = document.createElement('div');
     topCtrl.className = 'toolbar-group';
-    topCtrl.style.cssText = 'gap:10px; margin-bottom:12px; flex-wrap:wrap;';
+    topCtrl.style.cssText = 'gap:8px; margin-bottom:12px; flex-wrap:wrap; align-items:center;';
 
     const fileInp = document.createElement('input');
     fileInp.type = 'file';
@@ -246,12 +251,28 @@ window.AdminCrmModals = Object.assign(window.AdminCrmModals || {}, {
       if (e.target.files && e.target.files[0]) this._parseImportBaseFile(e.target.files[0]);
     });
 
+    const defTierSel = document.createElement('select');
+    defTierSel.id = 'crm-import-default-tier';
+    defTierSel.className = 'input-ctrl';
+    defTierSel.title = '匯入時套用的預設經銷等級（若檔案僅含舊數字等級將套用此值）';
+
     const defColSel = document.createElement('select');
     defColSel.id = 'crm-import-default-pricecol';
     defColSel.className = 'input-ctrl';
     defColSel.title = '若檔案未指定批價欄位時套用的預設商品主檔欄位';
 
+    defTierSel.addEventListener('change', () => {
+      const rules = (window.AdminCrm && AdminCrm.tierRules) ? AdminCrm.tierRules : [];
+      const hit = rules.find(r => r.name === defTierSel.value);
+      if (hit && hit.priceField) defColSel.value = hit.priceField;
+      if (fileInp.files && fileInp.files[0]) this._parseImportBaseFile(fileInp.files[0]);
+    });
+    defColSel.addEventListener('change', () => {
+      if (fileInp.files && fileInp.files[0]) this._parseImportBaseFile(fileInp.files[0]);
+    });
+
     topCtrl.appendChild(fileInp);
+    topCtrl.appendChild(defTierSel);
     topCtrl.appendChild(defColSel);
     body.appendChild(topCtrl);
 
@@ -265,7 +286,7 @@ window.AdminCrmModals = Object.assign(window.AdminCrmModals || {}, {
     const tbl = document.createElement('table');
     const thead = document.createElement('thead');
     const hTr = document.createElement('tr');
-    ['客戶名稱', '統編', '電話', '等級', '對標主檔批價欄', 'Email'].forEach(t => {
+    ['原編號', '客戶名稱（保留原樣）', '電話 / 統編', '地區', '新等級 / 批價欄', '積點 / 最近消費日', 'Email'].forEach(t => {
       const th = document.createElement('th');
       th.textContent = t;
       hTr.appendChild(th);
@@ -319,8 +340,59 @@ window.AdminCrmModals = Object.assign(window.AdminCrmModals || {}, {
     const btn = document.getElementById('btn-crm-exec-import');
     if (btn) btn.disabled = true;
 
-    this._populatePriceColumnSelect(document.getElementById('crm-import-default-pricecol'), '批價A');
+    const tierRules = (window.AdminCrm && Array.isArray(AdminCrm.tierRules) && AdminCrm.tierRules.length > 0)
+      ? AdminCrm.tierRules
+      : [{ name: '初階經銷', priceField: '批價A' }];
+    const tierSel = document.getElementById('crm-import-default-tier');
+    if (tierSel) {
+      tierSel.textContent = '';
+      tierRules.forEach(r => {
+        const opt = document.createElement('option');
+        opt.value = r.name;
+        opt.textContent = `預設等級：${r.name}`;
+        if (r.name === '初階經銷') opt.selected = true;
+        tierSel.appendChild(opt);
+      });
+    }
+
+    const defaultHit = tierRules.find(r => r.name === (tierSel ? tierSel.value : '初階經銷')) || tierRules[0];
+    this._populatePriceColumnSelect(
+      document.getElementById('crm-import-default-pricecol'),
+      (defaultHit && defaultHit.priceField) ? defaultHit.priceField : '批價A'
+    );
     document.getElementById('crm-import-base-modal').classList.add('open');
+  },
+
+  _normalizeImportPhone: function(raw) {
+    let digits = String(raw === null || raw === undefined ? '' : raw).replace(/\D/g, '');
+    if (digits.startsWith('886') && digits.length >= 11) digits = '0' + digits.slice(3);
+    if (digits.length === 9 && digits.startsWith('9')) digits = '0' + digits;
+    return digits;
+  },
+
+  _normalizeImportDate: function(raw) {
+    if (raw === null || raw === undefined || raw === '') return '';
+    if (raw instanceof Date && !isNaN(raw.getTime())) {
+      const y = raw.getFullYear();
+      const m = String(raw.getMonth() + 1).padStart(2, '0');
+      const d = String(raw.getDate()).padStart(2, '0');
+      return `${y}-${m}-${d}`;
+    }
+    const s = String(raw).replace(/&nbsp;/gi, '').trim();
+    if (!s) return '';
+    const m8 = s.match(/^(\d{4})(\d{2})(\d{2})$/);
+    if (m8) return `${m8[1]}-${m8[2]}-${m8[3]}`;
+    const mYmd = s.match(/^(\d{4})[\/\-](\d{1,2})[\/\-](\d{1,2})/);
+    if (mYmd) return `${mYmd[1]}-${String(mYmd[2]).padStart(2, '0')}-${String(mYmd[3]).padStart(2, '0')}`;
+    return s;
+  },
+
+  _cleanImportEmail: function(raw) {
+    return String(raw === null || raw === undefined ? '' : raw)
+      .replace(/&nbsp;/gi, '')
+      .replace(/\u00a0/g, '')
+      .replace(/\s+/g, '')
+      .trim();
   },
 
   _parseImportBaseFile: function(file) {
@@ -331,32 +403,95 @@ window.AdminCrmModals = Object.assign(window.AdminCrmModals || {}, {
     const reader = new FileReader();
     reader.onload = e => {
       try {
-        const wb = XLSX.read(new Uint8Array(e.target.result), { type: 'array' });
+        const wb = XLSX.read(new Uint8Array(e.target.result), { type: 'array', raw: false });
         const sheet = wb.Sheets[wb.SheetNames[0]];
-        const jsonRows = XLSX.utils.sheet_to_json(sheet, { defval: '' });
-        const defPriceCol = document.getElementById('crm-import-default-pricecol').value || '批價A';
+        const matrix = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: '' });
 
-        this.importPreviewRows = jsonRows.map(r => {
+        // 智慧掃描前 10 列找出真正的標題列（自動跳過「會員資料」大標題列）
+        const headerSignals = ['姓名', '客戶名稱', '公司名稱', '手機號碼', '主要電話', '電話', '統編', '會員編號'];
+        let headerRowIdx = 0;
+        let bestScore = -1;
+        for (let i = 0; i < Math.min(matrix.length, 10); i++) {
+          const row = Array.isArray(matrix[i]) ? matrix[i] : [];
+          let score = 0;
+          row.forEach(cell => {
+            const c = String(cell || '').trim();
+            if (headerSignals.includes(c)) score++;
+          });
+          if (score > bestScore) {
+            bestScore = score;
+            headerRowIdx = i;
+          }
+        }
+
+        const headers = (matrix[headerRowIdx] || []).map(h => String(h || '').trim());
+        const dataRows = matrix.slice(headerRowIdx + 1);
+        const defTier = (document.getElementById('crm-import-default-tier') || {}).value || '初階經銷';
+        const defPriceCol = (document.getElementById('crm-import-default-pricecol') || {}).value || '批價A';
+
+        const toObj = arr => {
+          const obj = {};
+          headers.forEach((h, idx) => {
+            if (h) obj[h] = arr[idx] !== undefined && arr[idx] !== null ? arr[idx] : '';
+          });
+          return obj;
+        };
+
+        this.importPreviewRows = dataRows.map(arr => {
+          const r = toObj(arr);
           const name = String(r['客戶名稱'] || r['公司名稱'] || r['名稱'] || r['姓名'] || r.name || '').trim();
           const taxId = String(r['統編'] || r['統一編號'] || r.taxId || '').replace(/\D/g, '').slice(0, 8);
-          const phone = String(r['主要電話'] || r['電話'] || r['手機'] || r.phone || '').replace(/\D/g, '');
-          const tier = String(r['目前等級'] || r['會員等級'] || r['等級'] || r.tier || '初階經銷').trim();
+          const phone = this._normalizeImportPhone(r['主要電話'] || r['手機號碼'] || r['電話'] || r['手機'] || r.phone);
+
+          const rawTier = String(r['目前等級'] || r['等級'] || r.tier || '').trim();
+          const tier = (rawTier && !/^\d+$/.test(rawTier)) ? rawTier : defTier;
           const priceField = String(r['適用批價欄位'] || r['批價欄位'] || r['批價別'] || r.priceField || defPriceCol).trim();
-          const email = String(r['通知Email'] || r['Email'] || r.email || '').trim();
+          const email = this._cleanImportEmail(r['通知Email'] || r['電子郵件'] || r['Email'] || r.email);
           const contactName = String(r['聯絡人姓名'] || r['聯絡人'] || name).trim();
           const note = String(r['備註'] || r.note || '').trim();
-          return { name, taxId, phone, tier, priceField, email, contactName, note };
+
+          const legacyMemberId = String(r['原系統編號'] || r['會員編號'] || '').trim();
+          const cardNo = String(r['會員卡號'] || '').trim();
+          const region = String(r['地區'] || '').trim();
+          const gender = String(r['性別'] || '').trim();
+          const birthday = this._normalizeImportDate(r['生日']);
+          const legacyPriceLevel = String(r['原價格等級'] || r['價格等級名稱'] || r['價格等級'] || '').trim();
+          const legacyMemberLevel = String(r['原會員等級'] || r['會員等級名稱'] || r['會員等級'] || '').trim();
+          const joinStore = String(r['入會營業點名稱'] || r['入會營業點'] || '').trim();
+          const joinDate = this._normalizeImportDate(r['入會日期']);
+          const points = String(r['積點'] || '0').replace(/[^0-9.-]/g, '').trim() || '0';
+          const lastPurchaseDate = this._normalizeImportDate(r['最近消費日']);
+          const status = String(r['狀態'] || r['會員狀態'] || '').trim();
+
+          return {
+            name, taxId, phone, tier, priceField, email, contactName, note,
+            legacyMemberId, cardNo, region, gender, birthday,
+            legacyPriceLevel, legacyMemberLevel, joinStore, joinDate,
+            points, lastPurchaseDate, status
+          };
         }).filter(x => x.name && (x.taxId.length === 8 || x.phone.length >= 8));
 
         const st = document.getElementById('crm-import-status');
-        if (st) st.textContent = `已解析出 ${this.importPreviewRows.length} 筆有效經銷底檔（以下預覽前 20 筆）：`;
+        if (st) {
+          st.textContent = `已偵測第 ${headerRowIdx + 1} 列為欄名，成功解析出 ${this.importPreviewRows.length} 筆有效會員底檔（以下預覽前 20 筆）：`;
+        }
 
         const tbody = document.getElementById('crm-import-preview-tbody');
         if (tbody) {
           tbody.textContent = '';
           this.importPreviewRows.slice(0, 20).forEach(r => {
             const tr = document.createElement('tr');
-            [r.name, r.taxId || '—', r.phone || '—', r.tier, r.priceField, r.email || '—'].forEach(val => {
+            const phoneTax = [r.phone, r.taxId ? `統編:${r.taxId}` : ''].filter(Boolean).join(' / ') || '—';
+            const ptsLast = `${r.points || 0} 點` + (r.lastPurchaseDate ? ` / ${r.lastPurchaseDate}` : '');
+            [
+              r.legacyMemberId || '—',
+              r.name,
+              phoneTax,
+              r.region || '—',
+              `${r.tier} / ${r.priceField}`,
+              ptsLast,
+              r.email || '—'
+            ].forEach(val => {
               const td = document.createElement('td');
               td.textContent = val;
               tr.appendChild(td);
