@@ -1,8 +1,8 @@
+// 檔案路徑：GitHub / js/admin/admin-products-p3.js
 // =========================================================================
-// 檔案路徑：GitHub /js/admin/admin-products-p3.js
 // AdminProducts — 模組拆分檔 Part 3/4 (admin-products-p3.js)
 // 載入順序無關：自動合併至 window.AdminProducts
-// 2026-12-29 升級：新增進銷存「商品主檔管理」獨立列表渲染與「＋ 新增商品」流程串接
+// 2026-12-29 升級：進銷存「後台系統商品管理」與形象網站「前台網站商品管理」職責徹底拆分
 // =========================================================================
 window.AdminProducts = Object.assign(window.AdminProducts || {}, {
   invProdPage: 1,
@@ -82,8 +82,6 @@ window.AdminProducts = Object.assign(window.AdminProducts || {}, {
       return;
     }
 
-    const canWeb = AdminCore.hasPermission('website');
-
     pageItems.forEach(p => {
       const tr = document.createElement('tr');
       const webStatus = String(p['狀態'] || '未上架').trim();
@@ -150,16 +148,6 @@ window.AdminProducts = Object.assign(window.AdminProducts || {}, {
       editBtn.textContent = '編修主檔';
       editBtn.addEventListener('click', () => this.openEditModal(p));
       tdAct.appendChild(editBtn);
-
-      if (canWeb) {
-        const webBtn = document.createElement('button');
-        webBtn.type = 'button';
-        webBtn.className = 'btn btn-outline btn-xs';
-        webBtn.style.marginLeft = '4px';
-        webBtn.textContent = '官網圖庫';
-        webBtn.addEventListener('click', () => this.openMatchModal(p));
-        tdAct.appendChild(webBtn);
-      }
 
       tr.appendChild(tdId);
       tr.appendChild(tdName);
@@ -344,14 +332,12 @@ window.AdminProducts = Object.assign(window.AdminProducts || {}, {
           <td style="white-space:nowrap;">
             <button class="btn ${p._readyToMatch ? 'btn-success' : 'btn-primary'} btn-open-match">圖庫與上架</button>
             <button class="btn btn-outline btn-quick-cat" title="快速設定官網單一主分類與排序">🏷️ 定位分類</button>
-            <button class="btn btn-info btn-edit-prod">編修主檔</button>
             ${web.exists ? `<button class="btn btn-outline btn-toggle-status">官網${nextStatus}</button>` : ''}
           </td>
         `;
 
         tr.querySelector('.btn-open-match').addEventListener('click', () => this.openMatchModal(p));
         tr.querySelector('.btn-quick-cat').addEventListener('click', () => this.openQuickCatModal(p));
-        tr.querySelector('.btn-edit-prod').addEventListener('click', () => this.openEditModal(p));
         const toggleBtn = tr.querySelector('.btn-toggle-status');
         if (toggleBtn) {
           toggleBtn.addEventListener('click', () => this.toggleWebsiteStatus(p.id, nextStatus));
