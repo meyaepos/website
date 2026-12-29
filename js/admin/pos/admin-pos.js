@@ -1,3 +1,4 @@
+// 檔案路徑：GitHub / js/admin/pos/admin-pos.js
 /**
  * 檔案路徑：/js/admin/pos/admin-pos.js
  * 模組：POS 系統核心主控（門市 POS 鎖定 🟩 門市扣倉 ＋ 倉庫 POS 鎖定 🟦 倉庫扣倉 ＋ 多層折扣／特價品防重折 ＋ 電子發票預埋）
@@ -461,8 +462,8 @@ window.AdminPos = Object.assign(window.AdminPos || {}, {
       .pos-kpi-label { font-size:12px; color:#64748b; margin-bottom:4px; }
       .pos-kpi-val { font-size:21px; font-weight:700; color:#0f172a; }
       .pos-kpi-sub { font-size:11.5px; color:#64748b; margin-top:2px; }
-      .pos-grid-2col { display:grid; grid-template-columns:1.5fr 1fr; gap:16px; align-items:start; }
-      @media (max-width: 1080px) { .pos-grid-2col { grid-template-columns:1fr; } }
+      .pos-grid-2col { display:grid; grid-template-columns:minmax(0, 1.45fr) minmax(280px, 1fr); gap:14px; align-items:start; }
+      @media (max-width: 820px) { .pos-grid-2col { grid-template-columns:1fr; } }
       .pos-box { border:1px solid #e2e8f0; border-radius:8px; padding:14px; background:#ffffff; }
       .pos-checkout-panel { border:1px solid #cbd5e1; border-radius:8px; padding:15px; background:#f8fafc; }
       .pos-lock-banner {
@@ -496,6 +497,181 @@ window.AdminPos = Object.assign(window.AdminPos || {}, {
       .pos-alert-banner { padding:12px 14px; background:#fef2f2; border:1px solid #fecaca; border-radius:8px; color:#991b1b; font-size:13px; margin-bottom:14px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; }
     `;
     document.head.appendChild(style);
+  },
+
+  // ================= 0.5 零／負庫存 10 秒防呆診斷與強制結帳確認視窗 =================
+
+  openZeroStockConfirmModal: function(opts) {
+    const options = opts || {};
+    const shortageItems = Array.isArray(options.shortageItems) ? options.shortageItems : [];
+    const activeLoc = options.location || '門市';
+    const otherLoc = activeLoc === '門市' ? '倉庫' : '門市';
+    const onConfirm = typeof options.onConfirm === 'function' ? options.onConfirm : function() {};
+
+    const old = document.getElementById('pos-zero-stock-modal');
+    if (old) old.remove();
+    if (this._zeroCooldownTimer) {
+      clearInterval(this._zeroCooldownTimer);
+      this._zeroCooldownTimer = null;
+    }
+
+    const overlay = document.createElement('div');
+    overlay.id = 'pos-zero-stock-modal';
+    overlay.className = 'modal-overlay open';
+    overlay.style.zIndex = '1600';
+
+    const box = document.createElement('div');
+    box.className = 'modal-box pos-zero-modal-box';
+
+    const head = document.createElement('div');
+    head.className = 'pos-zero-modal-head';
+    const title = document.createElement('strong');
+    title.textContent = `⚠️ ${activeLoc}可用庫存不足 — 零／負庫存防呆診斷`;
+    const closeBtn = document.createElement('button');
+    closeBtn.type = 'button';
+    closeBtn.className = 'btn btn-icon-close';
+    closeBtn.textContent = '✕';
+    const cleanup = () => {
+      if (this._zeroCooldownTimer) {
+        clearInterval(this._zeroCooldownTimer);
+        this._zeroCooldownTimer = null;
+      }
+      overlay.remove();
+    };
+    closeBtn.addEventListener('click', cleanup);
+    head.appendChild(title);
+    head.appendChild(closeBtn);
+
+    const body = document.createElement('div');
+    body.style.cssText = 'padding:16px 18px; overflow-y:auto; display:flex; flex-direction:column; gap:12px;';
+
+    // 異常品項清單
+    const itemBox = document.createElement('div');
+    itemBox.style.cssText = 'border:1px solid #fecaca; border-radius:8px; padding:10px 12px; background:#fff5f5;';
+    const itemTitle = document.createElement('div');
+    itemTitle.style.cssText = 'font-size:13px; font-weight:700; color:#991b1b; margin-bottom:6px;';
+    itemTitle.textContent = `以下 ${shortageItems.length} 項商品超過「${activeLoc}」目前可用庫存：`;
+    itemBox.appendChild(itemTitle);
+
+    shortageItems.forEach(it => {
+      const row = document.createElement('div');
+      row.style.cssText = 'font-size:12.5px; color:#7f1d1d; padding:4px 0; border-top:1px dashed #fecaca;';
+      const avail = activeLoc === '門市' ? (it.stAvailable || 0) : (it.whAvailable || 0);
+      const otherAv = activeLoc === '門市' ? (it.whAvailable || 0) : (it.stAvailable || 0);
+      const deficit = Math.max(1, (it.qty || 0) - avail);
+      row.textContent = `• [${it.productId}] ${it.name || ''}｜${activeLoc}可用 ${avail} ／ 欲結 ${it.qty}（缺口 ${deficit}）` +
+        (otherAv > 0 ? ` ｜ 💡 ${otherLoc}尚有 ${otherAv} 件` : '');
+      itemBox.appendChild(row);
+    });
+    body.appendChild(itemBox);
+
+    // 原因診斷建議
+    const diagBox = document.createElement('div');
+    diagBox.className = 'pos-zero-diag-box';
+    const diagHead = document.createElement('div');
+    diagHead.style.cssText = 'font-weight:700; margin-bottom:4px;';
+    diagHead.textContent = '🔍 強制結帳前請快速確認以下可能原因：';
+    diagBox.appendChild(diagHead);
+    [
+      '1. 可能有「未轉銷之預扣訂單」佔用了可用庫存，請先確認左側「訂單 POS」待處理單據。',
+      `2. 實物已自「${otherLoc}」移至「${activeLoc}」，但調撥單尚未點選確認入倉。`,
+      '3. 帳面發生「幽靈庫存」或進貨尚未入帳；強制結帳後系統將自動寫入「庫存異常操作日誌（待核對）」，可於「庫存盤點 → 庫存異常確認調整」核對實物並一鍵校正。'
+    ].forEach(line => {
+      const pLine = document.createElement('div');
+      pLine.textContent = line;
+      diagBox.appendChild(pLine);
+    });
+    body.appendChild(diagBox);
+
+    // 必填異常原因 + 快速帶入按鈕
+    const reasonWrap = document.createElement('div');
+    const reasonLbl = document.createElement('label');
+    reasonLbl.className = 'field-label';
+    reasonLbl.textContent = '強制結帳異常原因 *（必填，將寫入庫存異常操作日誌與稽核紀錄）';
+    const quickRow = document.createElement('div');
+    quickRow.style.cssText = 'display:flex; gap:6px; flex-wrap:wrap; margin-bottom:6px;';
+    const reasonInp = document.createElement('input');
+    reasonInp.type = 'text';
+    reasonInp.className = 'input-ctrl full-width';
+    reasonInp.placeholder = '請簡述現場實物狀況（例如：現場有貨但調撥尚未入帳）';
+
+    ['現場實物存在（進貨或調撥未入帳）', '已確認無重複出給預扣訂單', '帳實不符待盤點核對調整'].forEach(txt => {
+      const qBtn = document.createElement('button');
+      qBtn.type = 'button';
+      qBtn.className = 'btn btn-outline btn-xs';
+      qBtn.textContent = txt;
+      qBtn.addEventListener('click', () => {
+        reasonInp.value = txt;
+        updateConfirmState();
+      });
+      quickRow.appendChild(qBtn);
+    });
+    reasonWrap.appendChild(reasonLbl);
+    reasonWrap.appendChild(quickRow);
+    reasonWrap.appendChild(reasonInp);
+    body.appendChild(reasonWrap);
+
+    // 底部倒數 10 秒防呆按鈕
+    const foot = document.createElement('div');
+    foot.className = 'modal-foot';
+    const badge = document.createElement('span');
+    badge.className = 'pos-zero-cooldown-badge';
+
+    const actions = document.createElement('div');
+    actions.style.cssText = 'display:flex; gap:8px; align-items:center;';
+    const cancelBtn = document.createElement('button');
+    cancelBtn.type = 'button';
+    cancelBtn.className = 'btn btn-outline';
+    cancelBtn.textContent = '返回檢查庫存';
+    cancelBtn.addEventListener('click', cleanup);
+
+    const confirmBtn = document.createElement('button');
+    confirmBtn.type = 'button';
+    confirmBtn.className = 'btn btn-danger';
+    confirmBtn.disabled = true;
+
+    let remainSec = 10;
+    const updateConfirmState = () => {
+      const hasReason = String(reasonInp.value || '').trim().length > 0;
+      if (remainSec > 0) {
+        badge.textContent = `⏳ 強制結帳冷靜確認：剩餘 ${remainSec} 秒`;
+        confirmBtn.textContent = `請先確認原因（${remainSec}s）`;
+        confirmBtn.disabled = true;
+      } else {
+        badge.textContent = hasReason ? '✅ 已達確認秒數，可送出強制結帳' : '✏️ 倒數完成，請填寫上方異常原因';
+        confirmBtn.textContent = '⚠️ 確認強制結帳（記異常待盤點核對）';
+        confirmBtn.disabled = !hasReason;
+      }
+    };
+
+    reasonInp.addEventListener('input', updateConfirmState);
+    confirmBtn.addEventListener('click', () => {
+      const reason = String(reasonInp.value || '').trim();
+      if (remainSec > 0 || !reason) return;
+      cleanup();
+      onConfirm(reason);
+    });
+
+    updateConfirmState();
+    this._zeroCooldownTimer = setInterval(() => {
+      remainSec = Math.max(0, remainSec - 1);
+      updateConfirmState();
+      if (remainSec <= 0 && this._zeroCooldownTimer) {
+        clearInterval(this._zeroCooldownTimer);
+        this._zeroCooldownTimer = null;
+      }
+    }, 1000);
+
+    actions.appendChild(cancelBtn);
+    actions.appendChild(confirmBtn);
+    foot.appendChild(badge);
+    foot.appendChild(actions);
+
+    box.appendChild(head);
+    box.appendChild(body);
+    box.appendChild(foot);
+    overlay.appendChild(box);
+    document.body.appendChild(overlay);
   },
 
   // ================= 1. 載入 POS 啟動資料與即時同步 =================
