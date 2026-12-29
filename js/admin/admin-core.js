@@ -1,17 +1,14 @@
+// 檔案路徑：GitHub / js/admin/admin-core.js
 /**
- * 檔案路徑：GitHub /js/admin/admin-core.js
- * 模組 1A：管理員專區核心中樞（全域狀態、系統折疊選單路由、API 通訊、1 小時閒置自動登出、資料同步與 KPI）
+ * 檔案路徑：GitHub / js/admin/admin-core.js
+ * 模組 1A：管理員專區核心中樞（全域狀態、系統折疊選單路由、API 通訊、1 小時閒置自動登出、全域操作軌跡雙檢核與資料同步）
  * 搭配子模組：GitHub / js/admin/admin-auth.js（雙層密碼登入、LINE 2FA 輪詢與登出清場）
  *
  * 內建第一階段基礎資安防護：
  * 1. 所有受保護 API 全面走 POST JSON Body，杜絕 Session Token 暴露於 URL Query String
  * 2. 依後端回傳之 permissions 動態隱藏未授權模組並攔截 activateTab，同時後端同步強制驗權
- * 3. 全檔零未消毒 innerHTML，強化 escapeHtml 與圖片 https:// 協定白名單
- *
- * 2026-12-29 升級：
- * - 新增 1 小時（3600 秒）無操作自動登出監控（支援平板／電腦休眠喚醒時間差即時偵測）
- * - 支援 attendance（出缺勤打卡）與隱藏權限 attendanceAdmin（老闆／會計出缺勤管理與報表匯出）
- * - 配合商品主檔移入進銷存系統，具 inventory 或 website 權限皆同步渲染商品主檔清單
+ * 3. 全檔零未消毒 innerHTML，所有提示橫幅與表格皆採純 DOM（createElement + textContent），強化 escapeHtml 與圖片 https:// 協定白名單
+ * 4. 全域操作軌跡紀錄（logSystemActivity）僅於登入後針對核心異動作業背景節流回報，不夾帶敏感欄位亦不阻斷主流程
  */
 window.CORE_PRODUCT_KEYS = ['id', 'name', 'price', '條碼', '庫存數量', '商品狀態', '更新時間'];
 
@@ -42,6 +39,53 @@ window.AdminCore = Object.assign(window.AdminCore || {}, {
   _idleEventsBound: false,
   _lastActivityAt: Date.now(),
   _idleLogoutTriggered: false,
+  _lastActivityLogAt: 0,
+  _lastMissedAlertShownAt: 0,
+
+  // 核心異動作業白名單：觸發成功後自動背景寫入出缺勤「系統操作軌跡」供雙檢核比對
+  _TRACKED_ACTIVITY_ACTIONS: {
+    createDirectSale: { moduleName: 'POS結帳', actionDesc: '建立門市直售結帳單' },
+    createWarehouseOrder: { moduleName: 'POS訂單', actionDesc: '建立倉庫預扣訂單' },
+    adjustWarehouseOrder: { moduleName: 'POS訂單', actionDesc: '調整倉庫訂單內容' },
+    convertOrderToSale: { moduleName: 'POS結帳', actionDesc: '訂單轉正式銷售結帳' },
+    cancelWarehouseOrder: { moduleName: 'POS訂單', actionDesc: '取消倉庫訂單' },
+    voidSaleRecord: { moduleName: 'POS結帳', actionDesc: '作廢銷售單並回補庫存' },
+    markOrderReadyForStorePickup: { moduleName: 'POS交接', actionDesc: '訂單移交門市自取' },
+    completeStorePickupOrder: { moduleName: 'POS交接', actionDesc: '完成門市自取結案' },
+    processReturnOrExchange: { moduleName: 'POS退換貨', actionDesc: '辦理退換貨作業' },
+    updateReturnInvoiceAllowance: { moduleName: 'POS退換貨', actionDesc: '登錄退貨折讓單號' },
+    openCashDrawer: { moduleName: '零用金', actionDesc: '開店期初現金盤點' },
+    closeCashDrawer: { moduleName: '零用金', actionDesc: '關店現金實盤核對' },
+    recordAtmDeposit: { moduleName: '零用金', actionDesc: '登錄 ATM 存入公司帳戶' },
+    issueEInvoice: { moduleName: '電子發票', actionDesc: '開立電子發票' },
+    voidEInvoice: { moduleName: '電子發票', actionDesc: '作廢電子發票' },
+    saveMemberRecord: { moduleName: '會員CRM', actionDesc: '新增或更新經銷會員資料' },
+    approveMemberApplication: { moduleName: '會員CRM', actionDesc: '核准經銷會員申請' },
+    rejectMemberApplication: { moduleName: '會員CRM', actionDesc: '婉拒經銷會員申請' },
+    checkoutMemberCart: { moduleName: '會員CRM', actionDesc: '代客結帳會員購物車' },
+    recordPurchaseInbound: { moduleName: '進銷存', actionDesc: '登錄單筆進貨入庫' },
+    batchImportInboundExcel: { moduleName: '進銷存', actionDesc: '批次匯入進貨 Excel' },
+    updateInboundDetail: { moduleName: '進銷存', actionDesc: '修改進貨明細' },
+    voidInboundDetail: { moduleName: '進銷存', actionDesc: '作廢進貨明細' },
+    submitStocktake: { moduleName: '盤點校準', actionDesc: '送出單次快速盤點' },
+    createStocktakeSession: { moduleName: '盤點校準', actionDesc: '建立跨日分區盤點批次' },
+    saveStocktakeZoneScans: { moduleName: '盤點校準', actionDesc: '儲存分區盤點掃碼' },
+    finalizeStocktakeSession: { moduleName: '盤點校準', actionDesc: '結算跨日盤點與幽靈庫存' },
+    resolveStockAnomaly: { moduleName: '庫存異常', actionDesc: '完成庫存異常核對調整' },
+    updateStockSettings: { moduleName: '進銷存', actionDesc: '更新安全庫存與批價參數' },
+    createTransferRequest: { moduleName: '跨倉調撥', actionDesc: '建立跨據點調撥單' },
+    confirmTransferReceipt: { moduleName: '跨倉調撥', actionDesc: '確認調撥收貨入庫' },
+    cancelTransferRequest: { moduleName: '跨倉調撥', actionDesc: '取消調撥單' },
+    updateProductLocations: { moduleName: '儲位管理', actionDesc: '更新商品四層儲位' },
+    batchUpdateLocations: { moduleName: '儲位管理', actionDesc: '批量更新商品儲位' },
+    updateProductRecord: { moduleName: '商品主檔', actionDesc: '更新商品主檔資料' },
+    createProductRecord: { moduleName: '商品主檔', actionDesc: '建立新商品主檔' },
+    addLabelQueueItems: { moduleName: '條碼標籤', actionDesc: '加入待印條碼佇列' },
+    saveArticle: { moduleName: '形象網站', actionDesc: '儲存品牌文章' },
+    saveFaq: { moduleName: '形象網站', actionDesc: '儲存常見 Q&A' },
+    bindWebsiteShowcase: { moduleName: '形象網站', actionDesc: '綁定官網展示商品' },
+    archiveReportToDrive: { moduleName: '報表中心', actionDesc: '一鍵歸檔報表至雲端硬碟' }
+  },
 
   init: async function() {
     if (window.__meyaAdminCoreInit) return;
@@ -137,6 +181,123 @@ window.AdminCore = Object.assign(window.AdminCore || {}, {
     }
   },
 
+  // ================= 全域輕量操作軌跡與忘記上班打卡提醒 =================
+
+  _dispatchSystemActivityLog: function(action) {
+    const meta = this._TRACKED_ACTIVITY_ACTIONS[action];
+    if (!meta) return;
+    const token = this.getSessionToken ? this.getSessionToken() : '';
+    if (!token || typeof CONFIG === 'undefined' || !CONFIG.GAS_API_URL) return;
+
+    const now = Date.now();
+    if (now - this._lastActivityLogAt < 15000) return;
+    this._lastActivityLogAt = now;
+
+    fetch(CONFIG.GAS_API_URL, {
+      method: 'POST',
+      body: JSON.stringify({
+        action: 'logSystemActivity',
+        token: token,
+        moduleName: meta.moduleName,
+        actionDesc: meta.actionDesc
+      })
+    })
+      .then(res => (res && res.ok ? res.json() : null))
+      .then(json => {
+        if (json && json.status === 'success' && json.data && json.data.missedClockInAlert === true) {
+          this.showMissedClockInToast(json.data.serverTime || '');
+        }
+      })
+      .catch(() => {});
+  },
+
+  showMissedClockInToast: function(serverTimeStr) {
+    const now = Date.now();
+    if (now - this._lastMissedAlertShownAt < 900000 && document.getElementById('meya-missed-clockin-toast')) {
+      return;
+    }
+    this._lastMissedAlertShownAt = now;
+
+    this.dismissMissedClockInToast();
+
+    const box = document.createElement('div');
+    box.id = 'meya-missed-clockin-toast';
+    box.setAttribute('role', 'alert');
+    box.style.position = 'fixed';
+    box.style.right = '18px';
+    box.style.bottom = '18px';
+    box.style.zIndex = '9999';
+    box.style.maxWidth = '360px';
+    box.style.background = '#fffbeb';
+    box.style.border = '2px solid #f59e0b';
+    box.style.borderRadius = '12px';
+    box.style.boxShadow = '0 10px 25px rgba(15, 23, 42, 0.18)';
+    box.style.padding = '14px 16px';
+    box.style.color = '#78350f';
+    box.style.fontFamily = 'inherit';
+
+    const title = document.createElement('div');
+    title.style.fontWeight = '700';
+    title.style.fontSize = '15px';
+    title.style.marginBottom = '6px';
+    title.textContent = '⚠️ 偵測到您今日尚未打「上班卡」';
+    box.appendChild(title);
+
+    const desc = document.createElement('div');
+    desc.style.fontSize = '13px';
+    desc.style.lineHeight = '1.5';
+    desc.style.marginBottom = '10px';
+    desc.textContent = serverTimeStr
+      ? `系統已於 ${serverTimeStr} 自動記錄您的操作軌跡，建議立即前往出缺勤系統補打上班卡。`
+      : '系統已自動記錄您的操作軌跡，建議立即前往出缺勤系統補打上班卡。';
+    box.appendChild(desc);
+
+    const actions = document.createElement('div');
+    actions.style.display = 'flex';
+    actions.style.gap = '8px';
+    actions.style.justifyContent = 'flex-end';
+
+    const btnLater = document.createElement('button');
+    btnLater.type = 'button';
+    btnLater.textContent = '稍後提醒';
+    btnLater.style.padding = '6px 12px';
+    btnLater.style.borderRadius = '8px';
+    btnLater.style.border = '1px solid #d97706';
+    btnLater.style.background = '#ffffff';
+    btnLater.style.color = '#92400e';
+    btnLater.style.cursor = 'pointer';
+    btnLater.style.fontSize = '13px';
+    btnLater.addEventListener('click', () => this.dismissMissedClockInToast());
+
+    const btnGo = document.createElement('button');
+    btnGo.type = 'button';
+    btnGo.textContent = '⏱️ 前往出缺勤打卡';
+    btnGo.style.padding = '6px 14px';
+    btnGo.style.borderRadius = '8px';
+    btnGo.style.border = 'none';
+    btnGo.style.background = '#d97706';
+    btnGo.style.color = '#ffffff';
+    btnGo.style.fontWeight = '700';
+    btnGo.style.cursor = 'pointer';
+    btnGo.style.fontSize = '13px';
+    btnGo.addEventListener('click', () => {
+      this.dismissMissedClockInToast();
+      this.activateTab('tab-attendance');
+    });
+
+    actions.appendChild(btnLater);
+    actions.appendChild(btnGo);
+    box.appendChild(actions);
+    document.body.appendChild(box);
+  },
+
+  dismissMissedClockInToast: function() {
+    const existing = document.getElementById('meya-missed-clockin-toast');
+    if (existing && existing.parentNode) {
+      existing.parentNode.removeChild(existing);
+    }
+  },
+
   // ================= 分頁與權限路由 =================
 
   onTabActivated: function(tabId, callback) {
@@ -192,6 +353,9 @@ window.AdminCore = Object.assign(window.AdminCore || {}, {
       { website: false, pos: false, crm: false, inventory: false, attendance: true, attendanceAdmin: false, reports: false },
       permissions || {}
     );
+    if (AdminState.admin && AdminState.admin.attendanceAdmin === true) {
+      perms.attendanceAdmin = true;
+    }
     AdminState.permissions = perms;
 
     if (this.getSessionToken && this.getSessionToken()) {
@@ -266,6 +430,7 @@ window.AdminCore = Object.assign(window.AdminCore || {}, {
     const logoutBtn = document.getElementById('btn-logout');
     if (logoutBtn) {
       logoutBtn.addEventListener('click', () => {
+        this.dismissMissedClockInToast();
         this.stopIdleLogoutWatcher();
         this.lockAndLogout();
       });
@@ -292,12 +457,19 @@ window.AdminCore = Object.assign(window.AdminCore || {}, {
       })
     });
     if (!res.ok) throw new Error('HTTP 狀態異常：' + res.status);
-    return res.json();
+    const json = await res.json();
+
+    if (json && json.status === 'success' && this._TRACKED_ACTIVITY_ACTIONS[action]) {
+      this._dispatchSystemActivityLog(action);
+    }
+
+    return json;
   },
 
   handleAuthFailure: function(message) {
     const msg = String(message || '');
     if (msg.includes('Unauthorized')) {
+      this.dismissMissedClockInToast();
       this.stopIdleLogoutWatcher();
       alert('登入憑證無效或閒置超過 1 小時已逾時，請重新登入。');
       this.lockAndLogout();
@@ -437,6 +609,19 @@ window.AdminCore = Object.assign(window.AdminCore || {}, {
   },
 
   applyDashboardData: function(data) {
+    if (data && data.admin) {
+      AdminState.admin = Object.assign({}, AdminState.admin || {}, data.admin);
+      if (data.admin.permissions) {
+        const mergedPerms = Object.assign({}, AdminState.permissions || {}, data.admin.permissions);
+        mergedPerms.attendanceAdmin = Boolean(data.admin.attendanceAdmin === true || mergedPerms.attendanceAdmin === true);
+        if (mergedPerms.attendance === undefined) mergedPerms.attendance = true;
+        AdminState.permissions = mergedPerms;
+        document.querySelectorAll('[data-require-perm="attendanceAdmin"]').forEach(el => {
+          el.style.display = mergedPerms.attendanceAdmin === true ? '' : 'none';
+        });
+      }
+    }
+
     AdminState.categories = Array.isArray(data.categories) ? data.categories : [];
     AdminState.categoryRules = Array.isArray(data.categoryRules) ? data.categoryRules : [];
     AdminState.seoTags = Array.isArray(data.seoTags) ? data.seoTags : [];
