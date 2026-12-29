@@ -1,4 +1,6 @@
-/* 條碼標籤對標設定與預覽樣式 */
+/* 檔案路徑：GitHub / css/labels.css */
+/* 二維碼條碼標籤對標設定、置中版型預覽與列印專用樣式（2026-12-29 升級：全文字強制置中 ＋ 校準區鎖定防誤觸） */
+
 .label-layout-grid {
   display: grid;
   grid-template-columns: 1.15fr 1fr;
@@ -18,6 +20,22 @@
   margin-bottom: 16px;
 }
 
+/* 校準區鎖定防呆狀態 */
+#label-calibration-panel.label-cal-locked {
+  opacity: 0.62;
+  background: #f8fafc;
+  border-radius: 8px;
+  padding: 8px;
+  border: 1px dashed #cbd5e1;
+  transition: opacity 0.2s ease;
+}
+
+#label-calibration-panel.label-cal-locked input,
+#label-calibration-panel.label-cal-locked select {
+  cursor: not-allowed;
+  background-color: #f1f5f9;
+}
+
 .label-preview-stage {
   background: #e2e8f0;
   border-radius: 8px;
@@ -30,7 +48,118 @@
   gap: 12px;
 }
 
-/* 單張條碼貼紙模擬框 */
+/* 新版向量 QR 標籤卡片（預覽與實際列印共用，全面置中對齊） */
+.qr-tag-card {
+  box-sizing: border-box;
+  background: #ffffff;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-start;
+  overflow: hidden;
+  page-break-inside: avoid;
+  break-inside: avoid;
+  text-align: center;
+}
+
+.qr-tag-card.preview-mode {
+  border: 1px solid #94a3b8;
+  border-radius: 4px;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.14);
+}
+
+.qr-tag-blank {
+  width: 100%;
+  flex-shrink: 0;
+  box-sizing: border-box;
+}
+
+.qr-tag-blank.preview-only {
+  background: repeating-linear-gradient(
+    -45deg,
+    #f8fafc,
+    #f8fafc 4px,
+    #f1f5f9 4px,
+    #f1f5f9 8px
+  );
+}
+
+.qr-cut-divider {
+  width: 100%;
+  flex-shrink: 0;
+  box-sizing: border-box;
+}
+
+.qr-cut-divider.preview-only {
+  border-top: 1px dashed #ef4444;
+  border-bottom: 1px dashed #ef4444;
+  background: rgba(254, 226, 226, 0.45);
+}
+
+.qr-tag-half {
+  width: 100%;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 1.5mm 1.5mm;
+  gap: 0.8mm;
+  overflow: hidden;
+}
+
+.qr-svg-wrap {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: 0 auto;
+  flex-shrink: 0;
+}
+
+.qr-svg-wrap svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  margin: 0 auto;
+}
+
+.qr-tag-id {
+  width: 100%;
+  text-align: center;
+  font-weight: 700;
+  font-size: 8.5pt;
+  line-height: 1.15;
+  color: #111111;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.qr-tag-name {
+  width: 100%;
+  text-align: center;
+  font-weight: 500;
+  font-size: 7.5pt;
+  line-height: 1.2;
+  color: #111111;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.qr-tag-price {
+  width: 100%;
+  text-align: center;
+  font-weight: 700;
+  font-size: 8pt;
+  line-height: 1.15;
+  color: #111111;
+  white-space: nowrap;
+}
+
+/* 向下相容舊版標籤模擬樣式（同步強制置中） */
 .label-tag-demo {
   background: #ffffff;
   border: 1px solid #94a3b8;
@@ -39,14 +168,17 @@
   display: flex;
   flex-direction: column;
   justify-content: space-between;
+  align-items: center;
   overflow: hidden;
   position: relative;
-  transform: scale(1.6);
+  transform: scale(1.4);
   transform-origin: center;
-  margin: 28px 0;
+  margin: 24px 0;
+  text-align: center;
 }
 
 .label-half {
+  width: 100%;
   flex: 1;
   display: flex;
   flex-direction: column;
@@ -55,6 +187,7 @@
   padding: 2px 4px;
   overflow: hidden;
   text-align: center;
+  box-sizing: border-box;
 }
 
 .label-cut-line {
@@ -76,6 +209,8 @@
 }
 
 .label-text-line {
+  width: 100%;
+  text-align: center;
   font-weight: 600;
   color: #111111;
   line-height: 1.2;
@@ -89,6 +224,7 @@
   max-width: 96%;
   height: auto;
   display: block;
+  margin: 0 auto;
 }
 
 /* 搜尋入庫與備選下拉區 */
@@ -176,7 +312,8 @@ tr.lbl-row-in-db {
   .login-screen,
   .admin-app,
   .modal-overlay,
-  .hd-lightbox {
+  .hd-lightbox,
+  .no-print {
     display: none !important;
   }
 
@@ -187,14 +324,33 @@ tr.lbl-row-in-db {
     background: #ffffff !important;
   }
 
+  .qr-tag-card,
   .print-tag-cell {
     box-sizing: border-box;
     overflow: hidden;
     display: flex;
     flex-direction: column;
-    justify-content: space-between;
+    align-items: center;
+    justify-content: flex-start;
+    text-align: center;
     page-break-inside: avoid;
     break-inside: avoid;
+  }
+
+  .qr-tag-half {
+    width: 100%;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+  }
+
+  .qr-tag-id,
+  .qr-tag-name,
+  .qr-tag-price {
+    width: 100%;
+    text-align: center !important;
   }
 
   .print-cut-gap {
