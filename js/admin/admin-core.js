@@ -1,19 +1,24 @@
 /**
- * 檔案路徑：/js/admin/admin-core.js
- * 模組 1A：管理員專區核心中樞（全域狀態、五大折疊選單路由、API 通訊、資料同步與 KPI）
- * 搭配子模組：/js/admin/admin-auth.js（雙層密碼登入、LINE 2FA 輪詢與登出清場）
+ * 檔案路徑：GitHub /js/admin/admin-core.js
+ * 模組 1A：管理員專區核心中樞（全域狀態、系統折疊選單路由、API 通訊、1 小時閒置自動登出、資料同步與 KPI）
+ * 搭配子模組：GitHub / js/admin/admin-auth.js（雙層密碼登入、LINE 2FA 輪詢與登出清場）
  *
- * 內建第一階段基礎資安防護 ＋ 子模組渲染錯誤隔離：
+ * 內建第一階段基礎資安防護：
  * 1. 所有受保護 API 全面走 POST JSON Body，杜絕 Session Token 暴露於 URL Query String
  * 2. 依後端回傳之 permissions 動態隱藏未授權模組並攔截 activateTab，同時後端同步強制驗權
- * 3. applyDashboardData 各子模組獨立 try/catch 隔離，單一子模組異常絕不波及商品主檔列表同步
+ * 3. 全檔零未消毒 innerHTML，強化 escapeHtml 與圖片 https:// 協定白名單
+ *
+ * 2026-12-29 升級：
+ * - 新增 1 小時（3600 秒）無操作自動登出監控（支援平板／電腦休眠喚醒時間差即時偵測）
+ * - 支援 attendance（出缺勤打卡）與隱藏權限 attendanceAdmin（老闆／會計出缺勤管理與報表匯出）
+ * - 配合商品主檔移入進銷存系統，具 inventory 或 website 權限皆同步渲染商品主檔清單
  */
 window.CORE_PRODUCT_KEYS = ['id', 'name', 'price', '條碼', '庫存數量', '商品狀態', '更新時間'];
 
 window.AdminState = {
-  authPolicy: { mode: 'STRICT_SESSION', requirePin: true, requireLine2fa: false, staffLiffId: '' },
+  authPolicy: { mode: 'STRICT_SESSION', requirePin: true, requireLine2fa: false, staffLiffId: '', idleTimeoutSec: 3600 },
   admin: null,
-  permissions: { website: false, pos: false, crm: false, inventory: false, reports: false },
+  permissions: { website: false, pos: false, crm: false, inventory: false, attendance: false, attendanceAdmin: false, reports: false },
   activeTabId: 'tab-pos-retail',
   categories: [],
   categoryRules: [],
@@ -33,25 +38,26 @@ window.AdminCore = Object.assign(window.AdminCore || {}, {
   _tabListeners: {},
   _twoFaPollTimer: null,
   _activeChallengeId: '',
+  _idleCheckInterval: null,
+  _idleEventsBound: false,
+  _lastActivityAt: Date.now(),
+  _idleLogoutTriggered: false,
 
   init: async function() {
     if (window.__meyaAdminCoreInit) return;
     window.__meyaAdminCoreInit = true;
 
     this.bindCoreEvents();
+    this._bindIdleActivityListeners();
 
-    const safeInit = (label, mod) => {
-      if (!mod || typeof mod.init !== 'function') return;
-      try { mod.init(); } catch (err) { console.error(`[AdminCore] ${label} 初始化異常:`, err); }
-    };
-
-    safeInit('AdminProducts', window.AdminProducts);
-    safeInit('AdminMediaUpload', window.AdminMediaUpload);
-    safeInit('AdminExcel', window.AdminExcel);
-    safeInit('AdminContent', window.AdminContent);
-    safeInit('AdminLabels', window.AdminLabels);
-    safeInit('AdminSite', window.AdminSite);
-    safeInit('AdminStaffAuth', window.AdminStaffAuth);
+    if (window.AdminProducts) window.AdminProducts.init();
+    if (window.AdminMediaUpload) window.AdminMediaUpload.init();
+    if (window.AdminExcel) window.AdminExcel.init();
+    if (window.AdminContent) window.AdminContent.init();
+    if (window.AdminLabels) window.AdminLabels.init();
+    if (window.AdminSite) window.AdminSite.init();
+    if (window.AdminStaffAuth) window.AdminStaffAuth.init();
+    if (window.AdminAttendance) window.AdminAttendance.init();
 
     if (typeof this.initAuth === 'function') {
       await this.initAuth();
@@ -62,6 +68,76 @@ window.AdminCore = Object.assign(window.AdminCore || {}, {
     if (!moduleKey) return true;
     return Boolean(AdminState.permissions && AdminState.permissions[moduleKey] === true);
   },
+
+  // ================= 1 小時無操作自動登出資安監控 =================
+
+  _getIdleTimeoutMs: function() {
+    const sec = Number((AdminState.authPolicy && AdminState.authPolicy.idleTimeoutSec) || 3600);
+    return Math.max(300, isFinite(sec) ? sec : 3600) * 1000;
+  },
+
+  _bindIdleActivityListeners: function() {
+    if (this._idleEventsBound) return;
+    this._idleEventsBound = true;
+
+    let lastMoveMark = 0;
+    const touchActivity = () => {
+      if (!this.getSessionToken || !this.getSessionToken()) return;
+      this._lastActivityAt = Date.now();
+    };
+
+    ['pointerdown', 'keydown', 'touchstart', 'click', 'scroll'].forEach(evt => {
+      window.addEventListener(evt, touchActivity, { passive: true });
+    });
+
+    window.addEventListener('mousemove', () => {
+      const now = Date.now();
+      if (now - lastMoveMark >= 15000) {
+        lastMoveMark = now;
+        touchActivity();
+      }
+    }, { passive: true });
+
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') {
+        this._checkIdleExpiration();
+      }
+    });
+  },
+
+  startIdleLogoutWatcher: function() {
+    this._lastActivityAt = Date.now();
+    this._idleLogoutTriggered = false;
+    if (this._idleCheckInterval) clearInterval(this._idleCheckInterval);
+    this._idleCheckInterval = setInterval(() => this._checkIdleExpiration(), 15000);
+  },
+
+  stopIdleLogoutWatcher: function() {
+    if (this._idleCheckInterval) {
+      clearInterval(this._idleCheckInterval);
+      this._idleCheckInterval = null;
+    }
+    this._idleLogoutTriggered = false;
+  },
+
+  _checkIdleExpiration: function() {
+    if (this._idleLogoutTriggered) return;
+    if (!this.getSessionToken || !this.getSessionToken()) {
+      this.stopIdleLogoutWatcher();
+      return;
+    }
+    const elapsed = Date.now() - this._lastActivityAt;
+    if (elapsed >= this._getIdleTimeoutMs()) {
+      this._idleLogoutTriggered = true;
+      this.stopIdleLogoutWatcher();
+      alert('🔒 資安防護提醒：您已超過 1 小時無操作，系統已自動安全登出，請重新登入。');
+      if (typeof this.lockAndLogout === 'function') {
+        this.lockAndLogout();
+      }
+    }
+  },
+
+  // ================= 分頁與權限路由 =================
 
   onTabActivated: function(tabId, callback) {
     if (!tabId || typeof callback !== 'function') return;
@@ -112,7 +188,16 @@ window.AdminCore = Object.assign(window.AdminCore || {}, {
   },
 
   applyRoleVisibility: function(permissions) {
-    const perms = permissions || {};
+    const perms = Object.assign(
+      { website: false, pos: false, crm: false, inventory: false, attendance: true, attendanceAdmin: false, reports: false },
+      permissions || {}
+    );
+    AdminState.permissions = perms;
+
+    if (this.getSessionToken && this.getSessionToken()) {
+      this.startIdleLogoutWatcher();
+    }
+
     let firstPermittedTab = '';
 
     document.querySelectorAll('.nav-accordion-group[data-nav-group]').forEach(groupEl => {
@@ -125,6 +210,11 @@ window.AdminCore = Object.assign(window.AdminCore || {}, {
         const firstItem = groupEl.querySelector('.nav-item[data-tab]');
         if (firstItem) firstPermittedTab = firstItem.getAttribute('data-tab') || '';
       }
+    });
+
+    // 報表專區中「出缺勤打卡報表」區塊嚴格依隱藏權限 attendanceAdmin 控制顯示
+    document.querySelectorAll('[data-require-perm="attendanceAdmin"]').forEach(el => {
+      el.style.display = perms.attendanceAdmin === true ? '' : 'none';
     });
 
     const curItem = document.querySelector(`.nav-item[data-tab="${AdminState.activeTabId}"]`);
@@ -174,7 +264,12 @@ window.AdminCore = Object.assign(window.AdminCore || {}, {
     if (reloadBtn) reloadBtn.addEventListener('click', () => this.loadDashboard());
 
     const logoutBtn = document.getElementById('btn-logout');
-    if (logoutBtn) logoutBtn.addEventListener('click', () => this.lockAndLogout());
+    if (logoutBtn) {
+      logoutBtn.addEventListener('click', () => {
+        this.stopIdleLogoutWatcher();
+        this.lockAndLogout();
+      });
+    }
   },
 
   apiGet: async function(action, extraParams = {}) {
@@ -184,6 +279,9 @@ window.AdminCore = Object.assign(window.AdminCore || {}, {
   apiPost: async function(action, payload = {}) {
     if (typeof CONFIG === 'undefined' || !CONFIG.GAS_API_URL) {
       throw new Error('找不到 js/config.js 或 GAS_API_URL 尚未設定');
+    }
+    if (this.getSessionToken && this.getSessionToken()) {
+      this._lastActivityAt = Date.now();
     }
     const res = await fetch(CONFIG.GAS_API_URL, {
       method: 'POST',
@@ -200,7 +298,8 @@ window.AdminCore = Object.assign(window.AdminCore || {}, {
   handleAuthFailure: function(message) {
     const msg = String(message || '');
     if (msg.includes('Unauthorized')) {
-      alert('登入憑證無效或已逾時，請重新登入。');
+      this.stopIdleLogoutWatcher();
+      alert('登入憑證無效或閒置超過 1 小時已逾時，請重新登入。');
       this.lockAndLogout();
       return true;
     }
@@ -212,13 +311,6 @@ window.AdminCore = Object.assign(window.AdminCore || {}, {
   },
 
   loadDashboard: async function() {
-    const reloadBtn = document.getElementById('btn-reload');
-    const origReloadText = reloadBtn ? reloadBtn.textContent : '';
-    if (reloadBtn) {
-      reloadBtn.disabled = true;
-      reloadBtn.textContent = '⏳ 同步中...';
-    }
-
     const tbody = document.getElementById('product-tbody');
     if (tbody) {
       tbody.textContent = '';
@@ -240,11 +332,6 @@ window.AdminCore = Object.assign(window.AdminCore || {}, {
       this.applyDashboardData(data);
     } catch (err) {
       this.renderProductTableError('載入失敗：' + err.message);
-    } finally {
-      if (reloadBtn) {
-        reloadBtn.disabled = false;
-        reloadBtn.textContent = origReloadText || '🔄 重新同步資料';
-      }
     }
   },
 
@@ -362,46 +449,28 @@ window.AdminCore = Object.assign(window.AdminCore || {}, {
     AdminState.errors = data.errors || [];
     AdminState.products = Array.isArray(data.products) ? data.products : [];
 
-    const safeRun = (label, fn) => {
-      try { fn(); } catch (subErr) { console.error(`[AdminCore] ${label} 更新異常:`, subErr); }
-    };
+    this._applySidebarBadges(data.sidebarBadges);
+    this.recomputeProductFolderMatches();
+    this.updateKpis();
 
-    safeRun('SidebarBadges', () => this._applySidebarBadges(data.sidebarBadges));
-    safeRun('FolderMatches', () => this.recomputeProductFolderMatches());
-    safeRun('KPIs', () => this.updateKpis());
+    // 商品主檔已移入進銷存系統，因此具 inventory 或 website 權限皆需同步渲染商品列表
+    if (this.hasPermission('inventory') || this.hasPermission('website')) {
+      if (window.AdminProducts && typeof window.AdminProducts.renderTable === 'function') {
+        window.AdminProducts.renderTable(true);
+      }
+    }
 
     if (this.hasPermission('website')) {
-      safeRun('AdminProducts', () => {
-        if (window.AdminProducts && typeof window.AdminProducts.renderTable === 'function') {
-          window.AdminProducts.renderTable(true);
-        }
-      });
-      safeRun('AdminContent', () => {
-        if (window.AdminContent && typeof window.AdminContent.renderAll === 'function') {
-          window.AdminContent.renderAll();
-        }
-      });
-      safeRun('AdminSite', () => {
-        if (window.AdminSite && typeof window.AdminSite.renderAll === 'function') {
-          window.AdminSite.renderAll(data.config || {});
-        }
-      });
+      if (window.AdminContent) window.AdminContent.renderAll();
+      if (window.AdminSite) window.AdminSite.renderAll(data.config || {});
       if (AdminState.rawFoldersNeedSync && !AdminState.rawFoldersScanning) {
         this.triggerBackgroundRawFolderScan(false);
       }
     }
 
     if (this.hasPermission('inventory')) {
-      safeRun('AdminExcel', () => {
-        if (window.AdminExcel && typeof window.AdminExcel.renderExportOptions === 'function') {
-          window.AdminExcel.renderExportOptions(data.exportSheets || []);
-        }
-      });
-      safeRun('AdminLabels', () => {
-        if (window.AdminLabels && typeof window.AdminLabels.syncData === 'function') {
-          window.AdminLabels.syncData(data.config || {}, data.labelQueue || [], data.labelDbSource || '');
-        }
-      });
+      if (window.AdminExcel) window.AdminExcel.renderExportOptions(data.exportSheets || []);
+      if (window.AdminLabels) window.AdminLabels.syncData(data.config || {}, data.labelQueue || [], data.labelDbSource || '');
     }
   },
 
