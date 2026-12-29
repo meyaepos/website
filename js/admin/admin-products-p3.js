@@ -1,9 +1,224 @@
 // =========================================================================
+// 檔案路徑：GitHub /js/admin/admin-products-p3.js
 // AdminProducts — 模組拆分檔 Part 3/4 (admin-products-p3.js)
 // 載入順序無關：自動合併至 window.AdminProducts
+// 2026-12-29 升級：新增進銷存「商品主檔管理」獨立列表渲染與「＋ 新增商品」流程串接
 // =========================================================================
 window.AdminProducts = Object.assign(window.AdminProducts || {}, {
+  invProdPage: 1,
+  _invProdEventsBound: false,
+
+  _bindInventoryProductEvents: function() {
+    if (this._invProdEventsBound) return;
+    this._invProdEventsBound = true;
+
+    const btnCreate = document.getElementById('btn-inv-create-product');
+    if (btnCreate) {
+      btnCreate.addEventListener('click', () => this.openEditModal(null));
+    }
+    const btnReload = document.getElementById('btn-inv-prod-reload');
+    if (btnReload) {
+      btnReload.addEventListener('click', () => AdminCore.loadDashboard());
+    }
+    const searchInp = document.getElementById('inv-prod-search');
+    if (searchInp) {
+      searchInp.addEventListener('input', () => this.renderInventoryProductTable(true));
+    }
+    const statusSel = document.getElementById('inv-prod-status-filter');
+    if (statusSel) {
+      statusSel.addEventListener('change', () => this.renderInventoryProductTable(true));
+    }
+  },
+
+  renderInventoryProductTable: function(resetPage = false) {
+    const tbody = document.getElementById('inv-product-tbody');
+    if (!tbody) return;
+
+    if (resetPage) this.invProdPage = 1;
+
+    const kw = (document.getElementById('inv-prod-search')?.value || '').trim().toLowerCase();
+    const filter = document.getElementById('inv-prod-status-filter')?.value || 'ALL';
+    const countPill = document.getElementById('inv-prod-count-pill');
+
+    const filtered = (AdminState.products || []).filter(p => {
+      const stockNum = Number(p['庫存數量'] !== undefined && p['庫存數量'] !== '' ? p['庫存數量'] : 0);
+      const webStatus = String(p['狀態'] || '未上架').trim();
+
+      if (filter === 'HAS_STOCK' && !(stockNum > 0)) return false;
+      if (filter === 'ZERO_STOCK' && !(stockNum <= 0)) return false;
+      if (filter === 'WEB_ON' && webStatus !== '上架') return false;
+      if (filter === 'WEB_OFF' && webStatus === '上架') return false;
+
+      if (kw) {
+        const hit = Object.keys(p)
+          .filter(k => !k.startsWith('_'))
+          .some(k => String(p[k] !== null && p[k] !== undefined ? p[k] : '').toLowerCase().includes(kw));
+        if (!hit) return false;
+      }
+      return true;
+    });
+
+    filtered.sort((a, b) => String(a.id || '').localeCompare(String(b.id || '')));
+
+    const totalItems = filtered.length;
+    if (countPill) countPill.textContent = `共 ${totalItems} 件`;
+
+    const totalPages = Math.max(1, Math.ceil(totalItems / this.PAGE_SIZE));
+    if (this.invProdPage > totalPages) this.invProdPage = totalPages;
+
+    const startIdx = (this.invProdPage - 1) * this.PAGE_SIZE;
+    const pageItems = filtered.slice(startIdx, startIdx + this.PAGE_SIZE);
+
+    tbody.textContent = '';
+    if (pageItems.length === 0) {
+      const tr = document.createElement('tr');
+      const td = document.createElement('td');
+      td.colSpan = 7;
+      td.className = 'empty-cell';
+      td.textContent = '沒有符合條件的商品主檔資料';
+      tr.appendChild(td);
+      tbody.appendChild(tr);
+      this.renderInvProdPagination(0, 1, 1);
+      return;
+    }
+
+    const canWeb = AdminCore.hasPermission('website');
+
+    pageItems.forEach(p => {
+      const tr = document.createElement('tr');
+      const webStatus = String(p['狀態'] || '未上架').trim();
+      const stockRaw = p['庫存數量'];
+      const stockNum = Number(stockRaw !== undefined && stockRaw !== '' ? stockRaw : 0);
+      const priceNum = Number(p.price || 0);
+      const vendor = String(p['最新廠商'] || p['廠商'] || p['供應商'] || '').trim();
+      const catList = this.getProductCategoriesList(p);
+      const catDisplay = catList.length > 0 ? this.formatCategoriesDisplay(catList) : String(p['分類'] || p['類別'] || '').trim();
+
+      // 1. 商品編號
+      const tdId = document.createElement('td');
+      const idStrong = document.createElement('strong');
+      idStrong.textContent = p.id || '';
+      tdId.appendChild(idStrong);
+      if (vendor) {
+        const vSub = document.createElement('div');
+        vSub.style.cssText = 'font-size:11px; color:#64748b; margin-top:2px;';
+        vSub.textContent = `廠商：${vendor}`;
+        tdId.appendChild(vSub);
+      }
+
+      // 2. 商品名稱 / 分類
+      const tdName = document.createElement('td');
+      const nameDiv = document.createElement('div');
+      nameDiv.textContent = p.name || '';
+      tdName.appendChild(nameDiv);
+      if (catDisplay) {
+        const catDiv = document.createElement('div');
+        catDiv.style.cssText = 'font-size:11px; color:#2563eb; margin-top:2px;';
+        catDiv.textContent = `🏷️ ${catDisplay}`;
+        tdName.appendChild(catDiv);
+      }
+
+      // 3. 定價
+      const tdPrice = document.createElement('td');
+      tdPrice.textContent = priceNum > 0 ? `NT$ ${priceNum.toLocaleString()}` : '-';
+
+      // 4. 條碼
+      const tdBarcode = document.createElement('td');
+      tdBarcode.style.fontFamily = 'monospace';
+      tdBarcode.textContent = String(p['條碼'] || '-');
+
+      // 5. 現有庫存
+      const tdStock = document.createElement('td');
+      const stockPill = document.createElement('span');
+      stockPill.className = stockNum > 0 ? 'pill pill-ok' : 'pill pill-wait';
+      stockPill.textContent = `${isFinite(stockNum) ? stockNum : 0} 件`;
+      tdStock.appendChild(stockPill);
+
+      // 6. 官網狀態
+      const tdStatus = document.createElement('td');
+      const stPill = document.createElement('span');
+      stPill.className = webStatus === '上架' ? 'pill pill-ok' : (webStatus === '下架' ? 'pill pill-wait' : 'pill pill-off');
+      stPill.textContent = webStatus;
+      tdStatus.appendChild(stPill);
+
+      // 7. 操作
+      const tdAct = document.createElement('td');
+      tdAct.style.whiteSpace = 'nowrap';
+      const editBtn = document.createElement('button');
+      editBtn.type = 'button';
+      editBtn.className = 'btn btn-info btn-xs';
+      editBtn.textContent = '編修主檔';
+      editBtn.addEventListener('click', () => this.openEditModal(p));
+      tdAct.appendChild(editBtn);
+
+      if (canWeb) {
+        const webBtn = document.createElement('button');
+        webBtn.type = 'button';
+        webBtn.className = 'btn btn-outline btn-xs';
+        webBtn.style.marginLeft = '4px';
+        webBtn.textContent = '官網圖庫';
+        webBtn.addEventListener('click', () => this.openMatchModal(p));
+        tdAct.appendChild(webBtn);
+      }
+
+      tr.appendChild(tdId);
+      tr.appendChild(tdName);
+      tr.appendChild(tdPrice);
+      tr.appendChild(tdBarcode);
+      tr.appendChild(tdStock);
+      tr.appendChild(tdStatus);
+      tr.appendChild(tdAct);
+      tbody.appendChild(tr);
+    });
+
+    this.renderInvProdPagination(totalItems, this.invProdPage, totalPages);
+  },
+
+  renderInvProdPagination: function(totalItems, currentPage, totalPages) {
+    const bar = document.getElementById('inv-prod-pagination');
+    if (!bar) return;
+    bar.textContent = '';
+
+    if (totalItems === 0) {
+      const sp = document.createElement('span');
+      sp.textContent = '共 0 筆主檔商品';
+      bar.appendChild(sp);
+      return;
+    }
+
+    const start = (currentPage - 1) * this.PAGE_SIZE + 1;
+    const end = Math.min(totalItems, currentPage * this.PAGE_SIZE);
+
+    const info = document.createElement('span');
+    info.textContent = `顯示第 ${start}～${end} 筆，共 ${totalItems} 筆（第 ${currentPage} / ${totalPages} 頁）`;
+
+    const grp = document.createElement('div');
+    grp.className = 'toolbar-group';
+
+    const prevBtn = document.createElement('button');
+    prevBtn.type = 'button';
+    prevBtn.className = 'btn btn-outline';
+    prevBtn.textContent = '← 上一頁';
+    prevBtn.disabled = currentPage <= 1;
+    prevBtn.addEventListener('click', () => { this.invProdPage--; this.renderInventoryProductTable(false); });
+
+    const nextBtn = document.createElement('button');
+    nextBtn.type = 'button';
+    nextBtn.className = 'btn btn-outline';
+    nextBtn.textContent = '下一頁 →';
+    nextBtn.disabled = currentPage >= totalPages;
+    nextBtn.addEventListener('click', () => { this.invProdPage++; this.renderInventoryProductTable(false); });
+
+    grp.appendChild(prevBtn);
+    grp.appendChild(nextBtn);
+    bar.appendChild(info);
+    bar.appendChild(grp);
+  },
+
   renderTable: function(resetPage = false) {
+    this._bindInventoryProductEvents();
+    this.renderInventoryProductTable(resetPage);
+
     const tbody = document.getElementById('product-tbody');
     if (!tbody) return;
 
@@ -299,7 +514,7 @@ window.AdminProducts = Object.assign(window.AdminProducts || {}, {
 
     document.getElementById('edit-modal-title').textContent = product
       ? `編修進銷存主檔：[${product.id}] ${product.name}`
-      : '＋ 新增商品至進銷存主檔（支援同步上傳原圖並上架官網）';
+      : '＋ 新增商品（寫入進銷存主檔）';
 
     const grid = document.getElementById('edit-fields-grid');
     grid.innerHTML = '';
@@ -435,6 +650,5 @@ window.AdminProducts = Object.assign(window.AdminProducts || {}, {
         hintEl.style.display = 'none';
       }
     }
-  },
-
+  }
 });
