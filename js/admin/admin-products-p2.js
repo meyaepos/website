@@ -1,10 +1,13 @@
 // =========================================================================
+// 檔案路徑：GitHub / js/admin/admin-products-p2.js
 // AdminProducts — 模組拆分檔 Part 2/4 (admin-products-p2.js)
-// 檔案路徑：/js/admin/admin-products-p2.js
 // 載入順序無關：自動合併至 window.AdminProducts
-// 升級：新增「📋 一鍵匯入商品資訊（P 欄備註 ➔ N 欄商品資訊）」與圖庫彈窗編輯欄位自動掛載
+// 2026-12-29 升級：安全批量自動抓圖歸檔改為可逐筆勾選（含全選／取消與勾選計數）
 // =========================================================================
 window.AdminProducts = Object.assign(window.AdminProducts || {}, {
+  autoBindSelectedIds: new Set(),
+  _autoBindToolbarBound: false,
+
   runAutoClassifyUnset: async function() {
     const unsetShowcaseCount = (AdminState.products || []).filter(p => {
       const web = p._web || {};
@@ -62,7 +65,6 @@ window.AdminProducts = Object.assign(window.AdminProducts || {}, {
   // ================= 0A. 一鍵自進銷存主檔 P 欄「備註」轉錄至網站呈現庫 N 欄「商品資訊」 =================
 
   _ensureProductInfoSyncUi: function() {
-    // 1. 工具列自動掛載「📋 一鍵匯入商品資訊」按鈕（免手動修改 Meya-hq-8k4x.html）
     if (!document.getElementById('btn-sync-product-info')) {
       const anchorBtn = document.getElementById('btn-auto-classify-unset') || document.getElementById('btn-reload');
       if (anchorBtn && anchorBtn.parentElement) {
@@ -77,7 +79,6 @@ window.AdminProducts = Object.assign(window.AdminProducts || {}, {
       }
     }
 
-    // 2. 圖庫與上架彈窗自動掛載「商品資訊（N 欄）」多行編輯欄與「帶入主檔備註」按鈕
     if (!document.getElementById('web-inp-product-info')) {
       const descInput = document.getElementById('web-inp-desc');
       const descWrap = descInput ? descInput.parentElement : null;
@@ -208,7 +209,7 @@ window.AdminProducts = Object.assign(window.AdminProducts || {}, {
     }
   },
 
-  // ================= 0B. 安全一鍵自動抓圖歸檔上架（嚴格排除下架 / 已上架 / 已有圖商品） =================
+  // ================= 0B. 安全批量自動抓圖歸檔上架（支援逐筆勾選 ＋ 嚴格排除下架 / 已上架 / 已有圖商品） =================
 
   getAutoBindEligibleProducts: function() {
     return (AdminState.products || []).filter(p => {
@@ -235,25 +236,68 @@ window.AdminProducts = Object.assign(window.AdminProducts || {}, {
     const eligible = this.getAutoBindEligibleProducts();
     if (eligible.length > 0) {
       btn.style.display = 'inline-flex';
-      btn.textContent = `🤖 一鍵自動歸檔上架 (${eligible.length})`;
+      btn.textContent = `🤖 安全批量抓圖歸檔 (${eligible.length})`;
     } else {
       btn.style.display = 'none';
     }
   },
 
+  _bindAutoBindToolbar: function() {
+    if (this._autoBindToolbarBound) return;
+    this._autoBindToolbarBound = true;
+
+    const btnAll = document.getElementById('btn-autobind-select-all');
+    const btnClear = document.getElementById('btn-autobind-clear-all');
+    if (btnAll) {
+      btnAll.addEventListener('click', () => {
+        if (this.isAutoBinding) return;
+        this.autoBindSelectedIds = new Set((this.autoBindTargets || []).map(p => String(p.id)));
+        document.querySelectorAll('#auto-bind-preview-list .autobind-item-chk').forEach(chk => { chk.checked = true; });
+        this._refreshAutoBindSelectionUi();
+      });
+    }
+    if (btnClear) {
+      btnClear.addEventListener('click', () => {
+        if (this.isAutoBinding) return;
+        this.autoBindSelectedIds = new Set();
+        document.querySelectorAll('#auto-bind-preview-list .autobind-item-chk').forEach(chk => { chk.checked = false; });
+        this._refreshAutoBindSelectionUi();
+      });
+    }
+  },
+
+  _refreshAutoBindSelectionUi: function() {
+    const total = (this.autoBindTargets || []).length;
+    const selected = this.autoBindSelectedIds ? this.autoBindSelectedIds.size : 0;
+    const countEl = document.getElementById('auto-bind-selected-count');
+    const confirmBtn = document.getElementById('btn-confirm-autobind');
+    if (countEl) {
+      countEl.textContent = `已勾選 ${selected} / ${total} 件`;
+    }
+    if (confirmBtn && !this.isAutoBinding) {
+      confirmBtn.disabled = selected === 0;
+      confirmBtn.textContent = selected > 0
+        ? `⚠️ 確認勾選項目，開始批量自動歸檔上架 (${selected} 件)`
+        : '請至少勾選 1 件商品';
+    }
+  },
+
   openAutoBindModal: function() {
     if (this.isAutoBinding) return;
+    this._bindAutoBindToolbar();
 
     const eligible = this.getAutoBindEligibleProducts();
     const excludedCount = this.getAutoBindExcludedWithFolderCount();
     this.autoBindTargets = eligible;
+    this.autoBindSelectedIds = new Set(eligible.map(p => String(p.id)));
 
     const summaryEl = document.getElementById('auto-bind-summary');
     const listEl = document.getElementById('auto-bind-preview-list');
     const progEl = document.getElementById('auto-bind-progress-box');
     const confirmBtn = document.getElementById('btn-confirm-autobind');
     const cancelBtn = document.getElementById('btn-cancel-autobind');
-    const esc = AdminCore.escapeHtml;
+    const btnAll = document.getElementById('btn-autobind-select-all');
+    const btnClear = document.getElementById('btn-autobind-clear-all');
 
     if (progEl) {
       progEl.style.display = 'none';
@@ -263,61 +307,116 @@ window.AdminProducts = Object.assign(window.AdminProducts || {}, {
       cancelBtn.disabled = false;
       cancelBtn.textContent = '取消關閉';
     }
+    if (btnAll) btnAll.disabled = eligible.length === 0;
+    if (btnClear) btnClear.disabled = eligible.length === 0;
+
+    summaryEl.textContent = '';
+    listEl.textContent = '';
 
     if (eligible.length === 0) {
-      summaryEl.innerHTML = '目前沒有符合條件的「<strong>未上架且未綁圖</strong>」商品。';
-      listEl.innerHTML = '<div style="color:#64748b; text-align:center; padding:18px;">所有已偵測到原圖之商品皆已完成上架或處於下架保護狀態。</div>';
+      const emptySum = document.createElement('div');
+      emptySum.textContent = '目前沒有符合條件的「未上架且未綁圖」商品。';
+      summaryEl.appendChild(emptySum);
+
+      const emptyList = document.createElement('div');
+      emptyList.style.cssText = 'color:#64748b; text-align:center; padding:18px;';
+      emptyList.textContent = '所有已偵測到原圖之商品皆已完成上架或處於下架保護狀態。';
+      listEl.appendChild(emptyList);
+
       confirmBtn.style.display = 'none';
+      this._refreshAutoBindSelectionUi();
       document.getElementById('auto-bind-modal').classList.add('open');
       return;
     }
 
-    summaryEl.innerHTML = `
-      <div>• 本次符合安全條件、預計自動抓圖上架：<strong>${eligible.length} 件</strong>（僅鎖定 <strong>1 個最相關主分類</strong>，定價 ≥ 2,000 前台自動入輕奢銀耀館）</div>
-      <div style="font-size:12px; color:#15803d; margin-top:2px;">• 🛡️ 安全鎖已自動排除「已下架／已上架／已有圖片」商品共 <strong>${excludedCount} 件</strong>，絕不誤上架。</div>
-    `;
+    const line1 = document.createElement('div');
+    line1.textContent = `• 符合安全條件可勾選上架：${eligible.length} 件（定價 ≥ 2,000 自動入輕奢銀耀館）`;
+    const line2 = document.createElement('div');
+    line2.style.cssText = 'font-size:12px; color:#15803d; margin-top:2px;';
+    line2.textContent = `• 🛡️ 安全鎖已自動排除「已下架／已上架／已有圖片」共 ${excludedCount} 件，絕不誤上架。`;
+    summaryEl.appendChild(line1);
+    summaryEl.appendChild(line2);
 
-    const rowsHtml = eligible.map((p, idx) => {
+    eligible.forEach((p, idx) => {
+      const pid = String(p.id);
       const guessed = this.suggestCategoriesLocally(p.name, p._matchedFolder);
-      const guessTag = guessed.length > 0
-        ? `<span class="pill pill-new" style="font-size:10.5px;">✨ ${esc(guessed[0].sub || guessed[0].main)}</span>`
-        : '<span class="pill pill-wait" style="font-size:10.5px;">待手動分類</span>';
-      const luxTag = this.getEffectivePriceNum(p) >= this.LUXURY_MIN_PRICE
-        ? '<span class="pill pill-ok" style="font-size:10.5px;">💎 自動入輕奢</span>'
-        : '';
 
-      return `
-        <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; padding:6px 4px; border-bottom:1px solid #e2e8f0; flex-wrap:wrap;">
-          <div style="min-width:0; flex:1;">
-            <strong>${idx + 1}. ${esc(p.id)}</strong>
-            <span style="color:#475569; margin-left:6px;">${esc(p.name)}</span>
-          </div>
-          <div style="display:flex; align-items:center; gap:4px; flex-wrap:wrap;">
-            ${guessTag}
-            ${luxTag}
-            <span class="pill pill-ready" style="flex-shrink:0;">📁 ${esc(p._matchedFolder)}</span>
-          </div>
-        </div>
-      `;
-    }).join('');
-    listEl.innerHTML = rowsHtml;
+      const row = document.createElement('label');
+      row.style.cssText = 'display:flex; justify-content:space-between; align-items:center; gap:8px; padding:7px 6px; border-bottom:1px solid #e2e8f0; flex-wrap:wrap; cursor:pointer;';
+
+      const leftWrap = document.createElement('div');
+      leftWrap.style.cssText = 'display:flex; align-items:center; gap:8px; min-width:0; flex:1;';
+
+      const chk = document.createElement('input');
+      chk.type = 'checkbox';
+      chk.className = 'autobind-item-chk';
+      chk.checked = true;
+      chk.dataset.id = pid;
+      chk.style.cssText = 'width:16px; height:16px; flex-shrink:0; cursor:pointer;';
+      chk.addEventListener('change', () => {
+        if (chk.checked) this.autoBindSelectedIds.add(pid);
+        else this.autoBindSelectedIds.delete(pid);
+        this._refreshAutoBindSelectionUi();
+      });
+
+      const titleWrap = document.createElement('div');
+      titleWrap.style.cssText = 'min-width:0; flex:1;';
+      const strongId = document.createElement('strong');
+      strongId.textContent = `${idx + 1}. ${pid}`;
+      const nameSpan = document.createElement('span');
+      nameSpan.style.cssText = 'color:#475569; margin-left:6px;';
+      nameSpan.textContent = p.name || '';
+      titleWrap.appendChild(strongId);
+      titleWrap.appendChild(nameSpan);
+
+      leftWrap.appendChild(chk);
+      leftWrap.appendChild(titleWrap);
+
+      const rightWrap = document.createElement('div');
+      rightWrap.style.cssText = 'display:flex; align-items:center; gap:4px; flex-wrap:wrap;';
+
+      const guessPill = document.createElement('span');
+      guessPill.className = guessed.length > 0 ? 'pill pill-new' : 'pill pill-wait';
+      guessPill.style.fontSize = '10.5px';
+      guessPill.textContent = guessed.length > 0 ? `✨ ${guessed[0].sub || guessed[0].main}` : '待手動分類';
+      rightWrap.appendChild(guessPill);
+
+      if (this.getEffectivePriceNum(p) >= this.LUXURY_MIN_PRICE) {
+        const luxPill = document.createElement('span');
+        luxPill.className = 'pill pill-ok';
+        luxPill.style.fontSize = '10.5px';
+        luxPill.textContent = '💎 自動入輕奢';
+        rightWrap.appendChild(luxPill);
+      }
+
+      const folderPill = document.createElement('span');
+      folderPill.className = 'pill pill-ready';
+      folderPill.style.flexShrink = '0';
+      folderPill.textContent = `📁 ${p._matchedFolder}`;
+      rightWrap.appendChild(folderPill);
+
+      row.appendChild(leftWrap);
+      row.appendChild(rightWrap);
+      listEl.appendChild(row);
+    });
 
     confirmBtn.style.display = 'inline-flex';
-    confirmBtn.disabled = false;
-    confirmBtn.textContent = `⚠️ 我已確認警示，開始批量自動歸檔上架 (${eligible.length} 件)`;
-
+    this._refreshAutoBindSelectionUi();
     document.getElementById('auto-bind-modal').classList.add('open');
   },
 
   executeAutoBindUnpublished: async function() {
     if (this.isAutoBinding) return;
 
-    const targets = this.autoBindTargets.slice();
-    if (targets.length === 0) return;
+    const targets = (this.autoBindTargets || []).filter(p => this.autoBindSelectedIds.has(String(p.id)));
+    if (targets.length === 0) {
+      alert('請至少勾選 1 件商品再開始批量自動抓圖歸檔！');
+      return;
+    }
 
     const doubleCheckMsg = [
-      '⚠️ 最後安全確認：即將執行「一鍵自動抓圖歸檔上架」',
-      `• 預計處理商品：${targets.length} 件（僅限未上架且未綁圖）`,
+      '⚠️ 最後安全確認：即將執行「安全批量自動抓圖歸檔上架」',
+      `• 本次已勾選處理商品：${targets.length} 件（僅限未上架且未綁圖）`,
       '• 嚴格保護：後端將再次驗證，已下架 / 已上架 / 已有圖商品一律拒絕處理',
       '• 自動規則：依雲端檔名自然排序，第 1 張為主圖，並鎖定 1 個最相關主分類與主檔備註後上架',
       '• 後續動作：完成後請務必人工複核主圖順序與分類結果',
@@ -331,13 +430,17 @@ window.AdminProducts = Object.assign(window.AdminProducts || {}, {
     const confirmBtn = document.getElementById('btn-confirm-autobind');
     const cancelBtn = document.getElementById('btn-cancel-autobind');
     const closeXBtn = document.getElementById('btn-close-autobind-x');
+    const btnAll = document.getElementById('btn-autobind-select-all');
+    const btnClear = document.getElementById('btn-autobind-clear-all');
     const progEl = document.getElementById('auto-bind-progress-box');
     const listEl = document.getElementById('auto-bind-preview-list');
-    const esc = AdminCore.escapeHtml;
 
     confirmBtn.disabled = true;
     cancelBtn.disabled = true;
     if (closeXBtn) closeXBtn.disabled = true;
+    if (btnAll) btnAll.disabled = true;
+    if (btnClear) btnClear.disabled = true;
+    document.querySelectorAll('#auto-bind-preview-list .autobind-item-chk').forEach(chk => { chk.disabled = true; });
 
     progEl.style.display = 'block';
     progEl.style.background = '#eff6ff';
@@ -394,46 +497,80 @@ window.AdminProducts = Object.assign(window.AdminProducts || {}, {
       progEl.style.color = hasAnyIssue ? '#92400e' : '#166534';
 
       const unsetAfterBind = allSucceeded.filter(x => !Array.isArray(x.categories) || x.categories.length === 0).length;
-      const summaryParts = [
-        `<div style="font-weight:700; margin-bottom:4px;">✅ 批量自動歸檔上架完成！（共成功上架 ${allSucceeded.length} 件，已自動分類 ${allSucceeded.length - unsetAfterBind} 件）</div>`,
-        `<div>👉 <strong>後續複核建議：</strong>請檢視下方清單的主圖順序；${unsetAfterBind > 0 ? `有 ${unsetAfterBind} 件未命中關鍵字，可篩選「尚未設定前台分類」快速補齊。` : '全數已自動配對單一主分類，如有例外可點「🏷️ 定位分類」微調。'}</div>`
-      ];
+      progEl.textContent = '';
+
+      const headLine = document.createElement('div');
+      headLine.style.cssText = 'font-weight:700; margin-bottom:4px;';
+      headLine.textContent = `✅ 批量自動歸檔上架完成！（共成功上架 ${allSucceeded.length} 件，已自動分類 ${allSucceeded.length - unsetAfterBind} 件）`;
+      progEl.appendChild(headLine);
+
+      const hintLine = document.createElement('div');
+      hintLine.textContent = unsetAfterBind > 0
+        ? `👉 後續複核建議：請檢視下方清單的主圖順序；有 ${unsetAfterBind} 件未命中關鍵字，可篩選「尚未設定前台分類」快速補齊。`
+        : '👉 後續複核建議：全數已自動配對單一主分類，如有例外可點「🏷️ 定位分類」微調。';
+      progEl.appendChild(hintLine);
+
       if (allSkippedNoImages.length > 0) {
-        summaryParts.push(`<div style="margin-top:4px;">• ⚠️ 雲端資料夾內無圖片已略過（${allSkippedNoImages.length} 件）：<code>${esc(allSkippedNoImages.join('、'))}</code></div>`);
+        const noImgLine = document.createElement('div');
+        noImgLine.style.marginTop = '4px';
+        noImgLine.textContent = `• ⚠️ 雲端資料夾內無圖片已略過（${allSkippedNoImages.length} 件）：${allSkippedNoImages.join('、')}`;
+        progEl.appendChild(noImgLine);
       }
       if (allSkippedOffShelf.length > 0 || allSkippedPublished.length > 0 || allSkippedHasImages.length > 0) {
         const blockedTotal = allSkippedOffShelf.length + allSkippedPublished.length + allSkippedHasImages.length;
-        summaryParts.push(`<div style="margin-top:4px;">• 🛡️ 後端安全鎖攔截（下架／已上架／已有圖共 ${blockedTotal} 件）：絕無誤上架。</div>`);
+        const blkLine = document.createElement('div');
+        blkLine.style.marginTop = '4px';
+        blkLine.textContent = `• 🛡️ 後端安全鎖攔截（下架／已上架／已有圖共 ${blockedTotal} 件）：絕無誤上架。`;
+        progEl.appendChild(blkLine);
       }
       if (allErrors.length > 0) {
-        const errText = allErrors.map(e => `${e.id}(${e.reason})`).join('；');
-        summaryParts.push(`<div style="margin-top:4px; color:#b91c1c;">• ❌ 發生異常（${allErrors.length} 件）：${esc(errText)}</div>`);
+        const errLine = document.createElement('div');
+        errLine.style.cssText = 'margin-top:4px; color:#b91c1c;';
+        errLine.textContent = `• ❌ 發生異常（${allErrors.length} 件）：${allErrors.map(e => `${e.id}(${e.reason})`).join('；')}`;
+        progEl.appendChild(errLine);
       }
-      progEl.innerHTML = summaryParts.join('');
 
+      listEl.textContent = '';
       if (allSucceeded.length > 0) {
-        listEl.innerHTML = allSucceeded.map((item, idx) => {
+        allSucceeded.forEach((item, idx) => {
           const cats = Array.isArray(item.categories) ? item.categories : [];
           const firstCat = cats.length > 0 ? cats[0] : null;
-          const catHtml = firstCat
-            ? `<span class="pill pill-new" style="font-size:10.5px;">🏷️ ${esc(firstCat.sub || this.normalizeMainCategoryName(firstCat.main))}</span>`
-            : '<span class="pill pill-wait" style="font-size:10.5px;">未分類</span>';
 
-          return `
-            <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; padding:6px 4px; border-bottom:1px solid #e2e8f0; background:#f0fdf4; flex-wrap:wrap;">
-              <div style="min-width:0; flex:1;">
-                <strong>✅ ${idx + 1}. ${esc(item.id)}</strong>
-                <span style="color:#475569; margin-left:6px; font-size:11.5px;">📁 ${esc(item.folderPath)}</span>
-              </div>
-              <div style="display:flex; align-items:center; gap:4px; flex-wrap:wrap;">
-                ${catHtml}
-                <span class="pill pill-ok" style="flex-shrink:0;">已上架・${Number(item.photoCount || 0)} 張圖</span>
-              </div>
-            </div>
-          `;
-        }).join('');
+          const row = document.createElement('div');
+          row.style.cssText = 'display:flex; justify-content:space-between; align-items:center; gap:8px; padding:6px 4px; border-bottom:1px solid #e2e8f0; background:#f0fdf4; flex-wrap:wrap;';
+
+          const left = document.createElement('div');
+          left.style.cssText = 'min-width:0; flex:1;';
+          const st = document.createElement('strong');
+          st.textContent = `✅ ${idx + 1}. ${item.id}`;
+          const fp = document.createElement('span');
+          fp.style.cssText = 'color:#475569; margin-left:6px; font-size:11.5px;';
+          fp.textContent = `📁 ${item.folderPath || ''}`;
+          left.appendChild(st);
+          left.appendChild(fp);
+
+          const right = document.createElement('div');
+          right.style.cssText = 'display:flex; align-items:center; gap:4px; flex-wrap:wrap;';
+          const catPill = document.createElement('span');
+          catPill.className = firstCat ? 'pill pill-new' : 'pill pill-wait';
+          catPill.style.fontSize = '10.5px';
+          catPill.textContent = firstCat ? `🏷️ ${firstCat.sub || this.normalizeMainCategoryName(firstCat.main)}` : '未分類';
+          const okPill = document.createElement('span');
+          okPill.className = 'pill pill-ok';
+          okPill.style.flexShrink = '0';
+          okPill.textContent = `已上架・${Number(item.photoCount || 0)} 張圖`;
+          right.appendChild(catPill);
+          right.appendChild(okPill);
+
+          row.appendChild(left);
+          row.appendChild(right);
+          listEl.appendChild(row);
+        });
       } else {
-        listEl.innerHTML = '<div style="color:#64748b; text-align:center; padding:18px;">本次沒有任何商品寫入上架（請檢視上方略過或異常說明）。</div>';
+        const emptyDone = document.createElement('div');
+        emptyDone.style.cssText = 'color:#64748b; text-align:center; padding:18px;';
+        emptyDone.textContent = '本次沒有任何商品寫入上架（請檢視上方略過或異常說明）。';
+        listEl.appendChild(emptyDone);
       }
 
       confirmBtn.style.display = 'none';
