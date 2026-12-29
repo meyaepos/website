@@ -1,20 +1,26 @@
+// 檔案路徑：GitHub / js/mobile/liff-staff-auth.js
 /**
- * 檔案路徑：/js/mobile/liff-staff-auth.js
- * 內部管理人員官方 LINE LIFF 掃碼 2FA 核准與權限申請控制器
+ * 內部管理人員官方 LINE LIFF 掃碼 2FA 核准、單一登入轉跳與權限申請控制器
  *
  * 內建第一階段基礎資安防護：
  * 1. 零前端硬編碼 LIFF ID：動態由 GAS 公開 getAuthPolicy 讀取 staffLiffId
  * 2. 絕不傳送偽造 UID：一律傳送 liff.getIDToken() 由後端向 LINE 官方端點驗簽
- * 3. 防重複初始化旗標 window.__liffStaffAuthInit 與純文字 textContent 防 XSS
+ * 3. 點擊「前往手機現場作業端／前往完整管理後台」前，先由後端 lineLiffLogin 簽發真實 Session 並寫入同源儲存，絕不透過 URL 暴露 Token
+ * 4. 防重複初始化旗標 window.__liffStaffAuthInit 與純文字 textContent 防 XSS
  */
 (function() {
   if (window.__liffStaffAuthInit) return;
   window.__liffStaffAuthInit = true;
 
   const StaffLiffApp = {
+    SESSION_KEY: 'MEYA_SESSION_TOKEN',
+    SESSION_ACT_KEY: 'MEYA_SESSION_LAST_ACT',
+    SESSION_PROFILE_KEY: 'MEYA_ADMIN_PROFILE',
     idToken: '',
     challengeId: '',
+    lastPermissions: null,
     submitting: false,
+    navigating: false,
 
     _setStatus: function(text, level) {
       const box = document.getElementById('liff-status-box');
@@ -70,7 +76,94 @@
       return json.policy;
     },
 
+    _saveSession: function(token, adminInfo) {
+      const clean = String(token || '').trim();
+      if (!clean) return;
+      const nowStr = String(Date.now());
+      try {
+        localStorage.setItem(this.SESSION_KEY, clean);
+        localStorage.setItem(this.SESSION_ACT_KEY, nowStr);
+        if (adminInfo && typeof adminInfo === 'object') {
+          localStorage.setItem(this.SESSION_PROFILE_KEY, JSON.stringify({
+            name: String(adminInfo.name || ''),
+            roleGroup: String(adminInfo.roleGroup || '')
+          }));
+        }
+      } catch (_) {}
+      try {
+        sessionStorage.setItem(this.SESSION_KEY, clean);
+      } catch (_) {}
+    },
+
+    _resolveLoginModule: function(targetHref) {
+      const perms = this.lastPermissions || {};
+      const isMobileTarget = String(targetHref || '').includes('Meya-m-7p2v');
+      const candidates = isMobileTarget
+        ? ['inventory', 'pos', 'crm', 'website', 'reports']
+        : ['website', 'pos', 'crm', 'inventory', 'reports'];
+      for (let i = 0; i < candidates.length; i++) {
+        if (perms[candidates[i]] === true) return candidates[i];
+      }
+      return isMobileTarget ? 'inventory' : 'pos';
+    },
+
+    /**
+     * 點擊前往手機現場作業端／管理後台前，先向後端換取有效 Session Token 並寫入同源儲存，
+     * 避免進入目標頁後因無憑證而再度跳回登入與 LINE 驗證形成無限循環。
+     */
+    _enterWorkspaceWithLiffSession: async function(targetHref, triggerEl) {
+      if (this.navigating) return;
+      if (!this.idToken) {
+        window.location.href = targetHref;
+        return;
+      }
+
+      this.navigating = true;
+      const origText = triggerEl ? triggerEl.textContent : '';
+      if (triggerEl) {
+        triggerEl.style.pointerEvents = 'none';
+        triggerEl.textContent = '⏳ 正在建立安全登入憑證...';
+      }
+      this._setStatus('⏳ 正在建立安全工作階段，完成後將直接進入作業畫面...', '');
+
+      try {
+        const primaryMod = this._resolveLoginModule(targetHref);
+        const fallbackMods = [primaryMod, 'inventory', 'pos', 'crm', 'website', 'reports']
+          .filter((v, idx, arr) => v && arr.indexOf(v) === idx);
+
+        let issued = null;
+        let lastErr = '';
+        for (let i = 0; i < fallbackMods.length; i++) {
+          const res = await this._apiPost('lineLiffLogin', {
+            idToken: this.idToken,
+            module: fallbackMods[i]
+          });
+          if (res.status === 'success' && res.data && res.data.sessionToken) {
+            issued = res.data;
+            break;
+          }
+          lastErr = res.message || '建立工作階段失敗';
+          if (!String(lastErr).includes('Forbidden')) break;
+        }
+
+        if (!issued) {
+          throw new Error(lastErr || '無法建立安全工作階段');
+        }
+
+        this._saveSession(issued.sessionToken, issued.admin || null);
+        window.location.href = targetHref;
+      } catch (err) {
+        this._setStatus('❌ 無法自動帶入登入狀態：' + err.message, 'danger');
+        if (triggerEl) {
+          triggerEl.style.pointerEvents = '';
+          triggerEl.textContent = origText;
+        }
+        this.navigating = false;
+      }
+    },
+
     _renderAuthorizedPanel: function(info, is2faApproved) {
+      this.lastPermissions = info.permissions || null;
       const summaryEl = document.getElementById('auth-user-summary');
       const pillsEl = document.getElementById('auth-perm-pills');
       if (summaryEl) {
@@ -109,8 +202,8 @@
 
       this._setStatus(
         is2faApproved
-          ? '✅ 掃碼二次驗證成功！電腦／平板端將自動完成解鎖登入，您可以關閉此視窗。'
-          : '✅ 您已是已授權之內部管理人員，可直接前往作業頁面。',
+          ? '✅ 二次驗證成功！您可切回原瀏覽器（將自動解鎖），或直接點下方按鈕進入手機現場作業端。'
+          : '✅ 您已是已授權之內部管理人員，點擊下方按鈕即可直接免重登進入作業頁面。',
         'ok'
       );
       this._showPanel('panel-authorized');
@@ -214,7 +307,7 @@
         }
         this.idToken = idToken;
 
-        // 情境 A：從電腦／平板端掃碼 2FA 進入（網址帶有 challenge）
+        // 情境 A：從電腦／平板／手機端 2FA 進入（網址帶有 challenge）
         if (this.challengeId) {
           this._setStatus('⏳ 正在核對內部人員身分並核准登入...', '');
           const res2fa = await this._apiPost('completeLine2fa', {
@@ -284,6 +377,18 @@
         const b = document.getElementById(id);
         if (b) b.addEventListener('click', () => this._closeWindow());
       });
+
+      // 攔截「前往手機現場作業端／前往完整管理後台」按鈕，先以已驗簽之 LINE ID Token 建立後端 Session 再轉跳
+      const authPanel = document.getElementById('panel-authorized');
+      if (authPanel) {
+        authPanel.querySelectorAll('a[href*="Meya-m-7p2v"], a[href*="Meya-hq-8k4x"]').forEach(link => {
+          link.addEventListener('click', e => {
+            e.preventDefault();
+            const href = link.getAttribute('href');
+            if (href) this._enterWorkspaceWithLiffSession(href, link);
+          });
+        });
+      }
 
       this.run();
     }
