@@ -1,4 +1,4 @@
-<!-- 檔案路徑：/Meya-hq-8k4x.html -->
+<!-- 檔案路徑：GitHub / Meya-hq-8k4x.html -->
 <!DOCTYPE html>
 <html lang="zh-TW">
 <head>
@@ -8,7 +8,7 @@
   <title>MEYA 內部管理專區</title>
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="./css/admin.css?v=20261209d">
-  <link rel="stylesheet" href="./css/labels.css?v=20261209d">
+  <link rel="stylesheet" href="./css/labels.css?v=20261229a">
   <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.min.js"></script>
   <style>
@@ -79,7 +79,7 @@
             <span>倉庫 POS</span>
           </div>
           <div class="nav-item" data-tab="tab-pos-orders" data-group-label="POS 系統">
-            <span>訂單 POS（開單與轉銷）</span>
+            <span>倉庫訂單與警戒確認</span>
             <span id="nav-pos-alert-badge" class="badge" style="display:none;">0</span>
           </div>
           <div class="nav-item" data-tab="tab-pos-sales" data-group-label="POS 系統">
@@ -124,6 +124,9 @@
           <span class="nav-accordion-chevron" aria-hidden="true">▸</span>
         </button>
         <div class="nav-accordion-panel">
+          <div class="nav-item" data-tab="tab-inv-products" data-group-label="進銷存系統">
+            <span>商品主檔管理</span>
+          </div>
           <div class="nav-item" data-tab="tab-inv-stock" data-group-label="進銷存系統">
             <span>多維庫存總覽與流水帳</span>
           </div>
@@ -152,7 +155,7 @@
         </button>
         <div class="nav-accordion-panel">
           <div class="nav-item" data-tab="tab-products" data-group-label="形象網站">
-            <span>商品主檔與官網上架</span>
+            <span>形象網站商品管理與上架</span>
             <span id="nav-ready-badge" class="badge badge-ready" style="display:none;">0</span>
           </div>
           <div class="nav-item" data-tab="tab-articles" data-group-label="形象網站">
@@ -288,6 +291,51 @@
         </section>
 
         <!-- ==================== 3. 進銷存系統群組 ==================== -->
+
+        <section id="tab-inv-products" class="tab-panel">
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <h3>進銷存商品主檔管理</h3>
+                <p class="card-desc">集中管理所有商品基本資料、售價、成本、條碼與雙據點庫存；新建商品統一由此處建立。</p>
+              </div>
+              <div class="toolbar-group" style="gap:8px; flex-wrap:wrap;">
+                <button type="button" id="btn-inv-prod-reload" class="btn btn-outline">🔄 重新同步資料</button>
+                <button type="button" id="btn-inv-create-product" class="btn btn-success">＋ 新增商品</button>
+              </div>
+            </div>
+            <div class="toolbar-group" style="margin-bottom:12px; gap:8px; flex-wrap:wrap;">
+              <input type="text" id="inv-prod-search" class="input-ctrl flex-1" placeholder="搜尋商品編號、品名、分類、條碼或廠商...">
+              <select id="inv-prod-status-filter" class="input-ctrl">
+                <option value="ALL">全部主檔商品</option>
+                <option value="HAS_STOCK">有庫存（&gt; 0）</option>
+                <option value="ZERO_STOCK">庫存為 0 或負數</option>
+                <option value="WEB_ON">官網已上架</option>
+                <option value="WEB_OFF">官網未上架／已下架</option>
+              </select>
+              <span id="inv-prod-count-pill" class="pill pill-ok">共 0 件</span>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th style="width:130px;">商品編號 (id)</th>
+                    <th>商品名稱 / 分類</th>
+                    <th style="width:100px;">定價</th>
+                    <th style="width:130px;">條碼</th>
+                    <th style="width:110px;">現有庫存</th>
+                    <th style="width:96px;">官網狀態</th>
+                    <th style="width:120px;">操作</th>
+                  </tr>
+                </thead>
+                <tbody id="inv-product-tbody">
+                  <tr><td colspan="7" class="empty-cell">載入商品主檔中...</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <div id="inv-prod-pagination" class="pagination-bar"></div>
+          </div>
+        </section>
 
         <section id="tab-inv-stock" class="tab-panel">
           <div class="card" id="inv-stock-root">
@@ -446,21 +494,7 @@
           <div class="card">
             <div class="card-head">
               <div>
-                <h3>1. 二維碼 (QR Code) 彈性貼紙校準與版型設定</h3>
-                <p class="card-desc">預設「上半部空白 ＋ 下半部 40×45mm 純向量 QR 與人眼辨識編碼」；可一鍵切換版型並自由微調尺寸與偏移。</p>
-              </div>
-              <button id="btn-save-label-cfg" class="btn btn-success">💾 儲存標籤機校準設定</button>
-            </div>
-            <div class="label-layout-grid">
-              <div id="label-calibration-panel"></div>
-              <div id="label-live-preview" class="label-preview-stage"></div>
-            </div>
-          </div>
-
-          <div class="card">
-            <div class="card-head">
-              <div>
-                <h3>2. 搜尋或掃碼挑選商品並加入「待印資料庫」</h3>
+                <h3>1. 搜尋或掃碼挑選商品並加入「待印資料庫」</h3>
                 <p class="card-desc">支援輸入編號／品名／類別或直接使用 2D 掃描器刷入；可單筆入庫或勾選多筆批次寫入。</p>
               </div>
               <div class="toolbar-group">
@@ -504,7 +538,7 @@
           <div class="card">
             <div class="card-head">
               <div>
-                <h3>3. 雲端待印標籤資料庫（滿 14 天自動清除）</h3>
+                <h3>2. 雲端待印標籤資料庫（滿 14 天自動清除）</h3>
                 <p id="lbl-db-source-note" class="card-desc">🗄️ 儲存位置同步中...</p>
               </div>
               <div class="toolbar-group">
@@ -533,6 +567,23 @@
                   <tr><td colspan="7" class="empty-cell">讀取雲端待印資料庫中...</td></tr>
                 </tbody>
               </table>
+            </div>
+          </div>
+
+          <div class="card" id="label-calibration-card">
+            <div class="card-head">
+              <div>
+                <h3>3. 二維碼 (QR Code) 彈性貼紙校準與版型設定（預設鎖定防誤觸）</h3>
+                <p class="card-desc">所有標籤文字皆已置中對齊。為避免日常作業誤改尺寸或偏移參數，本區預設鎖定，需點選右側「解鎖校準」方可修改並儲存。</p>
+              </div>
+              <div class="toolbar-group" style="gap:8px;">
+                <button type="button" id="btn-toggle-label-cfg-lock" class="btn btn-warning">🔒 已鎖定（點此解鎖調整）</button>
+                <button type="button" id="btn-save-label-cfg" class="btn btn-success" disabled>💾 儲存標籤機校準設定</button>
+              </div>
+            </div>
+            <div class="label-layout-grid">
+              <div id="label-calibration-panel"></div>
+              <div id="label-live-preview" class="label-preview-stage"></div>
             </div>
           </div>
         </section>
@@ -588,7 +639,7 @@
                 <button id="btn-rescan-drive" class="btn btn-outline">🔄 重掃雲端原圖</button>
                 <button id="btn-reload" class="btn btn-outline">🔄 重新同步資料</button>
                 <button id="btn-auto-classify-unset" class="btn btn-outline">✨ 自動補齊未分類</button>
-                <button id="btn-create-product" class="btn btn-success">＋ 新增商品至主檔</button>
+                <button id="btn-create-product" class="btn btn-success">＋ 新增商品</button>
               </div>
             </div>
 
@@ -1077,27 +1128,34 @@
     </div>
   </div>
 
-  <!-- 彈窗 6：安全一鍵自動抓圖歸檔上架警示與進度視窗 -->
+  <!-- 彈窗 6：安全批量自動抓圖歸檔上架（支援逐筆勾選） -->
   <div id="auto-bind-modal" class="modal-overlay">
     <div class="modal-box" style="max-width:680px;">
       <div class="modal-head">
-        <span>🤖 安全批量自動抓圖歸檔上架（防誤上架安全檢查）</span>
+        <span>🤖 安全批量自動抓圖歸檔上架（可逐筆勾選確認）</span>
         <button id="btn-close-autobind-x" class="btn btn-icon-close">✕</button>
       </div>
       <div class="edit-modal-body" style="padding:20px;">
         <div style="background:#fef2f2; border:1px solid #fecaca; color:#991b1b; padding:12px 14px; border-radius:6px; font-size:13px; line-height:1.7; margin-bottom:14px;">
           <strong>⚠️ 安全警示與嚴格範圍鎖定：</strong><br>
-          僅抓取「從未上架官網」且「尚無任何已綁定圖片」之商品；曾下架或已上架商品前後端雙重排除。
+          僅列出「從未上架官網」且「尚無任何已綁定圖片」之商品；曾下架或已上架商品前後端雙重排除。請勾選本次要執行自動抓圖歸檔的商品。
         </div>
-        <div id="auto-bind-summary" style="font-size:13px; color:#334155; margin-bottom:10px;"></div>
-        <div id="auto-bind-preview-list" style="max-height:220px; overflow-y:auto; border:1px solid #e2e8f0; border-radius:6px; padding:10px; background:#f8fafc; font-size:12.5px;"></div>
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
+          <div id="auto-bind-summary" style="font-size:13px; color:#334155;"></div>
+          <div class="toolbar-group" style="gap:6px;">
+            <span id="auto-bind-selected-count" class="pill pill-ok">已勾選 0 件</span>
+            <button type="button" id="btn-autobind-select-all" class="btn btn-outline btn-xs">✅ 全選</button>
+            <button type="button" id="btn-autobind-clear-all" class="btn btn-outline btn-xs">⬜ 全部取消</button>
+          </div>
+        </div>
+        <div id="auto-bind-preview-list" style="max-height:240px; overflow-y:auto; border:1px solid #e2e8f0; border-radius:6px; padding:10px; background:#f8fafc; font-size:12.5px;"></div>
         <div id="auto-bind-progress-box" style="display:none; margin-top:12px; padding:10px 12px; border-radius:6px; background:#eff6ff; border:1px solid #bfdbfe; color:#1e40af; font-size:13px;"></div>
       </div>
       <div class="modal-foot">
         <span style="font-size:12px; color:#64748b;">每批自動分組處理 5 件，避免連線逾時</span>
         <div class="toolbar-group">
           <button id="btn-cancel-autobind" class="btn btn-outline">關閉</button>
-          <button id="btn-confirm-autobind" class="btn btn-danger">⚠️ 我已確認警示，開始批量自動歸檔上架</button>
+          <button id="btn-confirm-autobind" class="btn btn-danger">⚠️ 確認勾選項目，開始批量自動歸檔上架</button>
         </div>
       </div>
     </div>
@@ -1106,11 +1164,11 @@
   <script src="./js/config.js?v=20261209d"></script>
   <script src="./js/scanner-engine.js?v=20261209d"></script>
   <script src="./js/location-widget.js?v=20261209d"></script>
-  <script src="./js/admin/admin-core.js?v=20261215a"></script>
+  <script src="./js/admin/admin-core.js?v=20261229a"></script>
   <script src="./js/admin/admin-auth.js?v=20261215a"></script>
   <script src="./js/admin/admin-products.js?v=20261215d"></script>
-  <script src="./js/admin/admin-products-p2.js?v=20261215d"></script>
-  <script src="./js/admin/admin-products-p3.js?v=20261215d"></script>
+  <script src="./js/admin/admin-products-p2.js?v=20261229a"></script>
+  <script src="./js/admin/admin-products-p3.js?v=20261229a"></script>
   <script src="./js/admin/admin-products-p4.js?v=20261215d"></script>
   <script src="./js/admin/admin-media-upload.js?v=20261209d"></script>
   <script src="./js/admin/admin-excel.js?v=20261215d"></script>
@@ -1128,9 +1186,9 @@
   <script src="./js/admin/inventory/admin-transfers-p2.js?v=20261215d"></script>
   <script src="./js/admin/inventory/admin-transfers-p3.js?v=20261215d"></script>
   <script src="./js/admin/inventory/admin-labels.js?v=20261215d"></script>
-  <script src="./js/admin/inventory/admin-labels-p2.js?v=20261215d"></script>
+  <script src="./js/admin/inventory/admin-labels-p2.js?v=20261229a"></script>
   <script src="./js/admin/inventory/admin-labels-p3.js?v=20261215d"></script>
-  <script src="./js/admin/inventory/admin-labels-p4.js?v=20261215d"></script>
+  <script src="./js/admin/inventory/admin-labels-p4.js?v=20261229a"></script>
   <script src="./js/admin/crm/admin-crm.js?v=20261215d"></script>
   <script src="./js/admin/crm/admin-crm-p2.js?v=20261215d"></script>
   <script src="./js/admin/crm/admin-crm-p3.js?v=20261215d"></script>
@@ -1139,9 +1197,9 @@
   <script src="./js/admin/crm/admin-crm-modals-p2.js?v=20261215d"></script>
   <script src="./js/admin/pos/admin-pos.js?v=20261215d"></script>
   <script src="./js/admin/pos/admin-pos-p2.js?v=20261215d"></script>
-  <script src="./js/admin/pos/admin-pos-p3.js?v=20261218a"></script>
+  <script src="./js/admin/pos/admin-pos-p3.js?v=20261215d"></script>
   <script src="./js/admin/pos/admin-pos-p4.js?v=20261215d"></script>
-  <script src="./js/admin/pos/admin-pos-orders.js?v=20261218a"></script>
+  <script src="./js/admin/pos/admin-pos-orders.js?v=20261215d"></script>
   <script src="./js/admin/pos/admin-pos-orders-p2.js?v=20261215d"></script>
   <script src="./js/admin/pos/admin-pos-orders-p3.js?v=20261215d"></script>
   <script src="./js/admin/pos/admin-pos-returns.js?v=20261215d"></script>
@@ -1151,6 +1209,6 @@
   <script src="./js/admin/reports/admin-reports-p2.js?v=20261215d"></script>
   <script src="./js/admin/reports/admin-archive.js?v=20261209d"></script>
   <script src="./js/admin/admin-site.js?v=20261209d"></script>
-  <script src="./js/admin/admin-staff-auth.js?v=20261218a"></script>
+  <script src="./js/admin/admin-staff-auth.js?v=20261215a"></script>
 </body>
 </html>
