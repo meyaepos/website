@@ -1,26 +1,34 @@
 // 檔案路徑：GitHub / js/admin/attendance/admin-attendance.js
 /**
- * 檔案路徑：GitHub / js/admin/attendance/admin-attendance.js
- * 模組 4A：出缺勤打卡與雙檢核系統主介面（即時伺服器時鐘、四大打卡按鈕、被動 GPS 定位、午間智慧補登與勞基法工時 KPI）
- * 搭配子模組：GitHub / js/admin/attendance/admin-attendance-p2.js（每日明細清單與老闆／會計雙重驗證事後修正彈窗）
+ * 模組 4A：出缺勤打卡與雙檢核系統主介面（2026-12-29 升級版）
+ * 新增功能：
+ * 1. 當天早上首次登入自動彈窗提醒「上班打卡」（同日不重複打擾，支援彈窗內一鍵立即上班打卡）
+ * 2. 傍晚 17:00（含之後）自動彈窗提醒「下班記得打卡」（同日若尚未打下班卡僅提醒一次，支援彈窗內一鍵立即下班打卡）
+ * 3. 一般人員介面鎖定僅能按「月份下拉選單」查詢本人近 3 個月完整每日明細（無打卡顯示「無紀錄」）
+ * 4. 老闆／會計／超級管理員介面支援「指定單日（看當天全員打卡）」與「指定日期區間＋指定人員」雙模式
  *
  * 內建第一階段基礎資安防護：
  * 1. 全檔 100% 純 DOM 建構（document.createElement ＋ textContent），嚴禁任何 innerHTML 拼接防範 XSS
- * 2. 打卡時間一律以後端 GAS 伺服器台灣時間為準，前端即時時鐘僅作視覺輔助
- * 3. 一般人員僅能檢視個人資料，員工篩選器僅於後端確認 isAttendanceAdmin === true 時顯示
- * 4. 不綁定 IP、不強制地理圍欄鎖死；GPS 授權遭拒或逾時仍允許順利打卡，僅被動記錄狀態供查核
+ * 2. 打卡時間與 17:00 提醒判斷一律以伺服器校時偏移為準，後端同步強制驗權與近 3 個月邊界
+ * 3. 一般人員不呈現他人名單與任意日期控制項，且管理員功能僅於後端確認 isAttendanceAdmin === true 時開放
  */
 window.AdminAttendance = Object.assign(window.AdminAttendance || {}, {
   state: {
     initialized: false,
     loading: false,
     punching: false,
+    selectedMonth: '',
+    adminQueryMode: 'SINGLE_DAY',
+    singleDate: '',
     startDate: '',
     endDate: '',
     employeeFilter: 'ALL',
     dashboard: null,
     serverOffsetMs: 0,
     clockTimer: null,
+    reminderWatcherTimer: null,
+    loginBootstrapDone: false,
+    reminderChecking: false,
     lastNotice: '',
     lastNoticeType: 'info'
   },
@@ -29,13 +37,19 @@ window.AdminAttendance = Object.assign(window.AdminAttendance || {}, {
     if (this.state.initialized) return;
     this.state.initialized = true;
 
-    const today = this._localDateIso(new Date());
+    const now = new Date();
+    const today = this._localDateIso(now);
+    this.state.singleDate = today;
+    this.state.selectedMonth = today.slice(0, 7);
     this.state.startDate = today.slice(0, 8) + '01';
     this.state.endDate = today;
 
     if (window.AdminCore && typeof AdminCore.onTabActivated === 'function') {
       AdminCore.onTabActivated('tab-attendance', () => this.onActivate());
     }
+
+    // 啟動登入首次上班提醒與傍晚 17:00 下班提醒背景監控
+    this._startReminderWatcher();
   },
 
   onActivate: function() {
@@ -43,11 +57,27 @@ window.AdminAttendance = Object.assign(window.AdminAttendance || {}, {
     this.loadDashboard();
   },
 
+  _isCurrentUserAttAdmin: function() {
+    if (this.state.dashboard && typeof this.state.dashboard.isAttendanceAdmin === 'boolean') {
+      return this.state.dashboard.isAttendanceAdmin;
+    }
+    const admin = window.AdminState && AdminState.admin ? AdminState.admin : null;
+    const perms = window.AdminState && AdminState.permissions ? AdminState.permissions : null;
+    return Boolean(
+      (admin && (admin.attendanceAdmin === true || admin.roleGroup === '超級管理員')) ||
+      (perms && perms.attendanceAdmin === true)
+    );
+  },
+
   _localDateIso: function(d) {
     const y = d.getFullYear();
     const m = String(d.getMonth() + 1).padStart(2, '0');
     const day = String(d.getDate()).padStart(2, '0');
     return `${y}-${m}-${day}`;
+  },
+
+  _getServerNow: function() {
+    return new Date(Date.now() + this.state.serverOffsetMs);
   },
 
   _syncServerClockOffset: function(serverTimeStr) {
@@ -68,7 +98,7 @@ window.AdminAttendance = Object.assign(window.AdminAttendance || {}, {
     const updateClock = () => {
       const el = document.getElementById('att-live-clock');
       if (!el) return;
-      const now = new Date(Date.now() + this.state.serverOffsetMs);
+      const now = this._getServerNow();
       const y = now.getFullYear();
       const mo = String(now.getMonth() + 1).padStart(2, '0');
       const d = String(now.getDate()).padStart(2, '0');
@@ -81,6 +111,245 @@ window.AdminAttendance = Object.assign(window.AdminAttendance || {}, {
     updateClock();
     this.state.clockTimer = setInterval(updateClock, 1000);
   },
+
+  // ================= 每日首次登入提醒上班 ＋ 傍晚 17:00 提醒下班 =================
+
+  _hasActiveSession: function() {
+    return Boolean(
+      window.AdminCore &&
+      typeof AdminCore.getSessionToken === 'function' &&
+      AdminCore.getSessionToken() &&
+      window.AdminState &&
+      AdminState.admin &&
+      AdminState.admin.name
+    );
+  },
+
+  _reminderStorageKey: function(kind, dateIso, empName) {
+    const safeEmp = encodeURIComponent(String(empName || 'staff').trim());
+    return `meya_att_rem_${kind}_${dateIso}_${safeEmp}`;
+  },
+
+  _isReminded: function(kind, dateIso, empName) {
+    try {
+      return localStorage.getItem(this._reminderStorageKey(kind, dateIso, empName)) === '1';
+    } catch (_) {
+      return false;
+    }
+  },
+
+  _markReminded: function(kind, dateIso, empName) {
+    try {
+      localStorage.setItem(this._reminderStorageKey(kind, dateIso, empName), '1');
+    } catch (_) {}
+  },
+
+  _startReminderWatcher: function() {
+    if (this.state.reminderWatcherTimer) clearInterval(this.state.reminderWatcherTimer);
+
+    const tick = async () => {
+      if (!this._hasActiveSession()) {
+        this.state.loginBootstrapDone = false;
+        return;
+      }
+      if (this.state.reminderChecking) return;
+
+      const empName = String(AdminState.admin.name || '').trim();
+      const serverNow = this._getServerNow();
+      const todayIso = this._localDateIso(serverNow);
+      const isAfterFivePm = serverNow.getHours() >= 17;
+
+      // 1. 當天首次登入檢查（尚未打上班卡即跳出提醒）
+      if (!this.state.loginBootstrapDone) {
+        this.state.loginBootstrapDone = true;
+        await this._checkAndShowReminder('MORNING', empName);
+        return;
+      }
+
+      // 2. 傍晚 17:00（含之後）檢查（尚未打下班卡即跳出提醒，同日只跳一次）
+      if (isAfterFivePm && !this._isReminded('EVENING', todayIso, empName)) {
+        await this._checkAndShowReminder('EVENING', empName);
+      }
+    };
+
+    // 前期每 3 秒偵測是否完成登入，登入後改由每 30 秒輕量檢查是否到達 17:00
+    setTimeout(tick, 2200);
+    this.state.reminderWatcherTimer = setInterval(tick, 30000);
+  },
+
+  _checkAndShowReminder: async function(kind, empName) {
+    if (this.state.reminderChecking) return;
+    this.state.reminderChecking = true;
+    try {
+      const res = await AdminCore.apiPost('getAttendanceDashboard', {
+        month: this.state.selectedMonth || this._localDateIso(new Date()).slice(0, 7)
+      });
+      if (!res || res.status !== 'success' || !res.data) return;
+
+      const data = res.data;
+      const today = data.todayStatus || {};
+      const dateIso = String(today.date || this._localDateIso(new Date())).slice(0, 10);
+      const realEmp = String(data.currentEmployee || empName || '').trim();
+
+      if (today.serverTime) {
+        this._syncServerClockOffset(today.serverTime);
+      }
+
+      if (kind === 'MORNING') {
+        if (!today.clockIn && !this._isReminded('MORNING', dateIso, realEmp)) {
+          this._markReminded('MORNING', dateIso, realEmp);
+          this._openAttendanceReminderModal('MORNING', realEmp, today);
+        }
+        // 若首次登入時本身就已經超過 17:00 且已上班未下班，也檢查傍晚提醒
+        const srvNow = this._getServerNow();
+        if (srvNow.getHours() >= 17 && today.clockIn && !today.clockOut && !this._isReminded('EVENING', dateIso, realEmp)) {
+          this._markReminded('EVENING', dateIso, realEmp);
+          this._openAttendanceReminderModal('EVENING', realEmp, today);
+        }
+      } else if (kind === 'EVENING') {
+        const srvNow = this._getServerNow();
+        if (srvNow.getHours() >= 17 && !this._isReminded('EVENING', dateIso, realEmp)) {
+          this._markReminded('EVENING', dateIso, realEmp);
+          if (!today.clockOut) {
+            this._openAttendanceReminderModal('EVENING', realEmp, today);
+          }
+        }
+      }
+    } catch (_) {
+      // 背景提醒靜默容錯，不中斷主要作業
+    } finally {
+      this.state.reminderChecking = false;
+    }
+  },
+
+  _openAttendanceReminderModal: function(kind, empName, todayStatus) {
+    const existing = document.getElementById('att-auto-reminder-modal');
+    if (existing && existing.parentNode) existing.parentNode.removeChild(existing);
+
+    const isMorning = kind === 'MORNING';
+    const punchType = isMorning ? '上班' : '下班';
+
+    const overlay = this._el('div', {
+      id: 'att-auto-reminder-modal',
+      className: 'modal-overlay active',
+      style: { display: 'flex', zIndex: '9999' }
+    });
+    const box = this._el('div', {
+      className: 'modal-box',
+      style: { maxWidth: '460px', width: '92%', borderRadius: '14px', overflow: 'hidden' }
+    });
+
+    const head = this._el('div', {
+      className: 'modal-head',
+      style: {
+        background: isMorning ? '#0f766e' : '#c2410c',
+        color: '#ffffff'
+      }
+    });
+    head.appendChild(this._el('span', { style: { fontWeight: '700' } },
+      isMorning ? '🌅 早安！上班打卡提醒' : '🌇 傍晚 17:00 下班打卡提醒'
+    ));
+    const btnX = this._el('button', {
+      type: 'button',
+      className: 'btn btn-icon-close',
+      style: { color: '#ffffff' }
+    }, '✕');
+    btnX.addEventListener('click', () => overlay.remove());
+    head.appendChild(btnX);
+    box.appendChild(head);
+
+    const body = this._el('div', { className: 'edit-modal-body', style: { padding: '20px' } });
+    body.appendChild(this._el('div', {
+      style: { fontSize: '16px', fontWeight: '700', color: '#0f172a', marginBottom: '8px' }
+    }, isMorning
+      ? `${empName} 您好，今天尚未完成「上班打卡」喔！`
+      : `${empName} 您好，現在已達傍晚 17:00，下班前記得打「下班卡」！`
+    ));
+
+    const detailMsg = isMorning
+      ? `今日日期：${(todayStatus && todayStatus.date) || this._localDateIso(this._getServerNow())}。您可直接點選下方按鈕立即完成上班打卡，或前往出缺勤系統查看紀錄。`
+      : `今日上班打卡：${(todayStatus && todayStatus.clockIn) || '尚未紀錄'} ｜ 下班打卡：尚未紀錄。若準備下班，請記得點擊打卡以利正確計算工時。`;
+    body.appendChild(this._el('p', {
+      style: { fontSize: '13.5px', color: '#475569', lineHeight: '1.65', margin: '0 0 14px 0' }
+    }, detailMsg));
+
+    const statusLine = this._el('div', {
+      style: { fontSize: '13px', fontWeight: '600', color: '#1e40af', display: 'none', marginBottom: '8px' }
+    });
+    body.appendChild(statusLine);
+    box.appendChild(body);
+
+    const foot = this._el('div', {
+      className: 'modal-foot',
+      style: { justifyContent: 'flex-end', gap: '8px', flexWrap: 'wrap' }
+    });
+
+    const btnLater = this._el('button', { type: 'button', className: 'btn btn-outline' }, '稍後再說');
+    btnLater.addEventListener('click', () => overlay.remove());
+
+    const btnGoPage = this._el('button', { type: 'button', className: 'btn btn-info' }, '📍 前往打卡頁面');
+    btnGoPage.addEventListener('click', () => {
+      overlay.remove();
+      if (window.AdminCore && typeof AdminCore.activateTab === 'function') {
+        AdminCore.activateTab('tab-attendance');
+      }
+    });
+
+    const btnQuickPunch = this._el('button', {
+      type: 'button',
+      className: isMorning ? 'btn btn-success' : 'btn btn-warning'
+    }, isMorning ? '🟢 立即上班打卡' : '🌙 立即下班打卡');
+
+    btnQuickPunch.addEventListener('click', async () => {
+      btnQuickPunch.disabled = true;
+      btnLater.disabled = true;
+      btnGoPage.disabled = true;
+      statusLine.style.display = 'block';
+      statusLine.style.color = '#1e40af';
+      statusLine.textContent = `⏳ 正在寫入「${punchType}」打卡紀錄...`;
+      try {
+        const gps = await this._capturePassiveGps();
+        const res = await AdminCore.apiPost('clockPunch', {
+          punchType: punchType,
+          lat: gps.lat,
+          lng: gps.lng,
+          note: isMorning ? '首次登入提醒打卡' : '17:00 提醒下班打卡'
+        });
+        if (res.status !== 'success') {
+          if (AdminCore.handleAuthFailure(res.message)) { overlay.remove(); return; }
+          throw new Error(res.message || '打卡失敗');
+        }
+        const d = res.data || {};
+        if (isMorning && typeof AdminCore.dismissMissedClockInToast === 'function') {
+          AdminCore.dismissMissedClockInToast();
+        }
+        statusLine.style.color = '#15803d';
+        statusLine.textContent = `✅ 「${punchType}」打卡完成！時間：${d.serverTime || ''}`;
+        this._setNotice(`✅ 「${punchType}」打卡成功！伺服器時間：${d.serverTime || ''}`, 'success');
+        setTimeout(() => {
+          overlay.remove();
+          if (window.AdminState && AdminState.activeTabId === 'tab-attendance') {
+            this.loadDashboard();
+          }
+        }, 1200);
+      } catch (err) {
+        statusLine.style.color = '#b91c1c';
+        statusLine.textContent = '❌ 打卡失敗：' + err.message;
+        btnQuickPunch.disabled = false;
+        btnLater.disabled = false;
+        btnGoPage.disabled = false;
+      }
+    });
+
+    foot.appendChild(btnLater);
+    foot.appendChild(btnGoPage);
+    foot.appendChild(btnQuickPunch);
+    box.appendChild(foot);
+    overlay.appendChild(box);
+    document.body.appendChild(overlay);
+  },
+
+  // ================= 通用 DOM 建構與資料載入 =================
 
   _el: function(tag, attrs, text) {
     const node = document.createElement(tag);
@@ -101,6 +370,28 @@ window.AdminAttendance = Object.assign(window.AdminAttendance || {}, {
     this.state.lastNoticeType = type || 'info';
   },
 
+  _buildQueryPayload: function() {
+    const isAdmin = this._isCurrentUserAttAdmin();
+    if (!isAdmin) {
+      return {
+        month: this.state.selectedMonth || this._localDateIso(new Date()).slice(0, 7)
+      };
+    }
+    if (this.state.adminQueryMode === 'SINGLE_DAY') {
+      const d = this.state.singleDate || this._localDateIso(new Date());
+      return {
+        startDate: d,
+        endDate: d,
+        employeeName: this.state.employeeFilter || 'ALL'
+      };
+    }
+    return {
+      startDate: this.state.startDate,
+      endDate: this.state.endDate,
+      employeeName: this.state.employeeFilter || 'ALL'
+    };
+  },
+
   loadDashboard: async function() {
     const root = document.getElementById('attendance-root');
     if (!root) return;
@@ -117,16 +408,15 @@ window.AdminAttendance = Object.assign(window.AdminAttendance || {}, {
     }
 
     try {
-      const res = await AdminCore.apiPost('getAttendanceDashboard', {
-        startDate: this.state.startDate,
-        endDate: this.state.endDate,
-        employeeName: this.state.employeeFilter || 'ALL'
-      });
+      const res = await AdminCore.apiPost('getAttendanceDashboard', this._buildQueryPayload());
       if (res.status !== 'success') {
         if (AdminCore.handleAuthFailure(res.message)) return;
         throw new Error(res.message || '載入出缺勤資料失敗');
       }
       this.state.dashboard = res.data || {};
+      if (this.state.dashboard.selectedMonth) {
+        this.state.selectedMonth = this.state.dashboard.selectedMonth;
+      }
       if (this.state.dashboard.todayStatus && this.state.dashboard.todayStatus.serverTime) {
         this._syncServerClockOffset(this.state.dashboard.todayStatus.serverTime);
       }
@@ -246,16 +536,10 @@ window.AdminAttendance = Object.assign(window.AdminAttendance || {}, {
 
     root.textContent = '';
 
-    // 1. 今日快速打卡與雙檢核狀態卡
     root.appendChild(this._buildPunchCard(data));
-
-    // 2. 查詢區間與篩選列
     root.appendChild(this._buildFilterBar(data));
-
-    // 3. 勞基法工時與三色燈號 KPI 卡片
     root.appendChild(this._buildKpiGrid(data));
 
-    // 4. 每日明細清單掛載區（由 admin-attendance-p2.js 渲染）
     const detailSlot = this._el('div', { id: 'att-daily-details-slot' });
     root.appendChild(detailSlot);
     if (typeof this.renderDailyDetailsSection === 'function') {
@@ -269,7 +553,6 @@ window.AdminAttendance = Object.assign(window.AdminAttendance || {}, {
     const today = data.todayStatus || {};
     const card = this._el('div', { className: 'card', style: { marginBottom: '16px' } });
 
-    // 標頭列：員工身分 ＋ 伺服器即時時鐘
     const head = this._el('div', {
       className: 'card-head',
       style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px' }
@@ -284,7 +567,7 @@ window.AdminAttendance = Object.assign(window.AdminAttendance || {}, {
     leftInfo.appendChild(titleRow);
 
     leftInfo.appendChild(this._el('p', { className: 'card-desc', style: { marginTop: '4px' } },
-      `目前登入：${data.currentEmployee || '-'} ｜ 今日系統操作軌跡：${Number(today.opCount || 0)} 筆 ｜ 不鎖 IP、不鎖地理圍欄，僅被動記錄位置`
+      `目前登入：${data.currentEmployee || '-'} ｜ 今日系統操作軌跡：${Number(today.opCount || 0)} 筆 ｜ 首次登入自動提醒上班、17:00 自動提醒下班`
     ));
     head.appendChild(leftInfo);
 
@@ -302,7 +585,6 @@ window.AdminAttendance = Object.assign(window.AdminAttendance || {}, {
     head.appendChild(clockWrap);
     card.appendChild(head);
 
-    // 動作回報訊息列
     if (this.state.lastNotice) {
       const palette = this.state.lastNoticeType === 'error'
         ? { bg: '#fef2f2', bd: '#fca5a5', fg: '#991b1b' }
@@ -318,7 +600,6 @@ window.AdminAttendance = Object.assign(window.AdminAttendance || {}, {
       }, this.state.lastNotice));
     }
 
-    // 忘記上班打卡警告
     if (today.missedClockInAlert === true) {
       const warn = this._el('div', {
         style: {
@@ -339,7 +620,6 @@ window.AdminAttendance = Object.assign(window.AdminAttendance || {}, {
       card.appendChild(warn);
     }
 
-    // 午間智慧閒置偵測：下午復工一鍵補登午休提醒
     if (today.noonIdlePrompt) {
       const np = today.noonIdlePrompt;
       const noonBox = this._el('div', {
@@ -359,7 +639,6 @@ window.AdminAttendance = Object.assign(window.AdminAttendance || {}, {
       card.appendChild(noonBox);
     }
 
-    // 4 顆平板友善打卡大按鈕
     const btnGrid = this._el('div', {
       style: {
         display: 'grid',
@@ -402,7 +681,6 @@ window.AdminAttendance = Object.assign(window.AdminAttendance || {}, {
     });
     card.appendChild(btnGrid);
 
-    // 選填打卡備註列
     const noteRow = this._el('div', { style: { display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' } });
     noteRow.appendChild(this._el('input', {
       type: 'text',
@@ -418,66 +696,154 @@ window.AdminAttendance = Object.assign(window.AdminAttendance || {}, {
 
   _buildFilterBar: function(data) {
     const card = this._el('div', { className: 'card', style: { marginBottom: '16px', padding: '14px 16px' } });
-    const bar = this._el('div', { style: { display: 'flex', flexWrap: 'wrap', gap: '10px', alignItems: 'center', justifyContent: 'space-between' } });
+    const bar = this._el('div', {
+      style: { display: 'flex', flexWrap: 'wrap', gap: '10px', alignItems: 'center', justifyContent: 'space-between' }
+    });
 
-    const left = this._el('div', { style: { display: 'flex', flexWrap: 'wrap', gap: '8px', alignItems: 'center' } });
-    left.appendChild(this._el('label', { style: { fontSize: '13px', fontWeight: '600', color: '#334155' } }, '查詢區間：'));
+    // === 一般人員介面：僅限按「月份」查詢本人近 3 個月完整每日明細 ===
+    if (data.isAttendanceAdmin !== true) {
+      const left = this._el('div', { style: { display: 'flex', flexWrap: 'wrap', gap: '8px', alignItems: 'center' } });
+      left.appendChild(this._el('label', { style: { fontSize: '13px', fontWeight: '700', color: '#334155' } }, '查詢月份（本人近 3 個月）：'));
 
-    const inpStart = this._el('input', { type: 'date', className: 'input-ctrl', value: this.state.startDate });
-    inpStart.addEventListener('change', () => { this.state.startDate = inpStart.value; });
-    left.appendChild(inpStart);
+      const allowed = Array.isArray(data.allowedMonths) && data.allowedMonths.length > 0
+        ? data.allowedMonths
+        : [this.state.selectedMonth || this._localDateIso(new Date()).slice(0, 7)];
 
-    left.appendChild(this._el('span', { style: { color: '#64748b' } }, '～'));
-
-    const inpEnd = this._el('input', { type: 'date', className: 'input-ctrl', value: this.state.endDate });
-    inpEnd.addEventListener('change', () => { this.state.endDate = inpEnd.value; });
-    left.appendChild(inpEnd);
-
-    // 快捷區間按鈕
-    const makeQuickBtn = (label, calcFn) => {
-      const b = this._el('button', { type: 'button', className: 'btn btn-outline btn-xs' }, label);
-      b.addEventListener('click', () => {
-        const range = calcFn();
-        this.state.startDate = range.start;
-        this.state.endDate = range.end;
+      const monthLabels = ['本月', '上個月', '前 2 個月'];
+      const selMonth = this._el('select', { className: 'input-ctrl', id: 'att-personal-month-select' });
+      allowed.forEach((ym, idx) => {
+        const tag = monthLabels[idx] ? `（${monthLabels[idx]}）` : '';
+        selMonth.appendChild(this._el('option', { value: ym }, `${ym}${tag}`));
+      });
+      selMonth.value = allowed.indexOf(this.state.selectedMonth) !== -1 ? this.state.selectedMonth : allowed[0];
+      selMonth.addEventListener('change', () => {
+        this.state.selectedMonth = selMonth.value;
         this.loadDashboard();
       });
-      return b;
-    };
+      left.appendChild(selMonth);
 
-    left.appendChild(makeQuickBtn('本月', () => {
-      const d = new Date();
-      return { start: this._localDateIso(new Date(d.getFullYear(), d.getMonth(), 1)), end: this._localDateIso(d) };
-    }));
-    left.appendChild(makeQuickBtn('上月', () => {
-      const d = new Date();
-      return {
-        start: this._localDateIso(new Date(d.getFullYear(), d.getMonth() - 1, 1)),
-        end: this._localDateIso(new Date(d.getFullYear(), d.getMonth(), 0))
-      };
-    }));
-    left.appendChild(makeQuickBtn('近 7 天', () => {
-      const d = new Date();
-      const s = new Date(d.getTime() - 6 * 86400000);
-      return { start: this._localDateIso(s), end: this._localDateIso(d) };
-    }));
-
-    // 員工篩選器：僅老闆／會計（isAttendanceAdmin）可切換全部員工
-    if (data.isAttendanceAdmin === true) {
-      const selEmp = this._el('select', { className: 'input-ctrl' });
-      const optAll = this._el('option', { value: 'ALL' }, '全部員工');
-      selEmp.appendChild(optAll);
-      (data.employeeOptions || []).forEach(name => {
-        const opt = this._el('option', { value: name }, name);
-        selEmp.appendChild(opt);
-      });
-      selEmp.value = this.state.employeeFilter || 'ALL';
-      selEmp.addEventListener('change', () => {
-        this.state.employeeFilter = selEmp.value;
+      const btnQuery = this._el('button', { type: 'button', className: 'btn btn-primary' }, '🔍 查詢整月紀錄');
+      btnQuery.addEventListener('click', () => {
+        this.state.selectedMonth = selMonth.value;
         this.loadDashboard();
       });
-      left.appendChild(selEmp);
+      left.appendChild(btnQuery);
+      bar.appendChild(left);
+
+      const right = this._el('div');
+      right.appendChild(this._el('span', {
+        className: 'pill pill-new',
+        style: { fontSize: '12px' }
+      }, '🔒 個人最多查詢近 3 個月，整月每日列出（無打卡標示「無紀錄」）'));
+      bar.appendChild(right);
+
+      card.appendChild(bar);
+      return card;
     }
+
+    // === 老闆／會計／超級管理員介面：雙模式（指定單日全員 vs 指定日期區間＋指定人員） ===
+    const left = this._el('div', { style: { display: 'flex', flexWrap: 'wrap', gap: '8px', alignItems: 'center' } });
+
+    const modeWrap = this._el('div', { style: { display: 'inline-flex', gap: '4px', marginRight: '4px' } });
+    const btnModeDay = this._el('button', {
+      type: 'button',
+      className: this.state.adminQueryMode === 'SINGLE_DAY' ? 'btn btn-primary btn-xs' : 'btn btn-outline btn-xs'
+    }, '📅 指定單日（當天全員）');
+    btnModeDay.addEventListener('click', () => {
+      this.state.adminQueryMode = 'SINGLE_DAY';
+      this.loadDashboard();
+    });
+
+    const btnModeRange = this._el('button', {
+      type: 'button',
+      className: this.state.adminQueryMode === 'RANGE' ? 'btn btn-primary btn-xs' : 'btn btn-outline btn-xs'
+    }, '📆 指定區間／指定人員');
+    btnModeRange.addEventListener('click', () => {
+      this.state.adminQueryMode = 'RANGE';
+      this.loadDashboard();
+    });
+    modeWrap.appendChild(btnModeDay);
+    modeWrap.appendChild(btnModeRange);
+    left.appendChild(modeWrap);
+
+    if (this.state.adminQueryMode === 'SINGLE_DAY') {
+      const inpDay = this._el('input', { type: 'date', className: 'input-ctrl', value: this.state.singleDate });
+      inpDay.addEventListener('change', () => {
+        this.state.singleDate = inpDay.value || this._localDateIso(new Date());
+        this.loadDashboard();
+      });
+      left.appendChild(inpDay);
+
+      const btnToday = this._el('button', { type: 'button', className: 'btn btn-outline btn-xs' }, '今天全員');
+      btnToday.addEventListener('click', () => {
+        this.state.singleDate = this._localDateIso(this._getServerNow());
+        this.state.employeeFilter = 'ALL';
+        this.loadDashboard();
+      });
+      left.appendChild(btnToday);
+
+      const btnYest = this._el('button', { type: 'button', className: 'btn btn-outline btn-xs' }, '昨天全員');
+      btnYest.addEventListener('click', () => {
+        const y = new Date(this._getServerNow().getTime() - 86400000);
+        this.state.singleDate = this._localDateIso(y);
+        this.state.employeeFilter = 'ALL';
+        this.loadDashboard();
+      });
+      left.appendChild(btnYest);
+    } else {
+      const inpStart = this._el('input', { type: 'date', className: 'input-ctrl', value: this.state.startDate });
+      inpStart.addEventListener('change', () => { this.state.startDate = inpStart.value; });
+      left.appendChild(inpStart);
+
+      left.appendChild(this._el('span', { style: { color: '#64748b' } }, '～'));
+
+      const inpEnd = this._el('input', { type: 'date', className: 'input-ctrl', value: this.state.endDate });
+      inpEnd.addEventListener('change', () => { this.state.endDate = inpEnd.value; });
+      left.appendChild(inpEnd);
+
+      const makeQuickBtn = (label, calcFn) => {
+        const b = this._el('button', { type: 'button', className: 'btn btn-outline btn-xs' }, label);
+        b.addEventListener('click', () => {
+          const range = calcFn();
+          this.state.startDate = range.start;
+          this.state.endDate = range.end;
+          this.loadDashboard();
+        });
+        return b;
+      };
+
+      left.appendChild(makeQuickBtn('本月', () => {
+        const d = this._getServerNow();
+        return {
+          start: this._localDateIso(new Date(d.getFullYear(), d.getMonth(), 1)),
+          end: this._localDateIso(new Date(d.getFullYear(), d.getMonth() + 1, 0))
+        };
+      }));
+      left.appendChild(makeQuickBtn('上月', () => {
+        const d = this._getServerNow();
+        return {
+          start: this._localDateIso(new Date(d.getFullYear(), d.getMonth() - 1, 1)),
+          end: this._localDateIso(new Date(d.getFullYear(), d.getMonth(), 0))
+        };
+      }));
+      left.appendChild(makeQuickBtn('近 7 天', () => {
+        const d = this._getServerNow();
+        const s = new Date(d.getTime() - 6 * 86400000);
+        return { start: this._localDateIso(s), end: this._localDateIso(d) };
+      }));
+    }
+
+    const selEmp = this._el('select', { className: 'input-ctrl' });
+    selEmp.appendChild(this._el('option', { value: 'ALL' }, '全部管理員／員工'));
+    (data.employeeOptions || []).forEach(name => {
+      selEmp.appendChild(this._el('option', { value: name }, name));
+    });
+    selEmp.value = this.state.employeeFilter || 'ALL';
+    selEmp.addEventListener('change', () => {
+      this.state.employeeFilter = selEmp.value;
+      this.loadDashboard();
+    });
+    left.appendChild(selEmp);
 
     const btnSearch = this._el('button', { type: 'button', className: 'btn btn-primary' }, '🔍 查詢出缺勤');
     btnSearch.addEventListener('click', () => this.loadDashboard());
@@ -485,11 +851,9 @@ window.AdminAttendance = Object.assign(window.AdminAttendance || {}, {
     bar.appendChild(left);
 
     const right = this._el('div', { style: { display: 'flex', gap: '8px', alignItems: 'center' } });
-    if (data.isAttendanceAdmin === true || (window.AdminCore && AdminCore.hasPermission('website'))) {
-      const btnInit = this._el('button', { type: 'button', className: 'btn btn-outline btn-xs' }, '⚙️ 初始化出缺勤分頁');
-      btnInit.addEventListener('click', () => this.handleInitSchema());
-      right.appendChild(btnInit);
-    }
+    const btnInit = this._el('button', { type: 'button', className: 'btn btn-outline btn-xs' }, '⚙️ 初始化出缺勤分頁');
+    btnInit.addEventListener('click', () => this.handleInitSchema());
+    right.appendChild(btnInit);
     bar.appendChild(right);
 
     card.appendChild(bar);
