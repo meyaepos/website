@@ -1,8 +1,45 @@
 // =========================================================================
+// 檔案路徑：GitHub / js/admin/inventory/admin-labels-p2.js
 // AdminLabels — 模組拆分檔 Part 2/4 (admin-labels-p2.js)
 // 載入順序無關：自動合併至 window.AdminLabels
+// 2026-12-29 升級：新增標籤機校準與版型參數「預設鎖定／手動解鎖」防誤觸機制
 // =========================================================================
 window.AdminLabels = Object.assign(window.AdminLabels || {}, {
+  calibrationLocked: true,
+
+  applyCalibrationLockState: function() {
+    const locked = this.calibrationLocked !== false;
+    const panel = document.getElementById('label-calibration-panel');
+    const lockBtn = document.getElementById('btn-toggle-label-cfg-lock');
+    const saveBtn = document.getElementById('btn-save-label-cfg');
+
+    if (panel) {
+      panel.classList.toggle('label-cal-locked', locked);
+      panel.querySelectorAll('input, select, textarea, button').forEach(el => {
+        el.disabled = locked;
+      });
+    }
+    if (saveBtn) {
+      saveBtn.disabled = locked;
+    }
+    if (lockBtn) {
+      lockBtn.textContent = locked ? '🔒 已鎖定（點此解鎖調整）' : '🔓 已解鎖（點此重新鎖定）';
+      lockBtn.classList.toggle('btn-warning', locked);
+      lockBtn.classList.toggle('btn-outline', !locked);
+    }
+  },
+
+  toggleCalibrationLock: function() {
+    if (this.calibrationLocked !== false) {
+      const ok = confirm('🔓 確定要解鎖「標籤機校準與版型設定」嗎？\n調整完成並儲存後，系統將自動重新鎖定以防日常誤觸。');
+      if (!ok) return;
+      this.calibrationLocked = false;
+    } else {
+      this.calibrationLocked = true;
+    }
+    this.applyCalibrationLockState();
+  },
+
   bindEvents: function() {
     const fieldIds = [
       'lbl-printer-type', 'lbl-layout-mode', 'lbl-width', 'lbl-top-blank',
@@ -14,13 +51,34 @@ window.AdminLabels = Object.assign(window.AdminLabels || {}, {
     fieldIds.forEach(id => {
       const el = document.getElementById(id);
       if (el) {
-        el.addEventListener('input', () => this.readSettingsFromForm());
-        el.addEventListener('change', () => this.readSettingsFromForm());
+        el.addEventListener('input', () => {
+          if (this.calibrationLocked !== false) return;
+          this.readSettingsFromForm();
+        });
+        el.addEventListener('change', () => {
+          if (this.calibrationLocked !== false) return;
+          this.readSettingsFromForm();
+        });
       }
     });
 
+    const lockBtn = document.getElementById('btn-toggle-label-cfg-lock');
+    if (lockBtn) {
+      lockBtn.addEventListener('click', () => this.toggleCalibrationLock());
+    }
+
     const saveCfgBtn = document.getElementById('btn-save-label-cfg');
-    if (saveCfgBtn) saveCfgBtn.addEventListener('click', () => this.saveCalibrationConfig());
+    if (saveCfgBtn) {
+      saveCfgBtn.addEventListener('click', async () => {
+        if (this.calibrationLocked !== false) return;
+        await this.saveCalibrationConfig();
+        this.calibrationLocked = true;
+        this.applyCalibrationLockState();
+      });
+    }
+
+    // 預設啟動即鎖定校準表單，避免滑動或點擊誤改尺寸參數
+    this.applyCalibrationLockState();
 
     // 搜尋與勾選入庫區（支援直接掃描 QR Code 立即帶出）
     const searchInput = document.getElementById('lbl-search-input');
@@ -75,7 +133,6 @@ window.AdminLabels = Object.assign(window.AdminLabels || {}, {
         const parsed = typeof configObj.label_config === 'string'
           ? JSON.parse(configObj.label_config)
           : configObj.label_config;
-        // 僅載入 v2 以上之純 QR 設定；舊版 1D 50×25mm 設定自動升級為新版 40×45mm 預切預設
         if (parsed && Number(parsed.version) >= this.SCHEMA_VERSION) {
           this.settings = { ...this.settings, ...parsed };
         }
@@ -87,6 +144,7 @@ window.AdminLabels = Object.assign(window.AdminLabels || {}, {
     this.queueCheckedSet.clear();
 
     this.syncFormFromSettings();
+    this.applyCalibrationLockState();
     this.populateBackupDropdown();
     this.renderSearchList();
     this.renderQueue();
@@ -196,7 +254,6 @@ window.AdminLabels = Object.assign(window.AdminLabels || {}, {
       const tr = document.createElement('tr');
       if (alreadyInDb) tr.className = 'lbl-row-in-db';
 
-      // 1. Checkbox
       const tdChk = document.createElement('td');
       const chk = document.createElement('input');
       chk.type = 'checkbox';
@@ -204,7 +261,6 @@ window.AdminLabels = Object.assign(window.AdminLabels || {}, {
       chk.checked = isChecked;
       tdChk.appendChild(chk);
 
-      // 2. ID + 類別 + 在庫標籤
       const tdId = document.createElement('td');
       const strongId = document.createElement('strong');
       strongId.textContent = this.normalizeScanCode(pid);
@@ -224,16 +280,13 @@ window.AdminLabels = Object.assign(window.AdminLabels || {}, {
         tdId.appendChild(dbPill);
       }
 
-      // 3. 品名
       const tdName = document.createElement('td');
       tdName.textContent = String(p.name || '');
 
-      // 4. 售價
       const tdPrice = document.createElement('td');
       const priceNum = Number(p.price || 0);
       tdPrice.textContent = priceNum > 0 ? 'NT$ ' + priceNum.toLocaleString() : '—';
 
-      // 5. 張數
       const tdQty = document.createElement('td');
       const qtyInput = document.createElement('input');
       qtyInput.type = 'number';
@@ -244,7 +297,6 @@ window.AdminLabels = Object.assign(window.AdminLabels || {}, {
       qtyInput.value = String(qtyVal);
       tdQty.appendChild(qtyInput);
 
-      // 6. 操作按鈕
       const tdAct = document.createElement('td');
       tdAct.style.whiteSpace = 'nowrap';
 
@@ -390,8 +442,5 @@ window.AdminLabels = Object.assign(window.AdminLabels || {}, {
       if (batchBtn) batchBtn.textContent = prevText;
       this.updateBatchAddButton();
     }
-  },
-
-  // ================= 3. 雲端待印清單渲染、改張數與批量刪除 =================
-
+  }
 });
