@@ -147,7 +147,20 @@
         </div>
       </div>
 
-      <!-- 主分類 4：形象網站（超級管理員限定） -->
+      <!-- 主分類 4：出缺勤打卡系統（所有已登入人員可用；一般人員僅查本人） -->
+      <div class="nav-accordion-group" data-nav-group="attendance">
+        <button type="button" class="nav-accordion-btn" aria-expanded="false">
+          <span>⏱️ 出缺勤打卡系統</span>
+          <span class="nav-accordion-chevron" aria-hidden="true">▸</span>
+        </button>
+        <div class="nav-accordion-panel">
+          <div class="nav-item" data-tab="tab-attendance" data-group-label="出缺勤打卡系統">
+            <span>出缺勤打卡與每日明細</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- 主分類 5：形象網站（超級管理員限定） -->
       <div class="nav-accordion-group" data-nav-group="website">
         <button type="button" class="nav-accordion-btn" aria-expanded="false">
           <span>🌐 形象網站</span>
@@ -178,7 +191,7 @@
         </div>
       </div>
 
-      <!-- 主分類 5：報表系統（超級管理員限定） -->
+      <!-- 主分類 6：報表系統（超級管理員限定） -->
       <div class="nav-accordion-group" data-nav-group="reports">
         <button type="button" class="nav-accordion-btn" aria-expanded="false">
           <span>📊 報表系統</span>
@@ -588,7 +601,15 @@
           </div>
         </section>
 
-        <!-- ==================== 4. 形象網站群組（超級管理員限定） ==================== -->
+        <!-- ==================== 4. 出缺勤打卡系統群組（所有已登入人員可用） ==================== -->
+
+        <section id="tab-attendance" class="tab-panel">
+          <div id="attendance-root">
+            <div class="card"><div class="card-body" style="padding:24px; color:#64748b;">載入出缺勤打卡系統中...</div></div>
+          </div>
+        </section>
+
+        <!-- ==================== 5. 形象網站群組（超級管理員限定） ==================== -->
 
         <section id="tab-products" class="tab-panel">
           <div class="kpi-grid">
@@ -790,7 +811,7 @@
           </div>
         </section>
 
-        <!-- ==================== 5. 報表系統群組（超級管理員限定） ==================== -->
+        <!-- ==================== 6. 報表系統群組（超級管理員限定） ==================== -->
 
         <section id="tab-rpt-boss" class="tab-panel">
           <div class="card" id="rpt-boss-root">
@@ -1128,17 +1149,17 @@
     </div>
   </div>
 
-  <!-- 彈窗 6：安全批量自動抓圖歸檔上架（支援逐筆勾選） -->
+  <!-- 彈窗 6：安全一鍵自動抓圖歸檔上架警示與進度視窗 -->
   <div id="auto-bind-modal" class="modal-overlay">
     <div class="modal-box" style="max-width:680px;">
       <div class="modal-head">
-        <span>🤖 安全批量自動抓圖歸檔上架（可逐筆勾選確認）</span>
+        <span>🤖 安全批量自動抓圖歸檔上架（防誤上架安全檢查）</span>
         <button id="btn-close-autobind-x" class="btn btn-icon-close">✕</button>
       </div>
       <div class="edit-modal-body" style="padding:20px;">
         <div style="background:#fef2f2; border:1px solid #fecaca; color:#991b1b; padding:12px 14px; border-radius:6px; font-size:13px; line-height:1.7; margin-bottom:14px;">
           <strong>⚠️ 安全警示與嚴格範圍鎖定：</strong><br>
-          僅列出「從未上架官網」且「尚無任何已綁定圖片」之商品；曾下架或已上架商品前後端雙重排除。請勾選本次要執行自動抓圖歸檔的商品。
+          僅抓取「從未上架官網」且「尚無任何已綁定圖片」之商品；曾下架或已上架商品前後端雙重排除。
         </div>
         <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
           <div id="auto-bind-summary" style="font-size:13px; color:#334155;"></div>
@@ -1164,7 +1185,7 @@
   <script src="./js/config.js?v=20261209d"></script>
   <script src="./js/scanner-engine.js?v=20261209d"></script>
   <script src="./js/location-widget.js?v=20261209d"></script>
-  <script src="./js/admin/admin-core.js?v=20261229a"></script>
+  <script src="./js/admin/admin-core.js?v=20261229d"></script>
   <script src="./js/admin/admin-auth.js?v=20261215a"></script>
   <script src="./js/admin/admin-products.js?v=20261215d"></script>
   <script src="./js/admin/admin-products-p2.js?v=20261229a"></script>
@@ -1179,9 +1200,9 @@
   <script src="./js/admin/inventory/admin-inventory.js?v=20261215d"></script>
   <script src="./js/admin/inventory/admin-inventory-p2.js?v=20261215d"></script>
   <script src="./js/admin/inventory/admin-inventory-p3.js?v=20261215d"></script>
-  <script src="./js/admin/inventory/admin-inventory-ops.js?v=20261215d"></script>
-  <script src="./js/admin/inventory/admin-inventory-ops-p2.js?v=20261215d"></script>
-  <script src="./js/admin/inventory/admin-inventory-ops-p3.js?v=20261215d"></script>
+  <script src="./js/admin/inventory/admin-inventory-ops.js?v=20261229d"></script>
+  <script src="./js/admin/inventory/admin-inventory-ops-p2.js?v=20261229d"></script>
+  <script src="./js/admin/inventory/admin-inventory-ops-p3.js?v=20261229d"></script>
   <script src="./js/admin/inventory/admin-transfers.js?v=20261215d"></script>
   <script src="./js/admin/inventory/admin-transfers-p2.js?v=20261215d"></script>
   <script src="./js/admin/inventory/admin-transfers-p3.js?v=20261215d"></script>
@@ -1195,9 +1216,9 @@
   <script src="./js/admin/crm/admin-crm-p4.js?v=20261215d"></script>
   <script src="./js/admin/crm/admin-crm-modals.js?v=20261215d"></script>
   <script src="./js/admin/crm/admin-crm-modals-p2.js?v=20261215d"></script>
-  <script src="./js/admin/pos/admin-pos.js?v=20261215d"></script>
-  <script src="./js/admin/pos/admin-pos-p2.js?v=20261215d"></script>
-  <script src="./js/admin/pos/admin-pos-p3.js?v=20261215d"></script>
+  <script src="./js/admin/pos/admin-pos.js?v=20261229d"></script>
+  <script src="./js/admin/pos/admin-pos-p2.js?v=20261229d"></script>
+  <script src="./js/admin/pos/admin-pos-p3.js?v=20261229d"></script>
   <script src="./js/admin/pos/admin-pos-p4.js?v=20261215d"></script>
   <script src="./js/admin/pos/admin-pos-orders.js?v=20261215d"></script>
   <script src="./js/admin/pos/admin-pos-orders-p2.js?v=20261215d"></script>
@@ -1205,10 +1226,12 @@
   <script src="./js/admin/pos/admin-pos-returns.js?v=20261215d"></script>
   <script src="./js/admin/pos/admin-pos-returns-p2.js?v=20261215d"></script>
   <script src="./js/admin/pos/admin-pos-cash.js?v=20261209d"></script>
-  <script src="./js/admin/reports/admin-reports.js?v=20261215d"></script>
-  <script src="./js/admin/reports/admin-reports-p2.js?v=20261215d"></script>
+  <script src="./js/admin/reports/admin-reports.js?v=20261229d"></script>
+  <script src="./js/admin/reports/admin-reports-p2.js?v=20261229d"></script>
   <script src="./js/admin/reports/admin-archive.js?v=20261209d"></script>
   <script src="./js/admin/admin-site.js?v=20261209d"></script>
   <script src="./js/admin/admin-staff-auth.js?v=20261215a"></script>
+  <script src="./js/admin/attendance/admin-attendance.js?v=20261229d"></script>
+  <script src="./js/admin/attendance/admin-attendance-p2.js?v=20261229d"></script>
 </body>
 </html>
