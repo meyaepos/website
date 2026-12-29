@@ -5,10 +5,13 @@
  * 1. 全程採用純 DOM (createElement + textContent) 渲染動態商品、分類與錯誤提示，杜絕 XSS
  * 2. 自癒補載僅允許固定站內相對路徑 ./js/site-common.js，不接受任何外部或使用者輸入來源
  * 3. 商品彈窗、縮圖列與 2K 燈箱統一委派予 MeyaSite，同步套用純中文規格白名單與 https:// 圖片檢查
+ *
+ * 2026-12-29 升級：
+ * - 手機端點開搜尋、聚焦搜尋框、輸入關鍵字或帶入 ?q= 搜尋時，自動收合左側分類欄，讓會員直接檢視商品結果不被遮擋
  */
 (function() {
   const PAGE_SIZE = 48;
-  const COMMON_SCRIPT_SRC = './js/site-common.js?v=20261215d';
+  const COMMON_SCRIPT_SRC = './js/site-common.js?v=20261229a';
   const H = window.MeyaProductsHelpers || {};
   const IP_CATEGORY_NAME = H.IP_CATEGORY_NAME || '品牌授權IP商品';
   const LUXURY_VIRTUAL_NAME = H.LUXURY_VIRTUAL_NAME || '輕奢銀耀系列';
@@ -47,6 +50,20 @@
 
   function getSite() {
     return window.MeyaSite;
+  }
+
+  /**
+   * 手機端自動收合左側分類欄（點選分類、點開搜尋、輸入關鍵字時統一呼叫）
+   */
+  function collapseMobileSidebar() {
+    const sidebar = document.getElementById('shop-sidebar');
+    const toggleBtn = document.getElementById('btn-mobile-cat-toggle');
+    if (sidebar && sidebar.classList.contains('mobile-open')) {
+      sidebar.classList.remove('mobile-open');
+    }
+    if (toggleBtn) {
+      toggleBtn.setAttribute('aria-expanded', 'false');
+    }
   }
 
   // ================= 0. 舊快取 HTML 自癒補載（避免老顧客卡在「讀取中」） =================
@@ -198,12 +215,7 @@
     if (bcCurrent) bcCurrent.textContent = displayLabel;
     if (mobileLabel) mobileLabel.textContent = activeParentCat === 'ALL' ? '全部商品' : (activeChildCat || activeParentCat);
 
-    const sidebar = document.getElementById('shop-sidebar');
-    const toggleBtn = document.getElementById('btn-mobile-cat-toggle');
-    if (sidebar && sidebar.classList.contains('mobile-open')) {
-      sidebar.classList.remove('mobile-open');
-      if (toggleBtn) toggleBtn.setAttribute('aria-expanded', 'false');
-    }
+    collapseMobileSidebar();
   }
 
   // ================= 4. 篩選、排序與 48 件分頁渲染 =================
@@ -391,6 +403,7 @@
       const drawer = document.getElementById('search-bar-drawer');
       if (searchInput) searchInput.value = q;
       if (drawer) drawer.classList.add('open');
+      collapseMobileSidebar();
     }
   }
 
@@ -401,6 +414,7 @@
     const toggleBtn = document.getElementById('btn-search-toggle');
     if (toggleBtn && drawer && searchInput) {
       toggleBtn.addEventListener('click', () => {
+        collapseMobileSidebar();
         drawer.classList.toggle('open');
         if (drawer.classList.contains('open')) searchInput.focus();
       });
@@ -416,7 +430,21 @@
     }
 
     if (searchInput) {
-      searchInput.addEventListener('input', () => renderFilteredProducts(true));
+      searchInput.addEventListener('focus', () => collapseMobileSidebar());
+      searchInput.addEventListener('input', () => {
+        collapseMobileSidebar();
+        renderFilteredProducts(true);
+      });
+      searchInput.addEventListener('keydown', e => {
+        if (e.key === 'Enter') {
+          collapseMobileSidebar();
+          searchInput.blur();
+          const grid = document.getElementById('shop-product-grid');
+          if (grid && window.innerWidth <= 900) {
+            grid.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          }
+        }
+      });
     }
 
     document.querySelectorAll('#shop-sort-bar .shop-sort-btn').forEach(btn => {
@@ -424,6 +452,7 @@
         activeSort = btn.dataset.sort || 'newest';
         document.querySelectorAll('#shop-sort-bar .shop-sort-btn').forEach(b => b.classList.remove('active'));
         btn.classList.add('active');
+        collapseMobileSidebar();
         renderFilteredProducts(true);
       });
     });
