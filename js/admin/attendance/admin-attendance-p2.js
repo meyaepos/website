@@ -1,14 +1,15 @@
 // 檔案路徑：GitHub / js/admin/attendance/admin-attendance-p2.js
 /**
- * 檔案路徑：GitHub / js/admin/attendance/admin-attendance-p2.js
- * 模組 4B：出缺勤「每日明細」清單、異常燈號篩選與老闆／會計專屬雙重驗證事後修正彈窗
- * 搭配主模組：GitHub / js/admin/attendance/admin-attendance.js
+ * 模組 4B：出缺勤「每日明細」清單（2026-12-29 升級版）
+ * 新增功能：
+ * 1. 個人查詢（整月模式）：自動將該月份 1 日～月底每一天完整展開（附星期標示），未打卡日期清楚顯示「無紀錄」
+ * 2. 老闆／會計「指定單日（當天全員）」模式：自動列出所有啟用中管理員／員工，未打卡人員直接標示「無紀錄」並可一鍵「✏️ 補登」
+ * 3. 老闆／會計「指定區間＋指定人員」模式（31 天內）：亦自動展開每日明細並標示「無紀錄」日期，核對出缺勤零死角
  *
  * 內建第一階段基礎資安防護：
  * 1. 全檔 100% 純 DOM 建構（document.createElement ＋ textContent），零 innerHTML 徹底杜絕 XSS
- * 2. 「✏️ 修正／補登」按鈕與彈窗僅於後端確認 isAttendanceAdmin === true 時呈現，且送出時必須輸入 GAS 指令碼屬性設定之 ATTENDANCE_EDIT_PIN
+ * 2. 「✏️ 修正／補登」按鈕與彈窗僅於後端確認 isAttendanceAdmin === true 時呈現，送出強制驗證 ATTENDANCE_EDIT_PIN
  * 3. 修改密碼（PIN）採 type="password" 且絕不存入 localStorage / sessionStorage / 全域變數，送出或關閉彈窗即清空
- * 4. 完整呈現「原始時間紀錄」，確保任何事後修正皆有完整稽核留痕、不可抹除原始打卡紀錄
  */
 window.AdminAttendance = Object.assign(window.AdminAttendance || {}, {
   _lightFilter: 'ALL',
@@ -19,33 +20,130 @@ window.AdminAttendance = Object.assign(window.AdminAttendance || {}, {
     return m ? `${m[1]}:${m[2]}` : '';
   },
 
+  _weekdayLabel: function(dateIso) {
+    const m = String(dateIso || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (!m) return '';
+    const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+    if (isNaN(d.getTime())) return '';
+    return ['日', '一', '二', '三', '四', '五', '六'][d.getDay()];
+  },
+
+  _enumerateDateRange: function(startIso, endIso, maxDays) {
+    const sM = String(startIso || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    const eM = String(endIso || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (!sM || !eM) return [];
+    const cur = new Date(Number(sM[1]), Number(sM[2]) - 1, Number(sM[3]));
+    const end = new Date(Number(eM[1]), Number(eM[2]) - 1, Number(eM[3]));
+    if (isNaN(cur.getTime()) || isNaN(end.getTime()) || cur > end) return [];
+    const out = [];
+    const limit = maxDays || 31;
+    while (cur <= end && out.length < limit) {
+      out.push(this._localDateIso(cur));
+      cur.setDate(cur.getDate() + 1);
+    }
+    return out;
+  },
+
+  _buildDisplayRows: function(data) {
+    const isAdmin = data.isAttendanceAdmin === true;
+    const rawRows = Array.isArray(data.dailyDetails) ? data.dailyDetails : [];
+    const range = data.range || {};
+    const startDate = String(range.startDate || '').slice(0, 10);
+    const endDate = String(range.endDate || '').slice(0, 10);
+
+    // 情境 A：一般人員 → 強制展開該月份 1 日～月底每一天（無打卡顯示「無紀錄」）
+    if (!isAdmin) {
+      const days = this._enumerateDateRange(startDate, endDate, 31);
+      const mapByDate = {};
+      rawRows.forEach(r => {
+        const d = String(r['日期'] || '').replace(/\//g, '-').slice(0, 10);
+        if (d) mapByDate[d] = r;
+      });
+      return days.map(d => mapByDate[d] || {
+        _noRecord: true,
+        '日期': d,
+        '員工姓名': data.currentEmployee || ''
+      });
+    }
+
+    // 情境 B：老闆／會計「指定單日（當天全員）」→ 列出全部人員，未打卡者標示「無紀錄」
+    if (startDate && startDate === endDate && (this.state.employeeFilter === 'ALL' || !this.state.employeeFilter)) {
+      const mapByEmp = {};
+      rawRows.forEach(r => {
+        const emp = String(r['員工姓名'] || '').trim();
+        if (emp) mapByEmp[emp] = r;
+      });
+      const staffList = Array.isArray(data.employeeOptions) && data.employeeOptions.length > 0
+        ? data.employeeOptions
+        : Object.keys(mapByEmp).sort();
+      return staffList.map(emp => mapByEmp[emp] || {
+        _noRecord: true,
+        '日期': startDate,
+        '員工姓名': emp
+      });
+    }
+
+    // 情境 C：老闆／會計查詢「單一指定人員」且區間 ≤ 31 天 → 展開該區間每一天含「無紀錄」
+    if (this.state.employeeFilter && this.state.employeeFilter !== 'ALL' && startDate && endDate) {
+      const days = this._enumerateDateRange(startDate, endDate, 31);
+      if (days.length > 0) {
+        const sD = new Date(startDate);
+        const eD = new Date(endDate);
+        const diffDays = Math.round((eD - sD) / 86400000) + 1;
+        if (diffDays <= 31) {
+          const mapByDate = {};
+          rawRows.forEach(r => {
+            const d = String(r['日期'] || '').replace(/\//g, '-').slice(0, 10);
+            if (d) mapByDate[d] = r;
+          });
+          return days.map(d => mapByDate[d] || {
+            _noRecord: true,
+            '日期': d,
+            '員工姓名': this.state.employeeFilter
+          });
+        }
+      }
+    }
+
+    // 情境 D：老闆／會計多日＋全部人員 → 顯示既有出勤紀錄
+    return rawRows;
+  },
+
   renderDailyDetailsSection: function(container, data) {
     if (!container || !data) return;
     container.textContent = '';
 
     const isAdmin = data.isAttendanceAdmin === true;
-    const allRows = Array.isArray(data.dailyDetails) ? data.dailyDetails : [];
+    const allRows = this._buildDisplayRows(data);
     const filtered = allRows.filter(r => {
       if (this._lightFilter === 'ALL') return true;
+      if (this._lightFilter === 'NONE') return r._noRecord === true;
+      if (r._noRecord === true) return false;
       const light = String(r['異常燈號'] || '');
       return light.indexOf(this._lightFilter) !== -1;
     });
 
     const card = this._el('div', { className: 'card' });
 
-    // 卡片標頭：每日明細 ＋ 燈號快速篩選 ＋ 管理員補登按鈕
     const head = this._el('div', {
       className: 'card-head',
       style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px' }
     });
 
+    const range = data.range || {};
+    const rangeLabel = (range.startDate && range.endDate)
+      ? (range.startDate === range.endDate ? range.startDate : `${range.startDate} ～ ${range.endDate}`)
+      : '';
+
     const titleBox = this._el('div');
     const titleLine = this._el('div', { style: { display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' } });
-    titleLine.appendChild(this._el('h3', { style: { margin: '0' } }, '📋 每日明細'));
+    titleLine.appendChild(this._el('h3', { style: { margin: '0' } },
+      `📋 每日明細${rangeLabel ? `（${rangeLabel}）` : ''}`
+    ));
     titleLine.appendChild(this._el('span', { className: 'pill pill-ok' }, `顯示 ${filtered.length} / ${allRows.length} 筆`));
     titleBox.appendChild(titleLine);
     titleBox.appendChild(this._el('p', { className: 'card-desc', style: { marginTop: '4px' } },
-      '🟢 正常（系統操作 ≥5 次且最大間隔 ≤3h）｜ 🟡 注意（間隔 >3h、GPS 偏移或漏打上班卡）｜ 🔴 異常（系統操作 <5 次或僅有打卡）'
+      '🟢 正常（系統操作 ≥5 次且最大間隔 ≤3h）｜ 🟡 注意（間隔 >3h、GPS 偏移或漏打上班卡）｜ 🔴 異常（操作 <5 次或僅打卡）｜ ⚪ 無紀錄'
     ));
     head.appendChild(titleBox);
 
@@ -54,7 +152,8 @@ window.AdminAttendance = Object.assign(window.AdminAttendance || {}, {
       { key: 'ALL', label: '全部' },
       { key: '🟢', label: '🟢 正常' },
       { key: '🟡', label: '🟡 注意' },
-      { key: '🔴', label: '🔴 異常' }
+      { key: '🔴', label: '🔴 異常' },
+      { key: 'NONE', label: '⚪ 無紀錄' }
     ];
     lightOptions.forEach(opt => {
       const isAct = this._lightFilter === opt.key;
@@ -82,7 +181,6 @@ window.AdminAttendance = Object.assign(window.AdminAttendance || {}, {
     head.appendChild(tools);
     card.appendChild(head);
 
-    // 每日明細表格
     const tableWrap = this._el('div', { className: 'table-wrap' });
     const table = this._el('table');
     const thead = this._el('thead');
@@ -105,12 +203,15 @@ window.AdminAttendance = Object.assign(window.AdminAttendance || {}, {
         colspan: String(cols.length),
         className: 'empty-cell',
         style: { padding: '24px' }
-      }, '目前查詢區間內無符合條件的每日明細紀錄。');
+      }, '目前查詢條件下無符合的每日明細紀錄。');
       trEmpty.appendChild(tdEmpty);
       tbody.appendChild(trEmpty);
     } else {
       filtered.forEach(row => {
-        tbody.appendChild(this._buildDailyRow(row, isAdmin, data));
+        tbody.appendChild(row._noRecord === true
+          ? this._buildNoRecordRow(row, isAdmin, data)
+          : this._buildDailyRow(row, isAdmin, data)
+        );
       });
     }
 
@@ -120,16 +221,74 @@ window.AdminAttendance = Object.assign(window.AdminAttendance || {}, {
     container.appendChild(card);
   },
 
+  _buildNoRecordRow: function(row, isAdmin, data) {
+    const wk = this._weekdayLabel(row['日期']);
+    const isWeekend = wk === '六' || wk === '日';
+    const tr = this._el('tr', {
+      style: { background: isWeekend ? '#f8fafc' : '#ffffff', color: '#94a3b8' }
+    });
+
+    const dateText = wk ? `${row['日期']}（${wk}）` : (row['日期'] || '-');
+    tr.appendChild(this._el('td', {
+      style: { fontWeight: '600', whiteSpace: 'nowrap', color: isWeekend ? '#64748b' : '#475569' }
+    }, dateText));
+
+    tr.appendChild(this._el('td', {
+      style: { fontWeight: '600', whiteSpace: 'nowrap', color: '#475569' }
+    }, row['員工姓名'] || '-'));
+
+    const tdTime = this._el('td', { style: { whiteSpace: 'nowrap' } });
+    tdTime.appendChild(this._el('span', {
+      style: {
+        display: 'inline-block', padding: '2px 10px', borderRadius: '999px',
+        background: '#f1f5f9', color: '#64748b', fontSize: '12.5px', fontWeight: '600'
+      }
+    }, '無紀錄'));
+    tr.appendChild(tdTime);
+
+    tr.appendChild(this._el('td', { style: { fontSize: '12.5px' } }, '-'));
+    tr.appendChild(this._el('td', { style: { fontSize: '12.5px' } }, '-'));
+    tr.appendChild(this._el('td', { style: { fontSize: '12.5px' } }, '-'));
+
+    const tdLight = this._el('td', { style: { whiteSpace: 'nowrap' } });
+    tdLight.appendChild(this._el('span', {
+      style: {
+        display: 'inline-block', padding: '3px 10px', borderRadius: '999px',
+        background: '#f1f5f9', color: '#64748b', border: '1px solid #e2e8f0',
+        fontSize: '12px', fontWeight: '600'
+      }
+    }, '無紀錄'));
+    tr.appendChild(tdLight);
+
+    tr.appendChild(this._el('td', { style: { fontSize: '12.5px' } }, '-'));
+
+    if (isAdmin) {
+      const tdAct = this._el('td', { style: { whiteSpace: 'nowrap' } });
+      const btnFill = this._el('button', { type: 'button', className: 'btn btn-outline btn-xs' }, '✏️ 補登');
+      btnFill.addEventListener('click', () => this.openAdminEditModal({
+        _prefillOnly: true,
+        '日期': row['日期'],
+        '員工姓名': row['員工姓名'],
+        '上班時間': '09:00',
+        '午休開始': '12:00',
+        '午休結束': '13:00',
+        '下班時間': '18:00'
+      }, data));
+      tdAct.appendChild(btnFill);
+      tr.appendChild(tdAct);
+    }
+
+    return tr;
+  },
+
   _buildDailyRow: function(row, isAdmin, data) {
     const tr = this._el('tr');
+    const wk = this._weekdayLabel(row['日期']);
+    const dateText = wk ? `${row['日期']}（${wk}）` : (row['日期'] || '-');
 
-    // 1. 日期
-    tr.appendChild(this._el('td', { style: { fontWeight: '600', whiteSpace: 'nowrap' } }, row['日期'] || '-'));
-
-    // 2. 員工姓名
+    tr.appendChild(this._el('td', { style: { fontWeight: '600', whiteSpace: 'nowrap' } }, dateText));
     tr.appendChild(this._el('td', { style: { fontWeight: '600', whiteSpace: 'nowrap' } }, row['員工姓名'] || '-'));
 
-    // 3. 上班 / 午休 / 下班
     const tdTime = this._el('td', { style: { whiteSpace: 'nowrap', fontSize: '13px', lineHeight: '1.5' } });
     const inStr = row['上班時間'] || '--:--';
     const outStr = row['下班時間'] || '--:--';
@@ -143,7 +302,6 @@ window.AdminAttendance = Object.assign(window.AdminAttendance || {}, {
     tdTime.appendChild(this._el('div', { style: { fontSize: '12px', color: '#64748b' } }, lunchText));
     tr.appendChild(tdTime);
 
-    // 4. 勞基法工時
     const tdHours = this._el('td', { style: { whiteSpace: 'nowrap', fontSize: '13px', lineHeight: '1.5' } });
     const workH = Number(row['實作工時'] || 0);
     const regH = Number(row['正常工時'] || 0);
@@ -155,7 +313,6 @@ window.AdminAttendance = Object.assign(window.AdminAttendance || {}, {
     ));
     tr.appendChild(tdHours);
 
-    // 5. 系統操作軌跡
     const tdOps = this._el('td', { style: { whiteSpace: 'nowrap', fontSize: '13px' } });
     const opCnt = Number(row['系統操作次數'] || 0);
     const maxGap = Number(row['最大操作間隔(小時)'] || 0);
@@ -165,7 +322,6 @@ window.AdminAttendance = Object.assign(window.AdminAttendance || {}, {
     }, `最大間隔 ${maxGap}h`));
     tr.appendChild(tdOps);
 
-    // 6. GPS 定位狀態
     const gpsText = String(row['GPS定位狀態'] || '未提供GPS');
     const isDrift = gpsText.indexOf('偏移異常') !== -1;
     const tdGps = this._el('td', { style: { fontSize: '12.5px' } });
@@ -179,7 +335,6 @@ window.AdminAttendance = Object.assign(window.AdminAttendance || {}, {
     }, gpsText));
     tr.appendChild(tdGps);
 
-    // 7. 雙檢核燈號
     const lightStr = String(row['異常燈號'] || '');
     const lightPalette = lightStr.indexOf('🔴') !== -1
       ? { bg: '#fef2f2', fg: '#b91c1c', bd: '#fecaca' }
@@ -196,7 +351,6 @@ window.AdminAttendance = Object.assign(window.AdminAttendance || {}, {
     }, lightStr || '🟢 正常'));
     tr.appendChild(tdLight);
 
-    // 8. 備註與原始時間紀錄
     const tdNote = this._el('td', { style: { fontSize: '12.5px', maxWidth: '240px', lineHeight: '1.5' } });
     const noteText = String(row['備註'] || '').trim();
     const origText = String(row['原始時間紀錄'] || '').trim();
@@ -213,7 +367,6 @@ window.AdminAttendance = Object.assign(window.AdminAttendance || {}, {
     }
     tr.appendChild(tdNote);
 
-    // 9. 管理操作（嚴格僅限老闆／會計）
     if (isAdmin) {
       const tdAct = this._el('td', { style: { whiteSpace: 'nowrap' } });
       const btnEdit = this._el('button', { type: 'button', className: 'btn btn-outline btn-xs' }, '✏️ 修正');
@@ -234,7 +387,7 @@ window.AdminAttendance = Object.assign(window.AdminAttendance || {}, {
     const existing = document.getElementById('att-admin-edit-modal');
     if (existing && existing.parentNode) existing.parentNode.removeChild(existing);
 
-    const isCreateMode = !row;
+    const isCreateMode = !row || row._prefillOnly === true;
     const todayIso = this._localDateIso(new Date());
 
     const overlay = this._el('div', {
@@ -259,7 +412,6 @@ window.AdminAttendance = Object.assign(window.AdminAttendance || {}, {
 
     const body = this._el('div', { className: 'edit-modal-body', style: { padding: '18px' } });
 
-    // 資安與稽核留痕警示框
     body.appendChild(this._el('div', {
       style: {
         background: '#fef2f2', border: '1px solid #fecaca', color: '#991b1b',
@@ -269,19 +421,17 @@ window.AdminAttendance = Object.assign(window.AdminAttendance || {}, {
 
     const grid = this._el('div', { className: 'edit-fields-grid' });
 
-    // 日期
     const fDate = this._el('div', { className: 'edit-field-item' });
     fDate.appendChild(this._el('label', null, '出缺勤日期 *'));
     const inpDate = this._el('input', {
       type: 'date',
       className: 'input-ctrl',
-      value: isCreateMode ? todayIso : String(row['日期'] || todayIso).replace(/\//g, '-').slice(0, 10)
+      value: row && row['日期'] ? String(row['日期']).replace(/\//g, '-').slice(0, 10) : todayIso
     });
-    if (!isCreateMode) inpDate.readOnly = true;
+    if (row && !row._prefillOnly) inpDate.readOnly = true;
     fDate.appendChild(inpDate);
     grid.appendChild(fDate);
 
-    // 員工姓名
     const fEmp = this._el('div', { className: 'edit-field-item' });
     fEmp.appendChild(this._el('label', null, '員工姓名 *'));
     let empControl;
@@ -290,18 +440,18 @@ window.AdminAttendance = Object.assign(window.AdminAttendance || {}, {
       data.employeeOptions.forEach(name => {
         empControl.appendChild(this._el('option', { value: name }, name));
       });
+      if (row && row['員工姓名']) empControl.value = String(row['員工姓名']);
     } else {
       empControl = this._el('input', {
         type: 'text',
         className: 'input-ctrl',
-        value: isCreateMode ? '' : String(row['員工姓名'] || '')
+        value: row && row['員工姓名'] ? String(row['員工姓名']) : ''
       });
-      if (!isCreateMode) empControl.readOnly = true;
+      if (row && !row._prefillOnly) empControl.readOnly = true;
     }
     fEmp.appendChild(empControl);
     grid.appendChild(fEmp);
 
-    // 四個時間欄位
     const makeTimeField = (label, initVal) => {
       const wrap = this._el('div', { className: 'edit-field-item' });
       wrap.appendChild(this._el('label', null, label));
@@ -311,12 +461,11 @@ window.AdminAttendance = Object.assign(window.AdminAttendance || {}, {
       return inp;
     };
 
-    const inpIn = makeTimeField('上班時間 (HH:MM)', isCreateMode ? '09:00' : row['上班時間']);
-    const inpOut = makeTimeField('下班時間 (HH:MM)', isCreateMode ? '18:00' : row['下班時間']);
-    const inpLs = makeTimeField('午休開始 (HH:MM)', isCreateMode ? '12:00' : row['午休開始']);
-    const inpLe = makeTimeField('午休結束 (HH:MM)', isCreateMode ? '13:00' : row['午休結束']);
+    const inpIn = makeTimeField('上班時間 (HH:MM)', row ? row['上班時間'] : '09:00');
+    const inpOut = makeTimeField('下班時間 (HH:MM)', row ? row['下班時間'] : '18:00');
+    const inpLs = makeTimeField('午休開始 (HH:MM)', row ? row['午休開始'] : '12:00');
+    const inpLe = makeTimeField('午休結束 (HH:MM)', row ? row['午休結束'] : '13:00');
 
-    // 修正原因（必填）
     const fReason = this._el('div', { className: 'edit-field-item full-span' });
     fReason.appendChild(this._el('label', null, '事後修正／補登原因 *（必填，寫入稽核日誌）'));
     const inpReason = this._el('input', {
@@ -328,7 +477,6 @@ window.AdminAttendance = Object.assign(window.AdminAttendance || {}, {
     fReason.appendChild(inpReason);
     grid.appendChild(fReason);
 
-    // 出缺勤修改密碼（PIN，必填）
     const fPin = this._el('div', { className: 'edit-field-item full-span' });
     fPin.appendChild(this._el('label', null, '🔐 出缺勤事後修改密碼（PIN）*'));
     const inpPin = this._el('input', {
