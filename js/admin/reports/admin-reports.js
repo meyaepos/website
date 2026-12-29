@@ -1,17 +1,19 @@
+// 檔案路徑：GitHub / js/admin/reports/admin-reports.js
 /**
- * 檔案路徑：/js/admin/reports/admin-reports.js
- * 模組：業績報表（一鍵日／週／月／指定區間查詢 ＋ 完整商品銷售詳表彈窗 ＋ 雙據點庫存水位 ＋ PNG／CSV 匯出）
+ * 檔案路徑：GitHub / js/admin/reports/admin-reports.js
+ * 模組：報表中心大一統（業績儀表板與圖表 ＋ 全欄位可選 Excel 匯出 ＋ Google Drive 四大分類一鍵歸檔 ＋ 老闆／會計限定出缺勤打卡報表）
  *
  * 內建第一階段基礎資安防護：
- * 1. 全檔採用純 DOM (createElement / createElementNS + textContent) 繪製圖表、詳表與彈窗，零 innerHTML 防 XSS
- * 2. 報表查詢走 AdminCore.apiPost（POST JSON Body 驗證 reports 權限），前端零硬編碼機密或試算表 ID
- * 3. 商品銷售詳表 CSV 匯出強制防範試算表公式注入（=、+、-、@ 與控制字元加單引號前綴）
- * 4. 登出時主動關閉詳表彈窗並清空記憶體營收資料，防止共用裝置殘留財務明細
+ * 1. 全檔採用純 DOM (createElement / createElementNS + textContent) 繪製圖表、卡片與彈窗，零 innerHTML 防 XSS
+ * 2. 報表查詢與歸檔統一走 AdminCore.apiPost（POST JSON Body 驗證 reports 權限），前端零硬編碼機密或資料夾 ID
+ * 3. 「出缺勤打卡報表」卡片嚴格依 AdminState.permissions.attendanceAdmin === true 控制顯示，且後端同步強制二次驗證
+ * 4. 登出時主動關閉彈窗並清空記憶體報表快取，防止共用裝置殘留財務與人事明細
  */
 window.AdminReports = Object.assign(window.AdminReports || {}, {
   loaded: false,
   isLoading: false,
   reportData: null,
+  activeView: 'dashboard', // 'dashboard' | 'export_center'
 
   periodType: 'today',
   startDate: '',
@@ -36,6 +38,7 @@ window.AdminReports = Object.assign(window.AdminReports || {}, {
 
     if (window.AdminCore && typeof AdminCore.onTabActivated === 'function') {
       AdminCore.onTabActivated('tab-rpt-boss', () => {
+        this._refreshAttendanceCardVisibility();
         if (!this.loaded && !this.isLoading && AdminCore.getSessionToken()) {
           this.loadReport();
         }
@@ -49,6 +52,7 @@ window.AdminReports = Object.assign(window.AdminReports || {}, {
     if (reloadBtn) {
       reloadBtn.addEventListener('click', () => {
         this.loaded = false;
+        this._refreshAttendanceCardVisibility();
         if (AdminState.activeTabId === 'tab-rpt-boss') this.loadReport();
       });
     }
@@ -58,7 +62,23 @@ window.AdminReports = Object.assign(window.AdminReports || {}, {
     this.loaded = false;
     this.reportData = null;
     this.closeDetailModal();
+    const expModal = document.getElementById('rpt-unified-export-modal');
+    if (expModal) expModal.remove();
     this._renderReportBody();
+  },
+
+  _isAttendanceAdmin: function() {
+    if (typeof AdminState === 'undefined' || !AdminState) return false;
+    return Boolean(
+      (AdminState.permissions && AdminState.permissions.attendanceAdmin === true) ||
+      AdminState.attendanceAdmin === true ||
+      (AdminState.admin && AdminState.admin.attendanceAdmin === true)
+    );
+  },
+
+  _refreshAttendanceCardVisibility: function() {
+    const card = document.getElementById('rpt-export-card-attendance');
+    if (card) card.style.display = this._isAttendanceAdmin() ? '' : 'none';
   },
 
   _fmtMoney: function(n) {
@@ -72,6 +92,13 @@ window.AdminReports = Object.assign(window.AdminReports || {}, {
     return '"' + s.replace(/"/g, '""') + '"';
   },
 
+  _sanitizeExcelVal: function(val) {
+    if (typeof val === 'number') return Number.isFinite(val) ? val : 0;
+    let s = String(val === null || val === undefined ? '' : val).replace(/\u0000/g, '');
+    if (this.FORMULA_PREFIX_REGEX.test(s) || /^[\t\r\n]/.test(s)) s = "'" + s;
+    return s;
+  },
+
   _getFilterScopeLabel: function() {
     const chLabel = this.channelFilter === 'ALL' ? '全部管道' : this.channelFilter;
     const spLabel = this.salespersonFilter === 'ALL' ? '全部人員' : this.salespersonFilter;
@@ -83,6 +110,7 @@ window.AdminReports = Object.assign(window.AdminReports || {}, {
     const style = document.createElement('style');
     style.id = 'meya-rpt-boss-style';
     style.textContent = `
+      .rpt-view-switch { display:flex; gap:8px; flex-wrap:wrap; margin-bottom:14px; padding-bottom:10px; border-bottom:1px solid #e2e8f0; }
       .rpt-period-tabs { display:flex; flex-wrap:wrap; gap:8px; margin-bottom:10px; align-items:center; }
       .rpt-period-btn { padding:8px 16px; border-radius:6px; border:1px solid #cbd5e1; background:#ffffff; color:#334155; font-size:13px; font-weight:700; cursor:pointer; transition:all 0.15s ease; }
       .rpt-period-btn:hover { border-color:#2563eb; color:#1d4ed8; }
@@ -104,11 +132,18 @@ window.AdminReports = Object.assign(window.AdminReports || {}, {
       .rpt-legend-left { display:flex; align-items:center; gap:6px; }
       .rpt-swatch { width:12px; height:12px; border-radius:3px; flex-shrink:0; }
       .rpt-section-title { font-size:14px; font-weight:700; color:#0f172a; margin:16px 0 8px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; }
+      .rpt-exp-grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(290px, 1fr)); gap:14px; margin-top:12px; }
+      .rpt-exp-card { background:#ffffff; border:1px solid #cbd5e1; border-radius:12px; padding:16px; display:flex; flex-direction:column; justify-content:space-between; gap:12px; transition:border-color 0.15s ease, box-shadow 0.15s ease; }
+      .rpt-exp-card:hover { border-color:#2563eb; box-shadow:0 6px 18px rgba(37,99,235,0.08); }
+      .rpt-exp-card.restricted { border-color:#f59e0b; background:#fffbeb; }
+      .rpt-exp-folder { display:inline-block; font-size:11.5px; font-weight:600; color:#1d4ed8; background:#eff6ff; padding:2px 8px; border-radius:999px; margin-top:4px; }
+      .rpt-field-chips { display:flex; flex-wrap:wrap; gap:6px; padding:10px; background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; max-height:175px; overflow-y:auto; }
+      .rpt-field-chip { display:inline-flex; align-items:center; gap:5px; padding:4px 9px; background:#ffffff; border:1px solid #cbd5e1; border-radius:6px; font-size:12.5px; cursor:pointer; user-select:none; }
     `;
     document.head.appendChild(style);
   },
 
-  // ================= 1. 主骨架：一鍵日／週／月／指定區間查詢 =================
+  // ================= 1. 主骨架：業績儀表板 ＋ 報表大一統匯出中心 =================
 
   _renderScaffold: function() {
     const root = document.getElementById('rpt-boss-root');
@@ -120,10 +155,10 @@ window.AdminReports = Object.assign(window.AdminReports || {}, {
 
     const titleWrap = document.createElement('div');
     const h3 = document.createElement('h3');
-    h3.textContent = '業績報表（日／週／月一鍵查詢 ＋ 完整商品銷售詳表）';
+    h3.textContent = '報表中心大一統（業績儀表板 ＋ 全欄位 Excel 匯出與雲端歸檔）';
     const desc = document.createElement('p');
     desc.className = 'card-desc';
-    desc.textContent = '點擊日／週／月或指定區間立即統計淨銷售額、結帳筆數、總件數與退換貨沖銷，並可依門市 POS、倉庫 POS 與訂單轉銷分流檢視。';
+    desc.textContent = '支援日／週／月即時業績圖表，以及商品主檔、雙據點庫存、銷售明細、盤點幽靈庫存與進貨稽核全欄位可選 Excel 匯出與 Google Drive 自動分類歸檔。';
     titleWrap.appendChild(h3); titleWrap.appendChild(desc);
 
     const tools = document.createElement('div');
@@ -148,9 +183,29 @@ window.AdminReports = Object.assign(window.AdminReports || {}, {
     head.appendChild(titleWrap); head.appendChild(tools);
     root.appendChild(head);
 
+    // 頂部雙視圖切換列
+    const viewBar = document.createElement('div');
+    viewBar.className = 'rpt-view-switch';
+    [
+      { id: 'dashboard', label: '📊 業績儀表板與圖表' },
+      { id: 'export_center', label: '📥 報表大一統匯出與雲端歸檔' }
+    ].forEach(v => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.id = 'btn-rpt-view-' + v.id;
+      btn.className = v.id === this.activeView ? 'btn btn-primary btn-sm' : 'btn btn-outline btn-sm';
+      btn.textContent = v.label;
+      btn.addEventListener('click', () => this.switchReportView(v.id));
+      viewBar.appendChild(btn);
+    });
+    root.appendChild(viewBar);
+
+    // 視圖 1：業績儀表板
+    const dashWrap = document.createElement('div');
+    dashWrap.id = 'rpt-view-dashboard';
+
     const periodBar = document.createElement('div');
     periodBar.className = 'rpt-period-tabs';
-
     [
       { v: 'today', l: '📅 當日業績' },
       { v: 'week', l: '📆 當週業績' },
@@ -165,7 +220,7 @@ window.AdminReports = Object.assign(window.AdminReports || {}, {
       btn.addEventListener('click', () => this.selectPeriod(p.v));
       periodBar.appendChild(btn);
     });
-    root.appendChild(periodBar);
+    dashWrap.appendChild(periodBar);
 
     const filterBar = document.createElement('div');
     filterBar.className = 'rpt-filter-bar';
@@ -200,10 +255,7 @@ window.AdminReports = Object.assign(window.AdminReports || {}, {
       { v: '倉庫訂單轉銷', l: '📦 倉庫訂單轉銷' },
       { v: '換貨補單', l: '🔄 換貨補單' }
     ].forEach(c => {
-      const opt = document.createElement('option');
-      opt.value = c.v;
-      opt.textContent = c.l;
-      chanSel.appendChild(opt);
+      const opt = document.createElement('option'); opt.value = c.v; opt.textContent = c.l; chanSel.appendChild(opt);
     });
     chanSel.addEventListener('change', () => { this.channelFilter = chanSel.value; this.loadReport(); });
 
@@ -224,12 +276,156 @@ window.AdminReports = Object.assign(window.AdminReports || {}, {
     filterBar.appendChild(chanSel);
     filterBar.appendChild(spSel);
     filterBar.appendChild(chkArcLbl);
-    root.appendChild(filterBar);
+    dashWrap.appendChild(filterBar);
 
     const body = document.createElement('div');
     body.id = 'rpt-boss-body';
-    root.appendChild(body);
+    dashWrap.appendChild(body);
+    root.appendChild(dashWrap);
+
+    // 視圖 2：報表大一統匯出與雲端歸檔中心
+    root.appendChild(this._buildUnifiedExportCenter());
+
     this._renderReportBody();
+    this._refreshAttendanceCardVisibility();
+  },
+
+  switchReportView: function(viewId) {
+    this.activeView = viewId;
+    ['dashboard', 'export_center'].forEach(id => {
+      const btn = document.getElementById('btn-rpt-view-' + id);
+      if (btn) btn.className = (id === viewId) ? 'btn btn-primary btn-sm' : 'btn btn-outline btn-sm';
+    });
+    const dWrap = document.getElementById('rpt-view-dashboard');
+    const eWrap = document.getElementById('rpt-view-export-center');
+    if (dWrap) dWrap.style.display = viewId === 'dashboard' ? '' : 'none';
+    if (eWrap) eWrap.style.display = viewId === 'export_center' ? '' : 'none';
+    if (viewId === 'export_center') this._refreshAttendanceCardVisibility();
+  },
+
+  _buildUnifiedExportCenter: function() {
+    const wrap = document.createElement('div');
+    wrap.id = 'rpt-view-export-center';
+    wrap.style.display = 'none';
+
+    const today = new Date();
+    const todayIso = today.toISOString().slice(0, 10);
+    const monthStartIso = todayIso.slice(0, 8) + '01';
+
+    const rangeBar = document.createElement('div');
+    rangeBar.className = 'rpt-filter-bar';
+    const lbl = document.createElement('strong');
+    lbl.style.fontSize = '13px';
+    lbl.textContent = '📅 匯出日期篩選（銷售／盤點／進貨／出缺勤適用，留空代表匯出全部）：';
+    const sInp = document.createElement('input');
+    sInp.type = 'date'; sInp.id = 'rpt-exp-start'; sInp.className = 'input-ctrl'; sInp.value = monthStartIso;
+    const sep = document.createElement('span'); sep.textContent = '～';
+    const eInp = document.createElement('input');
+    eInp.type = 'date'; eInp.id = 'rpt-exp-end'; eInp.className = 'input-ctrl'; eInp.value = todayIso;
+
+    const btnThisMonth = document.createElement('button');
+    btnThisMonth.type = 'button'; btnThisMonth.className = 'btn btn-outline btn-xs'; btnThisMonth.textContent = '本月';
+    btnThisMonth.addEventListener('click', () => { sInp.value = monthStartIso; eInp.value = todayIso; });
+
+    const btnAllTime = document.createElement('button');
+    btnAllTime.type = 'button'; btnAllTime.className = 'btn btn-outline btn-xs'; btnAllTime.textContent = '全部區間';
+    btnAllTime.addEventListener('click', () => { sInp.value = ''; eInp.value = ''; });
+
+    rangeBar.appendChild(lbl); rangeBar.appendChild(sInp); rangeBar.appendChild(sep);
+    rangeBar.appendChild(eInp); rangeBar.appendChild(btnThisMonth); rangeBar.appendChild(btnAllTime);
+    wrap.appendChild(rangeBar);
+
+    const grid = document.createElement('div');
+    grid.className = 'rpt-exp-grid';
+
+    const cards = [
+      {
+        type: 'sales_full',
+        title: '💰 銷售業績與主分類商品分布報表',
+        desc: '包含「銷售單據總表」、「銷售商品明細」與「主分類與商品金額分布（含佔比）」，可自選匯出欄位。',
+        folder: '01_銷售與業績報表',
+        restricted: false
+      },
+      {
+        type: 'dual_inventory',
+        title: '📦 雙據點完整庫存與成本總值表',
+        desc: '彙整倉庫與門市之實體、預扣、可用庫存、四層儲位、最新進價與即時庫存成本總值。',
+        folder: '02_雙據點庫存總表',
+        restricted: false
+      },
+      {
+        type: 'product_master',
+        title: '🏷️ 商品主檔全欄位總表',
+        desc: '橫跨所有主分類分頁，完整匯出商品編號、名稱、規格、定價、批價、進價、備註等全欄位資料。',
+        folder: '02_雙據點庫存總表',
+        restricted: false
+      },
+      {
+        type: 'stocktake_ghost',
+        title: '👻 盤點盈虧、幽靈庫存與盤點後全庫存',
+        desc: '一次產出「盤點盈虧明細」、「幽靈庫存清零清單」與「盤點後最新雙據點全庫存」三份分頁。',
+        folder: '03_盤點與幽靈庫存',
+        restricted: false
+      },
+      {
+        type: 'inbound_audit',
+        title: '📥 進貨成本與進銷存操作稽核報表',
+        desc: '包含「進貨明細資料庫（原幣別／匯率／台幣成本）」與「進銷存操作稽核日誌」，供會計對帳查核。',
+        folder: '04_進貨成本與操作稽核',
+        restricted: false
+      },
+      {
+        type: 'attendance',
+        title: '⏰ 出缺勤打卡報表（老闆／會計限定）',
+        desc: '匯出「每日明細」（含實作工時、勞基法加班分級與異常燈號）與「原始打卡紀錄」，僅限具備出缺勤管理權限帳號。',
+        folder: '05_出缺勤打卡報表',
+        restricted: true
+      }
+    ];
+
+    cards.forEach(c => {
+      const card = document.createElement('div');
+      card.className = 'rpt-exp-card' + (c.restricted ? ' restricted' : '');
+      card.id = 'rpt-export-card-' + c.type;
+      if (c.restricted) {
+        card.setAttribute('data-require-perm', 'attendanceAdmin');
+        card.style.display = this._isAttendanceAdmin() ? '' : 'none';
+      }
+
+      const top = document.createElement('div');
+      const t = document.createElement('strong');
+      t.style.cssText = 'display:block; font-size:15px; color:#0f172a; margin-bottom:6px;';
+      t.textContent = c.title;
+      const d = document.createElement('div');
+      d.style.cssText = 'font-size:12.5px; color:#475569; line-height:1.55;';
+      d.textContent = c.desc;
+      const f = document.createElement('span');
+      f.className = 'rpt-exp-folder';
+      f.textContent = '☁️ 歸檔資料夾：' + c.folder;
+      top.appendChild(t); top.appendChild(d); top.appendChild(f);
+
+      const act = document.createElement('div');
+      act.style.cssText = 'display:flex; gap:8px; flex-wrap:wrap;';
+      const btnOpen = document.createElement('button');
+      btnOpen.type = 'button';
+      btnOpen.className = c.restricted ? 'btn btn-warning btn-sm' : 'btn btn-primary btn-sm';
+      btnOpen.style.flex = '1';
+      btnOpen.textContent = '🔍 載入資料・選欄位匯出 / 雲端歸檔';
+      btnOpen.addEventListener('click', () => {
+        if (typeof this.openUnifiedExportModal === 'function') {
+          this.openUnifiedExportModal(c.type, btnOpen);
+        } else {
+          alert('報表匯出模組尚未載入完成，請重新整理頁面。');
+        }
+      });
+      act.appendChild(btnOpen);
+
+      card.appendChild(top); card.appendChild(act);
+      grid.appendChild(card);
+    });
+
+    wrap.appendChild(grid);
+    return wrap;
   },
 
   selectPeriod: function(mode) {
@@ -280,6 +476,7 @@ window.AdminReports = Object.assign(window.AdminReports || {}, {
       this.loaded = true;
       this._syncSalespersonFilter();
       this._renderReportBody();
+      this._refreshAttendanceCardVisibility();
     } catch (err) {
       alert('❌ 產生業績報表失敗：' + err.message);
     } finally {
@@ -365,7 +562,7 @@ window.AdminReports = Object.assign(window.AdminReports || {}, {
     ctaBar.className = 'rpt-detail-cta';
     const ctaText = document.createElement('div');
     ctaText.style.cssText = 'font-size:13px; color:#166534; font-weight:600;';
-    ctaText.textContent = `📊 本區間【${this._getFilterScopeLabel()}】共銷售 ${detailCount} 款商品（淨售出 ${k.totalSoldUnits || 0} 件・淨額 ${this._fmtMoney(k.totalNetRevenue)}），點擊右側檢視全品項明細。`;
+    ctaText.textContent = `📊 本區間【${this._getFilterScopeLabel()}】共銷售 ${detailCount} 款商品（淨售出 ${k.totalSoldUnits || 0} 件・淨額 ${this._fmtMoney(k.totalNetRevenue)}），點擊右側檢視全品項明細或切換至大一統匯出中心。`;
     const ctaBtns = document.createElement('div');
     ctaBtns.className = 'toolbar-group'; ctaBtns.style.gap = '8px';
 
@@ -422,9 +619,7 @@ window.AdminReports = Object.assign(window.AdminReports || {}, {
     });
     tbl.appendChild(tbody); tWrap.appendChild(tbl);
     body.appendChild(tWrap);
-  },
-
+  }
 });
 
 document.addEventListener('DOMContentLoaded', () => window.AdminReports.init());
-
