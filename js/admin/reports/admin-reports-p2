@@ -1,5 +1,7 @@
+// 檔案路徑：GitHub / js/admin/reports/admin-reports-p2.js
 // =========================================================================
 // AdminReports — 模組拆分檔 Part 2/2 (admin-reports-p2.js)
+// 階段 3 升級：保留圖表／銷售詳表彈窗／CSV／PNG 下載，新增「全欄位可選 Excel (.xlsx) 匯出」與「一鍵歸檔至 Google Drive」
 // 載入順序無關：自動合併至 window.AdminReports
 // =========================================================================
 window.AdminReports = Object.assign(window.AdminReports || {}, {
@@ -261,7 +263,6 @@ window.AdminReports = Object.assign(window.AdminReports || {}, {
 
     list.forEach(p => {
       const tr = document.createElement('tr');
-
       const tdP = document.createElement('td');
       const idEl = document.createElement('strong'); idEl.textContent = p.productId;
       const nEl = document.createElement('div'); nEl.style.cssText = 'font-size:12px; color:#475569;';
@@ -271,13 +272,10 @@ window.AdminReports = Object.assign(window.AdminReports || {}, {
       const tdCat = document.createElement('td'); tdCat.textContent = p.category || '未分類';
       const tdRaw = document.createElement('td');
       tdRaw.textContent = p.returnedQty > 0 ? `${p.soldQty} / 退 ${p.returnedQty}` : String(p.soldQty);
-
       const tdNetQ = document.createElement('td'); tdNetQ.style.fontWeight = '700'; tdNetQ.textContent = `${p.netQty} 件`;
       const tdAvg = document.createElement('td'); tdAvg.textContent = this._fmtMoney(p.avgUnitPrice);
       const tdRev = document.createElement('td'); tdRev.style.cssText = 'font-weight:700; color:#15803d;'; tdRev.textContent = this._fmtMoney(p.netRevenue);
-
-      const tdSt = document.createElement('td');
-      tdSt.style.whiteSpace = 'nowrap';
+      const tdSt = document.createElement('td'); tdSt.style.whiteSpace = 'nowrap';
       tdSt.textContent = `🟦${p.whAvailable ?? p.availableStock} / 🟩${p.stAvailable ?? 0}`;
 
       tr.appendChild(tdP); tr.appendChild(tdCat); tr.appendChild(tdRaw);
@@ -391,5 +389,236 @@ window.AdminReports = Object.assign(window.AdminReports || {}, {
     link.download = `MEYA_業績報表_${stamp}.png`;
     link.href = canvas.toDataURL('image/png');
     document.body.appendChild(link); link.click(); document.body.removeChild(link);
+  },
+
+  // ================= 5. 報表大一統：全欄位勾選 Excel (.xlsx) 匯出 ＋ Google Drive 一鍵歸檔 =================
+
+  openUnifiedExportModal: async function(reportType, triggerBtn) {
+    if (reportType === 'attendance' && !this._isAttendanceAdmin()) {
+      alert('權限不足：僅限具備「出缺勤管理權限」（老闆／會計）之帳號可匯出出缺勤打卡報表。');
+      return;
+    }
+
+    const startDate = (document.getElementById('rpt-exp-start')?.value || '').trim();
+    const endDate = (document.getElementById('rpt-exp-end')?.value || '').trim();
+    const origText = triggerBtn ? triggerBtn.textContent : '';
+    if (triggerBtn) { triggerBtn.disabled = true; triggerBtn.textContent = '⏳ 雲端彙整資料中...'; }
+
+    try {
+      const json = await AdminCore.apiPost('getUnifiedExportData', {
+        reportType: reportType,
+        startDate: startDate,
+        endDate: endDate
+      });
+      if (json.status !== 'success') {
+        if (AdminCore.handleAuthFailure(json.message)) return;
+        throw new Error(json.message);
+      }
+      this._renderUnifiedExportModal(json.data || {}, startDate, endDate);
+    } catch (err) {
+      alert('❌ 載入報表資料失敗：' + err.message);
+    } finally {
+      if (triggerBtn) { triggerBtn.disabled = false; triggerBtn.textContent = origText; }
+    }
+  },
+
+  _renderUnifiedExportModal: function(data, startDate, endDate) {
+    const old = document.getElementById('rpt-unified-export-modal');
+    if (old) old.remove();
+
+    const sheets = Array.isArray(data.sheets) ? data.sheets : [];
+    const totalRows = sheets.reduce((s, sh) => s + (Array.isArray(sh.rows) ? sh.rows.length : 0), 0);
+
+    const overlay = document.createElement('div');
+    overlay.id = 'rpt-unified-export-modal';
+    overlay.style.cssText = 'position:fixed; inset:0; background:rgba(15,23,42,0.58); z-index:9999; display:flex; align-items:center; justify-content:center; padding:16px;';
+
+    const box = document.createElement('div');
+    box.style.cssText = 'background:#fff; width:100%; max-width:820px; max-height:90vh; overflow-y:auto; border-radius:14px; padding:20px; box-shadow:0 20px 50px rgba(0,0,0,0.25);';
+
+    const topBar = document.createElement('div');
+    topBar.style.cssText = 'display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:10px;';
+    const h3 = document.createElement('h3');
+    h3.style.margin = '0';
+    h3.textContent = `📥 ${data.title || '報表匯出'} — 欄位挑選與雲端歸檔`;
+    const btnX = document.createElement('button');
+    btnX.type = 'button'; btnX.className = 'btn btn-outline btn-xs'; btnX.textContent = '✕ 關閉';
+    btnX.addEventListener('click', () => overlay.remove());
+    topBar.appendChild(h3); topBar.appendChild(btnX);
+    box.appendChild(topBar);
+
+    const meta = document.createElement('div');
+    meta.style.cssText = 'font-size:12.5px; color:#475569; background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; padding:8px 12px; margin-bottom:14px;';
+    const rangeTxt = (startDate || endDate) ? `${startDate || '起始'} ～ ${endDate || '至今'}` : '全部區間';
+    meta.textContent = `📅 區間：${rangeTxt} ｜ 共 ${sheets.length} 份工作表、${totalRows.toLocaleString()} 筆資料 ｜ 產出時間：${data.generatedAt || ''}`;
+    box.appendChild(meta);
+
+    // 每個工作表的欄位勾選區
+    const selectedMap = {};
+    sheets.forEach((sh, sIdx) => {
+      const fields = Array.isArray(sh.fields) ? sh.fields : [];
+      const rowCnt = Array.isArray(sh.rows) ? sh.rows.length : 0;
+      selectedMap[sIdx] = new Set(fields);
+
+      const sec = document.createElement('div');
+      sec.style.marginBottom = '14px';
+
+      const sHead = document.createElement('div');
+      sHead.style.cssText = 'display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; margin-bottom:6px;';
+      const sTitle = document.createElement('strong');
+      sTitle.style.cssText = 'font-size:13.5px; color:#0f172a;';
+      sTitle.textContent = `📄 分頁 ${sIdx + 1}：${sh.sheetName}（${rowCnt.toLocaleString()} 筆・${fields.length} 欄）`;
+
+      const sBtns = document.createElement('div');
+      sBtns.style.cssText = 'display:flex; gap:6px;';
+      const cbs = [];
+      const bAll = document.createElement('button');
+      bAll.type = 'button'; bAll.className = 'btn btn-outline btn-xs'; bAll.textContent = '☑️ 全選欄位';
+      bAll.addEventListener('click', () => {
+        cbs.forEach(item => { item.cb.checked = true; selectedMap[sIdx].add(item.field); });
+      });
+      const bNone = document.createElement('button');
+      bNone.type = 'button'; bNone.className = 'btn btn-outline btn-xs'; bNone.textContent = '⬜ 全不選';
+      bNone.addEventListener('click', () => {
+        cbs.forEach(item => { item.cb.checked = false; });
+        selectedMap[sIdx].clear();
+      });
+      sBtns.appendChild(bAll); sBtns.appendChild(bNone);
+      sHead.appendChild(sTitle); sHead.appendChild(sBtns);
+      sec.appendChild(sHead);
+
+      const chips = document.createElement('div');
+      chips.className = 'rpt-field-chips';
+      fields.forEach(f => {
+        const lbl = document.createElement('label');
+        lbl.className = 'rpt-field-chip';
+        const cb = document.createElement('input');
+        cb.type = 'checkbox'; cb.checked = true;
+        cb.addEventListener('change', () => {
+          if (cb.checked) selectedMap[sIdx].add(f); else selectedMap[sIdx].delete(f);
+        });
+        cbs.push({ cb: cb, field: f });
+        const sp = document.createElement('span'); sp.textContent = f;
+        lbl.appendChild(cb); lbl.appendChild(sp);
+        chips.appendChild(lbl);
+      });
+      sec.appendChild(chips);
+      box.appendChild(sec);
+    });
+
+    // 檔名設定列
+    const stamp = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+    const fnRow = document.createElement('div');
+    fnRow.style.cssText = 'display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:12px;';
+    const fnLab = document.createElement('label');
+    fnLab.style.cssText = 'font-size:13px; font-weight:600; color:#334155;';
+    fnLab.textContent = '匯出 / 歸檔檔名：';
+    const fnInp = document.createElement('input');
+    fnInp.type = 'text'; fnInp.className = 'input-ctrl'; fnInp.style.flex = '1'; fnInp.style.minWidth = '240px';
+    fnInp.value = `MEYA_${(data.title || data.reportType || '報表').replace(/[\\/:*?"<>|]/g, '_')}_${stamp}.xlsx`;
+    fnRow.appendChild(fnLab); fnRow.appendChild(fnInp);
+    box.appendChild(fnRow);
+
+    // 雲端歸檔回傳連結顯示區
+    const statusBox = document.createElement('div');
+    statusBox.id = 'rpt-exp-archive-result';
+    statusBox.style.cssText = 'display:none; padding:10px 12px; border-radius:8px; background:#f0fdf4; border:1px solid #86efac; color:#166534; font-size:13px; margin-bottom:12px;';
+    box.appendChild(statusBox);
+
+    // 底部操作列
+    const foot = document.createElement('div');
+    foot.style.cssText = 'display:flex; justify-content:flex-end; gap:10px; flex-wrap:wrap; border-top:1px solid #e2e8f0; padding-top:12px;';
+
+    const btnDownload = document.createElement('button');
+    btnDownload.type = 'button'; btnDownload.className = 'btn btn-success';
+    btnDownload.textContent = '⬇️ 下載 Excel (.xlsx)';
+    btnDownload.addEventListener('click', () => {
+      try {
+        const wb = this._buildUnifiedWorkbook(data, selectedMap);
+        const fn = this._normalizeXlsxName(fnInp.value);
+        window.XLSX.writeFile(wb, fn);
+      } catch (err) {
+        alert('❌ 產生 Excel 失敗：' + err.message);
+      }
+    });
+
+    const btnArchive = document.createElement('button');
+    btnArchive.type = 'button'; btnArchive.className = 'btn btn-primary';
+    btnArchive.textContent = '☁️ 一鍵歸檔至 Google Drive';
+    btnArchive.addEventListener('click', async () => {
+      try {
+        const wb = this._buildUnifiedWorkbook(data, selectedMap);
+        const fn = this._normalizeXlsxName(fnInp.value);
+        btnArchive.disabled = true; btnArchive.textContent = '⏳ 上傳歸檔至 Drive 中...';
+        const b64 = window.XLSX.write(wb, { bookType: 'xlsx', type: 'base64' });
+        const res = await AdminCore.apiPost('archiveReportToDrive', {
+          category: data.archiveCategory || 'sales',
+          fileName: fn,
+          base64Data: b64
+        });
+        if (res.status !== 'success') {
+          if (AdminCore.handleAuthFailure(res.message)) return;
+          throw new Error(res.message);
+        }
+        const info = res.data || {};
+        statusBox.textContent = '';
+        statusBox.style.display = 'block';
+        statusBox.appendChild(document.createTextNode(`✅ 已成功歸檔至資料夾【${info.folderName || ''}】：${info.fileName || fn}　`));
+        if (info.fileUrl && /^https:\/\//i.test(info.fileUrl)) {
+          const a = document.createElement('a');
+          a.href = info.fileUrl; a.target = '_blank'; a.rel = 'noopener noreferrer';
+          a.style.cssText = 'font-weight:700; color:#1d4ed8; text-decoration:underline;';
+          a.textContent = '🔗 開啟 Google Drive 檔案';
+          statusBox.appendChild(a);
+        }
+      } catch (err) {
+        alert('❌ 歸檔至 Google Drive 失敗：' + err.message);
+      } finally {
+        btnArchive.disabled = false; btnArchive.textContent = '☁️ 一鍵歸檔至 Google Drive';
+      }
+    });
+
+    foot.appendChild(btnDownload); foot.appendChild(btnArchive);
+    box.appendChild(foot);
+    overlay.appendChild(box);
+    overlay.addEventListener('click', e => { if (e.target === overlay) overlay.remove(); });
+    document.body.appendChild(overlay);
+  },
+
+  _normalizeXlsxName: function(raw) {
+    const clean = String(raw || 'MEYA_Report.xlsx').trim().replace(/[\\/:*?"<>|]/g, '_');
+    return /\.xlsx$/i.test(clean) ? clean : (clean + '.xlsx');
+  },
+
+  _buildUnifiedWorkbook: function(data, selectedMap) {
+    if (typeof window.XLSX === 'undefined') {
+      throw new Error('系統尚未載入 SheetJS (XLSX) 套件，請重新整理頁面後再試');
+    }
+    const sheets = Array.isArray(data.sheets) ? data.sheets : [];
+    const wb = window.XLSX.utils.book_new();
+    let addedSheets = 0;
+
+    sheets.forEach((sh, sIdx) => {
+      const selSet = selectedMap[sIdx];
+      const fields = (Array.isArray(sh.fields) ? sh.fields : []).filter(f => selSet && selSet.has(f));
+      if (fields.length === 0) return;
+
+      const aoa = [fields];
+      (Array.isArray(sh.rows) ? sh.rows : []).forEach(r => {
+        aoa.push(fields.map(f => this._sanitizeExcelVal(r[f])));
+      });
+
+      const ws = window.XLSX.utils.aoa_to_sheet(aoa);
+      const safeSheetName = String(sh.sheetName || ('Sheet' + (sIdx + 1)))
+        .replace(/[\\/?*[\]:]/g, '_')
+        .slice(0, 31);
+      window.XLSX.utils.book_append_sheet(wb, ws, safeSheetName);
+      addedSheets++;
+    });
+
+    if (addedSheets === 0) {
+      throw new Error('請至少勾選一個匯出欄位');
+    }
+    return wb;
   }
 });
