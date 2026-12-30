@@ -1,23 +1,30 @@
 // 檔案路徑：GitHub / js/admin/attendance/admin-attendance-p2.js
 /**
- * 模組 4B：出缺勤「每日明細」清單（2026-12-29 升級版）
- * 新增功能：
- * 1. 個人查詢（整月模式）：自動將該月份 1 日～月底每一天完整展開（附星期標示），未打卡日期清楚顯示「無紀錄」
- * 2. 老闆／會計「指定單日（當天全員）」模式：自動列出所有啟用中管理員／員工，未打卡人員直接標示「無紀錄」並可一鍵「✏️ 補登」
- * 3. 老闆／會計「指定區間＋指定人員」模式（31 天內）：亦自動展開每日明細並標示「無紀錄」日期，核對出缺勤零死角
+ * 模組 4B：出缺勤「每日明細」與獨立「統整面板」渲染（2026-12-30 時差修正＋雙面板分離版）
+ *
+ * 功能架構：
+ * 1. 【個人面板每日明細】（`renderDailyDetailsSection`）：
+ *    - 永遠只展開「登入者本人」所選月份 1 日～月底每一天（附星期標示），未打卡顯示「無紀錄」。
+ * 2. 【統整面板】（`renderAdminSummarySection`，僅老闆／會計／超級管理員展開後顯示）：
+ *    - `TODAY`（今日數據）：直接以平面表格呈現全員今日狀態，未打卡標示「無紀錄」並可一鍵「✏️ 補登」。
+ *    - `WEEK`（本週數據）／`MONTH`（本月數據）／`CUSTOM`（指定週期數據，不限時長）：
+ *      一律依「員工夥伴名稱」彙總並預設收合，點擊該夥伴列才展開每一天的詳細打卡資訊（每日明細）。
+ * 3. 【事後補登／修正彈窗】（`openAdminEditModal`）：
+ *    - 雙重驗證 `ATTENDANCE_EDIT_PIN`，永久保留原始時間紀錄並寫入稽核日誌。
  *
  * 內建第一階段基礎資安防護：
  * 1. 全檔 100% 純 DOM 建構（document.createElement ＋ textContent），零 innerHTML 徹底杜絕 XSS
- * 2. 「✏️ 修正／補登」按鈕與彈窗僅於後端確認 isAttendanceAdmin === true 時呈現，送出強制驗證 ATTENDANCE_EDIT_PIN
- * 3. 修改密碼（PIN）採 type="password" 且絕不存入 localStorage / sessionStorage / 全域變數，送出或關閉彈窗即清空
+ * 2. 個人面板不呈現管理操作與他人名單；「✏️ 修正／補登」僅在統整面板且後端確認 isAttendanceAdmin === true 時開放
+ * 3. 修改密碼（PIN）採 type="password" 且絕不存入 localStorage / sessionStorage / 全域變數，送出或關閉即清空
  */
 window.AdminAttendance = Object.assign(window.AdminAttendance || {}, {
   _lightFilter: 'ALL',
 
   _normalizeTimeForInput: function(val) {
     const s = String(val || '').trim();
-    const m = s.match(/(\d{2}):(\d{2})/);
-    return m ? `${m[1]}:${m[2]}` : '';
+    const m = s.match(/(\d{1,2}):(\d{2})/);
+    if (!m) return '';
+    return `${String(m[1]).padStart(2, '0')}:${String(m[2]).padStart(2, '0')}`;
   },
 
   _weekdayLabel: function(dateIso) {
@@ -44,87 +51,39 @@ window.AdminAttendance = Object.assign(window.AdminAttendance || {}, {
     return out;
   },
 
-  _buildDisplayRows: function(data) {
-    const isAdmin = data.isAttendanceAdmin === true;
+  // ================= 1. 個人面板：本人整月每日明細 =================
+
+  _buildPersonalMonthRows: function(data) {
     const rawRows = Array.isArray(data.dailyDetails) ? data.dailyDetails : [];
     const range = data.range || {};
     const startDate = String(range.startDate || '').slice(0, 10);
     const endDate = String(range.endDate || '').slice(0, 10);
-
-    // 情境 A：一般人員 → 強制展開該月份 1 日～月底每一天（無打卡顯示「無紀錄」）
-    if (!isAdmin) {
-      const days = this._enumerateDateRange(startDate, endDate, 31);
-      const mapByDate = {};
-      rawRows.forEach(r => {
-        const d = String(r['日期'] || '').replace(/\//g, '-').slice(0, 10);
-        if (d) mapByDate[d] = r;
-      });
-      return days.map(d => mapByDate[d] || {
-        _noRecord: true,
-        '日期': d,
-        '員工姓名': data.currentEmployee || ''
-      });
-    }
-
-    // 情境 B：老闆／會計「指定單日（當天全員）」→ 列出全部人員，未打卡者標示「無紀錄」
-    if (startDate && startDate === endDate && (this.state.employeeFilter === 'ALL' || !this.state.employeeFilter)) {
-      const mapByEmp = {};
-      rawRows.forEach(r => {
-        const emp = String(r['員工姓名'] || '').trim();
-        if (emp) mapByEmp[emp] = r;
-      });
-      const staffList = Array.isArray(data.employeeOptions) && data.employeeOptions.length > 0
-        ? data.employeeOptions
-        : Object.keys(mapByEmp).sort();
-      return staffList.map(emp => mapByEmp[emp] || {
-        _noRecord: true,
-        '日期': startDate,
-        '員工姓名': emp
-      });
-    }
-
-    // 情境 C：老闆／會計查詢「單一指定人員」且區間 ≤ 31 天 → 展開該區間每一天含「無紀錄」
-    if (this.state.employeeFilter && this.state.employeeFilter !== 'ALL' && startDate && endDate) {
-      const days = this._enumerateDateRange(startDate, endDate, 31);
-      if (days.length > 0) {
-        const sD = new Date(startDate);
-        const eD = new Date(endDate);
-        const diffDays = Math.round((eD - sD) / 86400000) + 1;
-        if (diffDays <= 31) {
-          const mapByDate = {};
-          rawRows.forEach(r => {
-            const d = String(r['日期'] || '').replace(/\//g, '-').slice(0, 10);
-            if (d) mapByDate[d] = r;
-          });
-          return days.map(d => mapByDate[d] || {
-            _noRecord: true,
-            '日期': d,
-            '員工姓名': this.state.employeeFilter
-          });
-        }
-      }
-    }
-
-    // 情境 D：老闆／會計多日＋全部人員 → 顯示既有出勤紀錄
-    return rawRows;
+    const days = this._enumerateDateRange(startDate, endDate, 31);
+    const mapByDate = {};
+    rawRows.forEach(r => {
+      const d = String(r['日期'] || '').replace(/\//g, '-').slice(0, 10);
+      if (d) mapByDate[d] = r;
+    });
+    return days.map(d => mapByDate[d] || {
+      _noRecord: true,
+      '日期': d,
+      '員工姓名': data.currentEmployee || ''
+    });
   },
 
   renderDailyDetailsSection: function(container, data) {
     if (!container || !data) return;
     container.textContent = '';
 
-    const isAdmin = data.isAttendanceAdmin === true;
-    const allRows = this._buildDisplayRows(data);
+    const allRows = this._buildPersonalMonthRows(data);
     const filtered = allRows.filter(r => {
       if (this._lightFilter === 'ALL') return true;
       if (this._lightFilter === 'NONE') return r._noRecord === true;
       if (r._noRecord === true) return false;
-      const light = String(r['異常燈號'] || '');
-      return light.indexOf(this._lightFilter) !== -1;
+      return String(r['異常燈號'] || '').indexOf(this._lightFilter) !== -1;
     });
 
     const card = this._el('div', { className: 'card' });
-
     const head = this._el('div', {
       className: 'card-head',
       style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px' }
@@ -132,15 +91,15 @@ window.AdminAttendance = Object.assign(window.AdminAttendance || {}, {
 
     const range = data.range || {};
     const rangeLabel = (range.startDate && range.endDate)
-      ? (range.startDate === range.endDate ? range.startDate : `${range.startDate} ～ ${range.endDate}`)
+      ? `${range.startDate} ～ ${range.endDate}`
       : '';
 
     const titleBox = this._el('div');
     const titleLine = this._el('div', { style: { display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' } });
     titleLine.appendChild(this._el('h3', { style: { margin: '0' } },
-      `📋 每日明細${rangeLabel ? `（${rangeLabel}）` : ''}`
+      `📋 我的每日明細（${data.currentEmployee || ''}${rangeLabel ? ` ｜ ${rangeLabel}` : ''}）`
     ));
-    titleLine.appendChild(this._el('span', { className: 'pill pill-ok' }, `顯示 ${filtered.length} / ${allRows.length} 筆`));
+    titleLine.appendChild(this._el('span', { className: 'pill pill-ok' }, `顯示 ${filtered.length} / ${allRows.length} 天`));
     titleBox.appendChild(titleLine);
     titleBox.appendChild(this._el('p', { className: 'card-desc', style: { marginTop: '4px' } },
       '🟢 正常（系統操作 ≥5 次且最大間隔 ≤3h）｜ 🟡 注意（間隔 >3h、GPS 偏移或漏打上班卡）｜ 🔴 異常（操作 <5 次或僅打卡）｜ ⚪ 無紀錄'
@@ -148,14 +107,13 @@ window.AdminAttendance = Object.assign(window.AdminAttendance || {}, {
     head.appendChild(titleBox);
 
     const tools = this._el('div', { style: { display: 'flex', gap: '6px', flexWrap: 'wrap', alignItems: 'center' } });
-    const lightOptions = [
+    [
       { key: 'ALL', label: '全部' },
       { key: '🟢', label: '🟢 正常' },
       { key: '🟡', label: '🟡 注意' },
       { key: '🔴', label: '🔴 異常' },
       { key: 'NONE', label: '⚪ 無紀錄' }
-    ];
-    lightOptions.forEach(opt => {
+    ].forEach(opt => {
       const isAct = this._lightFilter === opt.key;
       const btn = this._el('button', {
         type: 'button',
@@ -167,20 +125,163 @@ window.AdminAttendance = Object.assign(window.AdminAttendance || {}, {
       });
       tools.appendChild(btn);
     });
-
-    if (isAdmin) {
-      const btnBackfill = this._el('button', {
-        type: 'button',
-        className: 'btn btn-warning btn-xs',
-        style: { marginLeft: '6px' }
-      }, '✏️ 補登缺漏日期');
-      btnBackfill.addEventListener('click', () => this.openAdminEditModal(null, data));
-      tools.appendChild(btnBackfill);
-    }
-
     head.appendChild(tools);
     card.appendChild(head);
 
+    card.appendChild(this._buildDailyTable(filtered, false, data));
+    container.appendChild(card);
+  },
+
+  // ================= 2. 獨立統整面板：今日直接呈現 ／ 本週、本月、指定週期依員工收合 =================
+
+  renderAdminSummarySection: function(container, adminSummary, fullData) {
+    if (!container || !adminSummary || !fullData || fullData.isAttendanceAdmin !== true) return;
+    container.textContent = '';
+
+    const period = String(adminSummary.period || 'TODAY').toUpperCase();
+    const range = adminSummary.range || {};
+    const periodNameMap = {
+      'TODAY': '今日數據',
+      'WEEK': '本週數據（週一～週日）',
+      'MONTH': '本月數據',
+      'CUSTOM': '指定週期數據（不限時長）'
+    };
+    const rangeText = (range.startDate && range.endDate)
+      ? (range.startDate === range.endDate ? range.startDate : `${range.startDate} ～ ${range.endDate}`)
+      : '';
+
+    const topBar = this._el('div', {
+      style: {
+        display: 'flex', justifyContent: 'space-between', alignItems: 'center',
+        flexWrap: 'wrap', gap: '8px', marginBottom: '12px'
+      }
+    });
+    const infoLeft = this._el('div', { style: { display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' } });
+    infoLeft.appendChild(this._el('span', { style: { fontWeight: '700', fontSize: '14.5px', color: '#0f172a' } },
+      `統計類別：${periodNameMap[period] || period}`
+    ));
+    if (rangeText) {
+      infoLeft.appendChild(this._el('span', { className: 'pill pill-new' }, rangeText));
+    }
+    topBar.appendChild(infoLeft);
+
+    const btnBackfill = this._el('button', { type: 'button', className: 'btn btn-warning btn-xs' }, '✏️ 補登缺漏日期');
+    btnBackfill.addEventListener('click', () => this.openAdminEditModal(null, fullData));
+    topBar.appendChild(btnBackfill);
+    container.appendChild(topBar);
+
+    // 統整 KPI 摘要
+    const s = adminSummary.summary || {};
+    const kpiGrid = this._el('div', { className: 'kpi-grid', style: { marginBottom: '14px' } });
+    const makeKpi = (label, val, sub, color) => {
+      const c = this._el('div', { className: 'kpi-card', style: { borderLeft: `4px solid ${color}` } });
+      c.appendChild(this._el('div', { className: 'kpi-label' }, label));
+      c.appendChild(this._el('div', { className: 'kpi-value', style: { fontSize: '20px' } }, val));
+      if (sub) c.appendChild(this._el('div', { style: { fontSize: '12px', color: '#64748b', marginTop: '3px' } }, sub));
+      return c;
+    };
+    kpiGrid.appendChild(makeKpi('全員總實作工時', `${Number(s.totalWorkHours || 0)} 小時`, `共 ${Number(s.daysCount || 0)} 筆出勤紀錄`, '#0f766e'));
+    kpiGrid.appendChild(makeKpi('全員正常工時', `${Number(s.totalRegHours || 0)} 小時`, '每日 ≤ 8h（已扣午休）', '#16a34a'));
+    kpiGrid.appendChild(makeKpi('全員加班級距', `前2h：${Number(s.totalOt1 || 0)}h`, `超過 2h：${Number(s.totalOt2 || 0)}h`, '#d97706'));
+    kpiGrid.appendChild(makeKpi('全員雙檢核燈號', `🟢 ${Number(s.greenCnt || 0)} ｜ 🟡 ${Number(s.yellowCnt || 0)} ｜ 🔴 ${Number(s.redCnt || 0)}`, '異常筆數可展開該員工核對', '#7c3aed'));
+    container.appendChild(kpiGrid);
+
+    // 模式 A：今日數據 → 直接呈現全員明細
+    if (period === 'TODAY') {
+      const todayRows = Array.isArray(adminSummary.todayRows) ? adminSummary.todayRows : [];
+      container.appendChild(this._buildDailyTable(todayRows, true, fullData));
+      return;
+    }
+
+    // 模式 B：本週／本月／指定週期 → 依員工夥伴名稱統計收合，點擊展開該夥伴每日明細
+    const groups = Array.isArray(adminSummary.staffGroups) ? adminSummary.staffGroups : [];
+    if (groups.length === 0) {
+      container.appendChild(this._el('div', {
+        style: { padding: '20px', textAlign: 'center', color: '#64748b', fontSize: '13.5px' }
+      }, '此統計週期目前無人員紀錄。'));
+      return;
+    }
+
+    if (!this.state.expandedStaffMap) this.state.expandedStaffMap = {};
+    const listWrap = this._el('div', { style: { display: 'flex', flexDirection: 'column', gap: '10px' } });
+
+    groups.forEach(g => {
+      const emp = String(g.employeeName || '').trim();
+      const isOpen = Boolean(this.state.expandedStaffMap[emp]);
+
+      const acc = this._el('div', {
+        style: {
+          border: isOpen ? '1.5px solid #0f766e' : '1px solid #cbd5e1',
+          borderRadius: '10px',
+          overflow: 'hidden',
+          background: '#ffffff'
+        }
+      });
+
+      const headerBtn = this._el('button', {
+        type: 'button',
+        style: {
+          width: '100%',
+          border: 'none',
+          background: isOpen ? '#f0fdfa' : '#f8fafc',
+          padding: '12px 14px',
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          flexWrap: 'wrap',
+          gap: '10px',
+          cursor: 'pointer',
+          textAlign: 'left'
+        }
+      });
+
+      const left = this._el('div', { style: { display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' } });
+      left.appendChild(this._el('span', { style: { fontSize: '15px', fontWeight: '700', color: '#0f172a' } },
+        `${isOpen ? '▾' : '▸'} 👤 ${emp}`
+      ));
+      left.appendChild(this._el('span', { className: 'pill pill-new' }, `出勤 ${Number(g.daysCount || 0)} 天`));
+      headerBtn.appendChild(left);
+
+      const right = this._el('div', {
+        style: { display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap', fontSize: '13px', color: '#334155' }
+      });
+      right.appendChild(this._el('span', { style: { fontWeight: '700', color: '#1e40af' } }, `實作 ${Number(g.totalWorkHours || 0)}h`));
+      right.appendChild(this._el('span', null, `正常 ${Number(g.totalRegHours || 0)}h`));
+      right.appendChild(this._el('span', null, `加班 ${Number(g.totalOt1 || 0)}h / ${Number(g.totalOt2 || 0)}h`));
+      right.appendChild(this._el('span', null, `🟢${Number(g.greenCnt || 0)} 🟡${Number(g.yellowCnt || 0)} 🔴${Number(g.redCnt || 0)}`));
+      right.appendChild(this._el('span', {
+        style: { fontSize: '12px', color: '#0f766e', fontWeight: '700' }
+      }, isOpen ? '點擊收合' : '點擊展開每日明細'));
+      headerBtn.appendChild(right);
+
+      headerBtn.addEventListener('click', () => {
+        this.state.expandedStaffMap[emp] = !this.state.expandedStaffMap[emp];
+        this.renderAdminSummarySection(container, adminSummary, fullData);
+      });
+      acc.appendChild(headerBtn);
+
+      if (isOpen) {
+        const body = this._el('div', { style: { padding: '8px 10px 10px 10px', borderTop: '1px solid #99f6e4' } });
+        const recs = Array.isArray(g.dailyDetails) ? g.dailyDetails : [];
+        if (recs.length === 0) {
+          body.appendChild(this._el('div', {
+            style: { padding: '16px', textAlign: 'center', color: '#64748b', fontSize: '13px' }
+          }, `「${emp}」於此週期無打卡紀錄。`));
+        } else {
+          body.appendChild(this._buildDailyTable(recs, true, fullData));
+        }
+        acc.appendChild(body);
+      }
+
+      listWrap.appendChild(acc);
+    });
+
+    container.appendChild(listWrap);
+  },
+
+  // ================= 共用表格建構 =================
+
+  _buildDailyTable: function(rows, showAdminActions, data) {
     const tableWrap = this._el('div', { className: 'table-wrap' });
     const table = this._el('table');
     const thead = this._el('thead');
@@ -190,38 +291,37 @@ window.AdminAttendance = Object.assign(window.AdminAttendance || {}, {
       '日期', '員工姓名', '上班 ／ 午休 ／ 下班', '勞基法工時（小時）',
       '系統操作軌跡', 'GPS 定位狀態', '雙檢核燈號', '備註與原始時間紀錄'
     ];
-    if (isAdmin) cols.push('管理操作');
+    if (showAdminActions) cols.push('管理操作');
 
     cols.forEach(c => headTr.appendChild(this._el('th', null, c)));
     thead.appendChild(headTr);
     table.appendChild(thead);
 
     const tbody = this._el('tbody');
-    if (filtered.length === 0) {
+    if (!Array.isArray(rows) || rows.length === 0) {
       const trEmpty = this._el('tr');
       const tdEmpty = this._el('td', {
         colspan: String(cols.length),
         className: 'empty-cell',
         style: { padding: '24px' }
-      }, '目前查詢條件下無符合的每日明細紀錄。');
+      }, '目前條件下無符合的每日明細紀錄。');
       trEmpty.appendChild(tdEmpty);
       tbody.appendChild(trEmpty);
     } else {
-      filtered.forEach(row => {
+      rows.forEach(row => {
         tbody.appendChild(row._noRecord === true
-          ? this._buildNoRecordRow(row, isAdmin, data)
-          : this._buildDailyRow(row, isAdmin, data)
+          ? this._buildNoRecordRow(row, showAdminActions, data)
+          : this._buildDailyRow(row, showAdminActions, data)
         );
       });
     }
 
     table.appendChild(tbody);
     tableWrap.appendChild(table);
-    card.appendChild(tableWrap);
-    container.appendChild(card);
+    return tableWrap;
   },
 
-  _buildNoRecordRow: function(row, isAdmin, data) {
+  _buildNoRecordRow: function(row, showAdminActions, data) {
     const wk = this._weekdayLabel(row['日期']);
     const isWeekend = wk === '六' || wk === '日';
     const tr = this._el('tr', {
@@ -232,7 +332,6 @@ window.AdminAttendance = Object.assign(window.AdminAttendance || {}, {
     tr.appendChild(this._el('td', {
       style: { fontWeight: '600', whiteSpace: 'nowrap', color: isWeekend ? '#64748b' : '#475569' }
     }, dateText));
-
     tr.appendChild(this._el('td', {
       style: { fontWeight: '600', whiteSpace: 'nowrap', color: '#475569' }
     }, row['員工姓名'] || '-'));
@@ -259,10 +358,9 @@ window.AdminAttendance = Object.assign(window.AdminAttendance || {}, {
       }
     }, '無紀錄'));
     tr.appendChild(tdLight);
-
     tr.appendChild(this._el('td', { style: { fontSize: '12.5px' } }, '-'));
 
-    if (isAdmin) {
+    if (showAdminActions) {
       const tdAct = this._el('td', { style: { whiteSpace: 'nowrap' } });
       const btnFill = this._el('button', { type: 'button', className: 'btn btn-outline btn-xs' }, '✏️ 補登');
       btnFill.addEventListener('click', () => this.openAdminEditModal({
@@ -281,7 +379,7 @@ window.AdminAttendance = Object.assign(window.AdminAttendance || {}, {
     return tr;
   },
 
-  _buildDailyRow: function(row, isAdmin, data) {
+  _buildDailyRow: function(row, showAdminActions, data) {
     const tr = this._el('tr');
     const wk = this._weekdayLabel(row['日期']);
     const dateText = wk ? `${row['日期']}（${wk}）` : (row['日期'] || '-');
@@ -303,13 +401,9 @@ window.AdminAttendance = Object.assign(window.AdminAttendance || {}, {
     tr.appendChild(tdTime);
 
     const tdHours = this._el('td', { style: { whiteSpace: 'nowrap', fontSize: '13px', lineHeight: '1.5' } });
-    const workH = Number(row['實作工時'] || 0);
-    const regH = Number(row['正常工時'] || 0);
-    const ot1 = Number(row['加班前2小時'] || 0);
-    const ot2 = Number(row['加班超過2小時'] || 0);
-    tdHours.appendChild(this._el('div', { style: { fontWeight: '700', color: '#1e40af' } }, `實作 ${workH}h`));
+    tdHours.appendChild(this._el('div', { style: { fontWeight: '700', color: '#1e40af' } }, `實作 ${Number(row['實作工時'] || 0)}h`));
     tdHours.appendChild(this._el('div', { style: { fontSize: '12px', color: '#475569' } },
-      `正常 ${regH}h ｜ 前2h ${ot1}h ｜ 超2h ${ot2}h`
+      `正常 ${Number(row['正常工時'] || 0)}h ｜ 前2h ${Number(row['加班前2小時'] || 0)}h ｜ 超2h ${Number(row['加班超過2小時'] || 0)}h`
     ));
     tr.appendChild(tdHours);
 
@@ -354,20 +448,16 @@ window.AdminAttendance = Object.assign(window.AdminAttendance || {}, {
     const tdNote = this._el('td', { style: { fontSize: '12.5px', maxWidth: '240px', lineHeight: '1.5' } });
     const noteText = String(row['備註'] || '').trim();
     const origText = String(row['原始時間紀錄'] || '').trim();
-    if (noteText) {
-      tdNote.appendChild(this._el('div', { style: { color: '#334155' } }, noteText));
-    }
+    if (noteText) tdNote.appendChild(this._el('div', { style: { color: '#334155' } }, noteText));
     if (origText) {
       tdNote.appendChild(this._el('div', {
         style: { fontSize: '11.5px', color: '#64748b', marginTop: noteText ? '3px' : '0' }
       }, `原始紀錄：${origText}`));
     }
-    if (!noteText && !origText) {
-      tdNote.textContent = '-';
-    }
+    if (!noteText && !origText) tdNote.textContent = '-';
     tr.appendChild(tdNote);
 
-    if (isAdmin) {
+    if (showAdminActions) {
       const tdAct = this._el('td', { style: { whiteSpace: 'nowrap' } });
       const btnEdit = this._el('button', { type: 'button', className: 'btn btn-outline btn-xs' }, '✏️ 修正');
       btnEdit.addEventListener('click', () => this.openAdminEditModal(row, data));
@@ -377,6 +467,8 @@ window.AdminAttendance = Object.assign(window.AdminAttendance || {}, {
 
     return tr;
   },
+
+  // ================= 3. 老闆／會計專屬：事後補登／修正彈窗 =================
 
   openAdminEditModal: function(row, data) {
     if (!data || data.isAttendanceAdmin !== true) {
@@ -401,17 +493,17 @@ window.AdminAttendance = Object.assign(window.AdminAttendance || {}, {
     head.appendChild(this._el('span', null,
       isCreateMode ? '✏️ 事後補登缺漏出缺勤（老闆／會計雙重驗證）' : '✏️ 事後修正出缺勤紀錄（老闆／會計雙重驗證）'
     ));
-    const btnX = this._el('button', { type: 'button', className: 'btn btn-icon-close' }, '✕');
+    let inpPin = null;
     const closeModal = () => {
       if (inpPin) inpPin.value = '';
       overlay.remove();
     };
+    const btnX = this._el('button', { type: 'button', className: 'btn btn-icon-close' }, '✕');
     btnX.addEventListener('click', closeModal);
     head.appendChild(btnX);
     box.appendChild(head);
 
     const body = this._el('div', { className: 'edit-modal-body', style: { padding: '18px' } });
-
     body.appendChild(this._el('div', {
       style: {
         background: '#fef2f2', border: '1px solid #fecaca', color: '#991b1b',
@@ -434,12 +526,13 @@ window.AdminAttendance = Object.assign(window.AdminAttendance || {}, {
 
     const fEmp = this._el('div', { className: 'edit-field-item' });
     fEmp.appendChild(this._el('label', null, '員工姓名 *'));
+    const empOpts = (data.adminSummary && Array.isArray(data.adminSummary.employeeOptions))
+      ? data.adminSummary.employeeOptions
+      : (Array.isArray(data.employeeOptions) ? data.employeeOptions : []);
     let empControl;
-    if (isCreateMode && Array.isArray(data.employeeOptions) && data.employeeOptions.length > 0) {
+    if (isCreateMode && empOpts.length > 0) {
       empControl = this._el('select', { className: 'input-ctrl' });
-      data.employeeOptions.forEach(name => {
-        empControl.appendChild(this._el('option', { value: name }, name));
-      });
+      empOpts.forEach(name => empControl.appendChild(this._el('option', { value: name }, name)));
       if (row && row['員工姓名']) empControl.value = String(row['員工姓名']);
     } else {
       empControl = this._el('input', {
@@ -479,7 +572,7 @@ window.AdminAttendance = Object.assign(window.AdminAttendance || {}, {
 
     const fPin = this._el('div', { className: 'edit-field-item full-span' });
     fPin.appendChild(this._el('label', null, '🔐 出缺勤事後修改密碼（PIN）*'));
-    const inpPin = this._el('input', {
+    inpPin = this._el('input', {
       type: 'password',
       className: 'input-ctrl',
       autocomplete: 'off',
