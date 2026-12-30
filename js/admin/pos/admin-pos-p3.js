@@ -299,34 +299,67 @@ window.AdminPos = Object.assign(window.AdminPos || {}, {
 
     const box = document.createElement('div');
     box.className = 'pos-inv-box';
+    box.style.cssText = 'box-sizing:border-box; width:100%; overflow:hidden;';
 
     const lbl = document.createElement('label');
     lbl.className = 'field-label';
-    lbl.textContent = '🧾 光貿電子發票（雙公司統編 A/B 切換・結帳自動開立）';
+    lbl.textContent = '🧾 光貿電子發票（結帳自動開立）';
     box.appendChild(lbl);
 
-    const rowTop = document.createElement('div');
-    rowTop.style.cssText = 'display:grid; grid-template-columns:1fr 1fr 1fr; gap:6px; margin-bottom:6px;';
+    // 讀取並快取光貿賣方公司統編資訊（讓夥伴直接確認開立單位與統編）
+    if (!this._amegoCompaniesLoaded && !this._amegoCompaniesLoading && window.AdminCore && typeof AdminCore.apiPost === 'function') {
+      this._amegoCompaniesLoading = true;
+      AdminCore.apiPost('getInvoiceStatus', {}).then(res => {
+        if (res && res.status === 'success' && res.data && Array.isArray(res.data.companies)) {
+          this._amegoCompanies = res.data.companies;
+          this._amegoCompaniesLoaded = true;
+          rerender();
+        }
+      }).catch(() => {}).finally(() => { this._amegoCompaniesLoading = false; });
+    }
+    const compList = Array.isArray(this._amegoCompanies) ? this._amegoCompanies : [];
+    const getCompLabel = code => {
+      const hit = compList.find(c => c.code === code);
+      if (hit) {
+        const ban = hit.taxId || hit.maskedTaxId || '';
+        return `賣方 ${code}：${hit.name || ('統編 ' + code)}${ban ? '｜' + ban : (hit.configured ? '' : '（未設定）')}`;
+      }
+      return code === 'A' ? '賣方 A：統編 A（預設）' : '賣方 B：統編 B';
+    };
 
+    // 第 1 列：賣方開立單位＋統編（獨佔整列，絕不擠壓截斷）
     const issuerSel = document.createElement('select');
-    issuerSel.className = 'input-ctrl';
-    [
-      { code: 'A', label: '開立單位：統編 A（預設）' },
-      { code: 'B', label: '開立單位：統編 B' }
-    ].forEach(c => {
+    issuerSel.className = 'input-ctrl full-width';
+    issuerSel.style.cssText = 'width:100%; min-width:0; box-sizing:border-box; margin-bottom:6px; font-weight:600;';
+    ['A', 'B'].forEach(code => {
       const o = document.createElement('option');
-      o.value = c.code;
-      o.textContent = c.label;
-      if (issuerCode === c.code) o.selected = true;
+      o.value = code;
+      o.textContent = getCompLabel(code);
+      if (issuerCode === code) o.selected = true;
       issuerSel.appendChild(o);
     });
     issuerSel.addEventListener('change', () => {
       if (isRetail) this.retailIssuerCode = issuerSel.value; else this.directIssuerCode = issuerSel.value;
+      rerender();
     });
-    rowTop.appendChild(issuerSel);
+    box.appendChild(issuerSel);
+
+    // 賣方統編提醒徽章（直接呈現目前選擇的開立單位）
+    const curComp = compList.find(c => c.code === issuerCode);
+    const sellerBadge = document.createElement('div');
+    sellerBadge.style.cssText = 'font-size:11.5px; color:#0f766e; background:#f0fdfa; border:1px solid #99f6e4; border-radius:6px; padding:4px 8px; margin-bottom:6px; word-break:break-word;';
+    sellerBadge.textContent = curComp
+      ? `📌 目前開立賣方：${curComp.name || ('統編 ' + issuerCode)}｜統編 ${curComp.taxId || curComp.maskedTaxId || '未設定'}`
+      : `📌 目前開立賣方：統編 ${issuerCode}（讀取賣方統編中...）`;
+    box.appendChild(sellerBadge);
+
+    // 第 2 列：聯式與課稅別（自動換行排版，窄螢幕絕不超出右框）
+    const rowTop = document.createElement('div');
+    rowTop.style.cssText = 'display:grid; grid-template-columns:repeat(auto-fit, minmax(120px, 1fr)); gap:6px; margin-bottom:6px; width:100%;';
 
     const tSel = document.createElement('select');
     tSel.className = 'input-ctrl';
+    tSel.style.cssText = 'width:100%; min-width:0; box-sizing:border-box;';
     ['二聯式', '三聯式', '免開發票'].forEach(t => {
       const o = document.createElement('option'); o.value = t; o.textContent = t;
       if (invType === t) o.selected = true;
@@ -341,6 +374,7 @@ window.AdminPos = Object.assign(window.AdminPos || {}, {
     // 課稅別下拉選單（對齊光貿 MIG 4.0：1=應稅、2=零稅率、3=免稅）
     const taxTypeSel = document.createElement('select');
     taxTypeSel.className = 'input-ctrl';
+    taxTypeSel.style.cssText = 'width:100%; min-width:0; box-sizing:border-box;';
     taxTypeSel.id = isRetail ? 'pos-retail-tax-type' : 'pos-direct-tax-type';
     [
       { val: '應稅', label: '課稅別：應稅 (5%)' },
@@ -370,8 +404,8 @@ window.AdminPos = Object.assign(window.AdminPos || {}, {
     if (invType !== '免開發票') {
       const row2 = document.createElement('div');
       row2.style.cssText = invType === '二聯式'
-        ? 'display:grid; grid-template-columns:1fr 1fr; gap:6px;'
-        : 'display:grid; grid-template-columns:1fr; gap:6px;';
+        ? 'display:grid; grid-template-columns:repeat(auto-fit, minmax(130px, 1fr)); gap:6px; width:100%;'
+        : 'display:grid; grid-template-columns:1fr; gap:6px; width:100%;';
 
       const taxInp = document.createElement('input');
       taxInp.type = 'text';
