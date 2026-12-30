@@ -2,7 +2,7 @@
 // =========================================================================
 // AdminPos — 模組拆分檔 Part 3/4 (admin-pos-p3.js)
 // 載入順序無關：自動合併至 window.AdminPos
-// 升級：統編／手機快速搜尋 ＋ 門市／倉庫經銷會員選項 ＋ 光貿雙統編電子發票 ＋ 零／負庫存 10 秒防呆強制結帳觸發
+// 升級：統編／手機快速搜尋 ＋ 門市／倉庫經銷會員選項與「前往會員系統新增」捷徑 ＋ 光貿雙統編電子發票
 // =========================================================================
 window.AdminPos = Object.assign(window.AdminPos || {}, {
   _buildMemberPicker: function(mode) {
@@ -290,6 +290,8 @@ window.AdminPos = Object.assign(window.AdminPos || {}, {
     const isRetail = mode === 'retail';
     const invType = isRetail ? this.retailInvoiceType : this.directInvoiceType;
     const taxId = isRetail ? this.retailInvoiceTaxId : this.directInvoiceTaxId;
+    const buyerName = (isRetail ? this.retailBuyerName : this.directBuyerName) || '';
+    const taxType = (isRetail ? this.retailTaxType : this.directTaxType) || '應稅';
     const carrierType = isRetail ? this.retailCarrierType : this.directCarrierType;
     const carrierCode = isRetail ? this.retailCarrierCode : this.directCarrierCode;
     const issuerCode = (isRetail ? this.retailIssuerCode : this.directIssuerCode) || 'A';
@@ -304,7 +306,7 @@ window.AdminPos = Object.assign(window.AdminPos || {}, {
     box.appendChild(lbl);
 
     const rowTop = document.createElement('div');
-    rowTop.style.cssText = 'display:grid; grid-template-columns:1fr 1fr; gap:6px; margin-bottom:6px;';
+    rowTop.style.cssText = 'display:grid; grid-template-columns:1fr 1fr 1fr; gap:6px; margin-bottom:6px;';
 
     const issuerSel = document.createElement('select');
     issuerSel.className = 'input-ctrl';
@@ -335,7 +337,35 @@ window.AdminPos = Object.assign(window.AdminPos || {}, {
       rerender();
     });
     rowTop.appendChild(tSel);
+
+    // 課稅別下拉選單（對齊光貿 MIG 4.0：1=應稅、2=零稅率、3=免稅）
+    const taxTypeSel = document.createElement('select');
+    taxTypeSel.className = 'input-ctrl';
+    taxTypeSel.id = isRetail ? 'pos-retail-tax-type' : 'pos-direct-tax-type';
+    [
+      { val: '應稅', label: '課稅別：應稅 (5%)' },
+      { val: '零稅率', label: '課稅別：零稅率' },
+      { val: '免稅', label: '課稅別：免稅' }
+    ].forEach(item => {
+      const o = document.createElement('option');
+      o.value = item.val;
+      o.textContent = item.label;
+      if (taxType === item.val) o.selected = true;
+      taxTypeSel.appendChild(o);
+    });
+    taxTypeSel.addEventListener('change', () => {
+      if (isRetail) this.retailTaxType = taxTypeSel.value; else this.directTaxType = taxTypeSel.value;
+      rerender();
+    });
+    rowTop.appendChild(taxTypeSel);
     box.appendChild(rowTop);
+
+    if (invType !== '免開發票' && taxType === '零稅率') {
+      const zeroHint = document.createElement('div');
+      zeroHint.style.cssText = 'font-size:11px; color:#b45309; background:#fffbeb; border:1px solid #fde68a; border-radius:6px; padding:4px 8px; margin-bottom:6px;';
+      zeroHint.textContent = '⚠ 零稅率發票依光貿 MIG 4.0 規定，正式開立時需補填通關方式註記與零稅率原因代碼（71～79）。';
+      box.appendChild(zeroHint);
+    }
 
     if (invType !== '免開發票') {
       const row2 = document.createElement('div');
@@ -371,6 +401,22 @@ window.AdminPos = Object.assign(window.AdminPos || {}, {
         row2.appendChild(cSel);
       }
       box.appendChild(row2);
+
+      // 買受人抬頭（打統編或三聯式必填／選填）
+      if (invType === '三聯式' || (taxId && taxId.length > 0)) {
+        const nameInp = document.createElement('input');
+        nameInp.type = 'text';
+        nameInp.maxLength = 60;
+        nameInp.className = 'input-ctrl full-width';
+        nameInp.style.marginTop = '6px';
+        nameInp.placeholder = '買受人公司抬頭（留空時正式開立會帶入統編）';
+        nameInp.value = buyerName;
+        nameInp.addEventListener('input', () => {
+          const cleanName = nameInp.value.slice(0, 60);
+          if (isRetail) this.retailBuyerName = cleanName; else this.directBuyerName = cleanName;
+        });
+        box.appendChild(nameInp);
+      }
     }
 
     if (invType === '二聯式' && carrierType !== '紙本') {
@@ -406,7 +452,7 @@ window.AdminPos = Object.assign(window.AdminPos || {}, {
     h3.textContent = '門市 POS（鎖定 🟩 門市扣倉・散客／經銷會員皆可直拿結帳）';
     const desc = document.createElement('p');
     desc.className = 'card-desc';
-    desc.textContent = '支援統編／手機搜尋會員自動帶入批價、2D 掃描器連刷、直接結帳扣門市（含零庫存 10 秒防呆強制結帳），或建立訂單先預扣留貨。';
+    desc.textContent = '支援統編／手機搜尋會員自動帶入批價、2D 掃描器連刷、直接結帳扣門市，或建立訂單先預扣留貨。';
     titleWrap.appendChild(h3); titleWrap.appendChild(desc);
 
     const btnReload = document.createElement('button');
@@ -500,29 +546,14 @@ window.AdminPos = Object.assign(window.AdminPos || {}, {
     noteInp.placeholder = '選填門市交易備註／預扣留貨說明';
     rightBox.appendChild(noteInp);
 
-    const shortageItems = this.retailCart.filter(it => !it.isNonInventory && it.qty > it.stAvailable);
-    const hasExceed = shortageItems.length > 0;
+    const hasExceed = this.retailCart.some(it => !it.isNonInventory && it.qty > it.stAvailable);
     const checkoutBtn = document.createElement('button');
     checkoutBtn.type = 'button'; checkoutBtn.id = 'btn-pos-retail-checkout';
-    checkoutBtn.className = (hasExceed ? 'btn btn-danger' : 'btn btn-success') + ' full-width';
-    checkoutBtn.style.cssText = hasExceed
-      ? 'padding:12px; font-size:14.5px; font-weight:700; margin-bottom:8px; background:#d97706; border-color:#b45309; color:#ffffff;'
-      : 'padding:12px; font-size:15px; font-weight:700; margin-bottom:8px;';
-    checkoutBtn.disabled = this.retailCart.length === 0;
-    checkoutBtn.textContent = hasExceed
-      ? `⚠️ 門市庫存不足（${shortageItems.length} 項）— 10 秒防呆強制結帳（${this._fmtMoney(fin.netTotal)}）`
-      : `✅ 門市 POS 結帳（🟩 扣門市・${this.retailPayment} ${this._fmtMoney(fin.netTotal)}）`;
-    checkoutBtn.addEventListener('click', () => {
-      if (hasExceed) {
-        this.openZeroStockConfirmModal({
-          location: '門市',
-          shortageItems: shortageItems,
-          onConfirm: (reason) => this.submitDirectSale('retail', { allowZeroStockOverride: true, overrideReason: reason })
-        });
-      } else {
-        this.submitDirectSale('retail');
-      }
-    });
+    checkoutBtn.className = 'btn btn-success full-width';
+    checkoutBtn.style.cssText = 'padding:12px; font-size:15px; font-weight:700; margin-bottom:8px;';
+    checkoutBtn.disabled = this.retailCart.length === 0 || hasExceed;
+    checkoutBtn.textContent = `✅ 門市 POS 結帳（🟩 扣門市・${this.retailPayment} ${this._fmtMoney(fin.netTotal)}）`;
+    checkoutBtn.addEventListener('click', () => this.submitDirectSale('retail'));
     rightBox.appendChild(checkoutBtn);
 
     const reserveBtn = document.createElement('button');
@@ -549,7 +580,7 @@ window.AdminPos = Object.assign(window.AdminPos || {}, {
     const titleWrap = document.createElement('div');
     const h3 = document.createElement('h3'); h3.textContent = '倉庫 POS（鎖定 🟦 倉庫扣倉・批價＋預扣開單）';
     const desc = document.createElement('p'); desc.className = 'card-desc';
-    desc.textContent = '支援統編／手機搜尋經銷商自動套用批價，可立即結帳扣倉庫（含零庫存 10 秒防呆強制結帳），或建立訂單先預扣留貨。';
+    desc.textContent = '支援統編／手機搜尋經銷商自動套用批價，可立即結帳扣倉庫，或建立訂單先預扣留貨。';
     titleWrap.appendChild(h3); titleWrap.appendChild(desc);
 
     const btnReload = document.createElement('button');
@@ -622,29 +653,14 @@ window.AdminPos = Object.assign(window.AdminPos || {}, {
     noteInp.placeholder = '出貨單／預扣訂單備註（例：黑貓宅配、現場點交）';
     rightBox.appendChild(noteInp);
 
-    const shortageItems = this.directCart.filter(it => !it.isNonInventory && it.qty > it.whAvailable);
-    const hasExceed = shortageItems.length > 0;
+    const hasExceed = this.directCart.some(it => !it.isNonInventory && it.qty > it.whAvailable);
     const submitBtn = document.createElement('button');
     submitBtn.type = 'button'; submitBtn.id = 'btn-pos-direct-checkout';
-    submitBtn.className = (hasExceed ? 'btn btn-danger' : 'btn btn-success') + ' full-width';
-    submitBtn.style.cssText = hasExceed
-      ? 'padding:12px; font-size:14.5px; font-weight:700; margin-bottom:8px; background:#d97706; border-color:#b45309; color:#ffffff;'
-      : 'padding:12px; font-size:15px; font-weight:700; margin-bottom:8px;';
-    submitBtn.disabled = this.directCart.length === 0;
-    submitBtn.textContent = hasExceed
-      ? `⚠️ 倉庫庫存不足（${shortageItems.length} 項）— 10 秒防呆強制結帳（${this._fmtMoney(fin.netTotal)}）`
-      : `🚚 倉庫 POS 結帳（🟦 扣倉庫・${this.directPayment} ${this._fmtMoney(fin.netTotal)}）`;
-    submitBtn.addEventListener('click', () => {
-      if (hasExceed) {
-        this.openZeroStockConfirmModal({
-          location: '倉庫',
-          shortageItems: shortageItems,
-          onConfirm: (reason) => this.submitDirectSale('direct', { allowZeroStockOverride: true, overrideReason: reason })
-        });
-      } else {
-        this.submitDirectSale('direct');
-      }
-    });
+    submitBtn.className = 'btn btn-success full-width';
+    submitBtn.style.cssText = 'padding:12px; font-size:15px; font-weight:700; margin-bottom:8px;';
+    submitBtn.disabled = this.directCart.length === 0 || hasExceed;
+    submitBtn.textContent = `🚚 倉庫 POS 結帳（🟦 扣倉庫・${this.directPayment} ${this._fmtMoney(fin.netTotal)}）`;
+    submitBtn.addEventListener('click', () => this.submitDirectSale('direct'));
     rightBox.appendChild(submitBtn);
 
     const reserveBtn = document.createElement('button');
