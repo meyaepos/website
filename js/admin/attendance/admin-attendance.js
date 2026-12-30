@@ -5,7 +5,7 @@
  * 關鍵升級：
  * 1. 【零時差顯示】：移除對打卡紀錄的時區換算邏輯，完全信任後端回傳的 Excel／試算表原始顯示字串。
  * 2. 【個人面板徹底隔離】：所有登入者（含老闆／會計／超級管理員）的個人面板，只顯示「本人」的打卡按鈕、近 3 個月月份查詢、本人統計與本人整月每日明細。
- * 3. 【獨立可展開「統整面板」】：僅具備 `attendanceAdmin === true` 或「超級管理員」權限者可見。預設收合，展開後提供四種統計週期按鈕：
+ * 3. 【獨立側邊欄分頁「全員出缺勤總表」】：僅具備 `attendanceAdmin === true` 或「超級管理員」權限者可見。進入後直接展開四種統計週期按鈕：
  *    - 今日數據（直接列出全員明細）
  *    - 本週數據（依員工夥伴名稱彙總收合，點擊展開每日明細）
  *    - 本月數據（依員工夥伴名稱彙總收合，點擊展開每日明細）
@@ -14,7 +14,7 @@
  *
  * 內建第一階段基礎資安防護：
  * 1. 全檔 100% 純 DOM 建構（document.createElement ＋ textContent），嚴禁任何 innerHTML 拼接防範 XSS
- * 2. 個人面板不暴露他人資料；統整面板僅在後端確認 isAttendanceAdmin === true 時顯示並請求
+ * 2. 個人面板不暴露他人資料；統整總表僅在後端確認 isAttendanceAdmin === true 時顯示並請求
  * 3. 不在網址參數或前端硬編碼任何 Token、試算表 ID 或管理 PIN 碼
  */
 window.AdminAttendance = Object.assign(window.AdminAttendance || {}, {
@@ -48,6 +48,7 @@ window.AdminAttendance = Object.assign(window.AdminAttendance || {}, {
 
     if (window.AdminCore && typeof AdminCore.onTabActivated === 'function') {
       AdminCore.onTabActivated('tab-attendance', () => this.onActivate());
+      AdminCore.onTabActivated('tab-attendance-summary', () => this.onActivateSummary());
     }
 
     this._startReminderWatcher();
@@ -55,6 +56,12 @@ window.AdminAttendance = Object.assign(window.AdminAttendance || {}, {
 
   onActivate: function() {
     this._startClockTicker();
+    this.state.adminPanelExpanded = false;
+    this.loadDashboard();
+  },
+
+  onActivateSummary: function() {
+    this.state.adminPanelExpanded = true;
     this.loadDashboard();
   },
 
@@ -363,17 +370,28 @@ window.AdminAttendance = Object.assign(window.AdminAttendance || {}, {
 
   loadDashboard: async function() {
     const root = document.getElementById('attendance-root');
-    if (!root) return;
+    const summaryRoot = document.getElementById('attendance-summary-root');
+    if (!root && !summaryRoot) return;
     if (this.state.loading) return;
     this.state.loading = true;
 
     if (!this.state.dashboard) {
-      root.textContent = '';
-      const loadingCard = this._el('div', { className: 'card' });
-      loadingCard.appendChild(this._el('div', {
-        style: { padding: '28px', textAlign: 'center', color: '#64748b', fontSize: '14px' }
-      }, '⏳ 正在讀取您的出缺勤紀錄...'));
-      root.appendChild(loadingCard);
+      if (root) {
+        root.textContent = '';
+        const loadingCard = this._el('div', { className: 'card' });
+        loadingCard.appendChild(this._el('div', {
+          style: { padding: '28px', textAlign: 'center', color: '#64748b', fontSize: '14px' }
+        }, '⏳ 正在讀取您的出缺勤紀錄...'));
+        root.appendChild(loadingCard);
+      }
+      if (summaryRoot && this.state.adminPanelExpanded) {
+        summaryRoot.textContent = '';
+        const sLoading = this._el('div', { className: 'card' });
+        sLoading.appendChild(this._el('div', {
+          style: { padding: '28px', textAlign: 'center', color: '#64748b', fontSize: '14px' }
+        }, '⏳ 正在彙整全員出缺勤總表...'));
+        summaryRoot.appendChild(sLoading);
+      }
     }
 
     try {
@@ -393,15 +411,17 @@ window.AdminAttendance = Object.assign(window.AdminAttendance || {}, {
       }
       this.render();
     } catch (err) {
-      root.textContent = '';
-      const errCard = this._el('div', { className: 'card', style: { padding: '20px' } });
-      errCard.appendChild(this._el('div', {
-        style: { color: '#b91c1c', fontWeight: '700', marginBottom: '10px' }
-      }, '❌ 無法載入出缺勤系統：' + err.message));
-      const retryBtn = this._el('button', { type: 'button', className: 'btn btn-primary' }, '🔄 重新載入');
-      retryBtn.addEventListener('click', () => this.loadDashboard());
-      errCard.appendChild(retryBtn);
-      root.appendChild(errCard);
+      if (root) {
+        root.textContent = '';
+        const errCard = this._el('div', { className: 'card', style: { padding: '20px' } });
+        errCard.appendChild(this._el('div', {
+          style: { color: '#b91c1c', fontWeight: '700', marginBottom: '10px' }
+        }, '❌ 無法載入出缺勤系統：' + err.message));
+        const retryBtn = this._el('button', { type: 'button', className: 'btn btn-primary' }, '🔄 重新載入');
+        retryBtn.addEventListener('click', () => this.loadDashboard());
+        errCard.appendChild(retryBtn);
+        root.appendChild(errCard);
+      }
     } finally {
       this.state.loading = false;
     }
@@ -513,12 +533,30 @@ window.AdminAttendance = Object.assign(window.AdminAttendance || {}, {
       this.renderDailyDetailsSection(detailSlot, data);
     }
 
-    // ===== 第二區：獨立權限展開「統整面板」（僅限老闆／會計／超級管理員） =====
-    if (data.isAttendanceAdmin === true) {
-      root.appendChild(this._buildAdminSummaryPanel(data));
+    this._startClockTicker();
+    this.renderSummaryTab();
+  },
+
+  renderSummaryTab: function() {
+    const summaryRoot = document.getElementById('attendance-summary-root');
+    const data = this.state.dashboard;
+    if (!summaryRoot || !data) return;
+
+    summaryRoot.textContent = '';
+    if (data.isAttendanceAdmin !== true) {
+      const denyCard = this._el('div', { className: 'card', style: { padding: '24px', borderLeft: '4px solid #d97706' } });
+      denyCard.appendChild(this._el('h3', { style: { margin: '0 0 8px 0', color: '#92400e' } }, '🔒 權限受限'));
+      denyCard.appendChild(this._el('p', { style: { margin: '0', fontSize: '13.5px', color: '#475569' } },
+        '「全員出缺勤總表」僅限具備「出缺勤管理權限」（老闆／會計／超級管理員）之帳號檢視。請至左側「出缺勤打卡與每日明細」查看您的個人紀錄。'
+      ));
+      summaryRoot.appendChild(denyCard);
+      return;
     }
 
-    this._startClockTicker();
+    const prevExpanded = this.state.adminPanelExpanded;
+    this.state.adminPanelExpanded = true;
+    summaryRoot.appendChild(this._buildAdminSummaryPanel(data, true));
+    this.state.adminPanelExpanded = prevExpanded;
   },
 
   _buildPunchCard: function(data) {
@@ -756,15 +794,15 @@ window.AdminAttendance = Object.assign(window.AdminAttendance || {}, {
     return grid;
   },
 
-  // ================= 獨立權限展開：出缺勤統整面板（老闆／會計／超級管理員專屬） =================
+  // ================= 獨立側邊欄分頁：全員出缺勤總表（老闆／會計／超級管理員專屬） =================
 
-  _buildAdminSummaryPanel: function(data) {
-    const isExpanded = this.state.adminPanelExpanded === true;
+  _buildAdminSummaryPanel: function(data, isStandaloneTab) {
+    const isExpanded = isStandaloneTab ? true : (this.state.adminPanelExpanded === true);
     const panel = this._el('div', {
       className: 'card',
       id: 'att-admin-summary-panel',
       style: {
-        marginTop: '22px',
+        marginTop: isStandaloneTab ? '0' : '22px',
         border: '2px solid #0f766e',
         overflow: 'hidden'
       }
@@ -790,7 +828,7 @@ window.AdminAttendance = Object.assign(window.AdminAttendance || {}, {
     titleLine.appendChild(this._el('span', { className: 'pill pill-ok' }, '👑 老闆／會計專屬權限'));
     titleWrap.appendChild(titleLine);
     titleWrap.appendChild(this._el('p', { className: 'card-desc', style: { marginTop: '4px', color: '#0f766e' } },
-      '預設收合以保持個人面板簡潔。展開後可切換「今日數據、本週數據、本月數據、指定週期數據（不限時長）」。'
+      '獨立分頁檢視全員紀錄，可切換「今日數據、本週數據、本月數據、指定週期數據（不限時長）」。'
     ));
     head.appendChild(titleWrap);
 
@@ -814,7 +852,20 @@ window.AdminAttendance = Object.assign(window.AdminAttendance || {}, {
         this.render();
       }
     });
-    actions.appendChild(btnToggle);
+    if (!isStandaloneTab) {
+      actions.appendChild(btnToggle);
+    } else {
+      const btnRefresh = this._el('button', {
+        type: 'button',
+        className: 'btn btn-primary btn-xs',
+        style: { background: '#0f766e', borderColor: '#0f766e' }
+      }, '🔄 重新整理總表');
+      btnRefresh.addEventListener('click', () => {
+        this.state.adminPanelExpanded = true;
+        this.loadDashboard();
+      });
+      actions.appendChild(btnRefresh);
+    }
     head.appendChild(actions);
     panel.appendChild(head);
 
