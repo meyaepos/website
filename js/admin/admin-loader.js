@@ -74,6 +74,7 @@
     { path: './js/admin/pos/admin-pos-returns.js', v: '20261215d' },
     { path: './js/admin/pos/admin-pos-returns-p2.js', v: '20261215d' },
     { path: './js/admin/pos/admin-pos-cash.js', v: '20261209d' },
+    { path: './js/admin/pos/admin-invoice-panel.js', v: DEFAULT_VER },
 
     // 報表、六個月冷歸檔、網站設定、人員授權與出缺勤打卡
     { path: './js/admin/reports/admin-reports.js', v: '20261229d' },
@@ -104,15 +105,17 @@
     writeSafeScriptTag(SCRIPT_MANIFEST[i]);
   }
 
-  // 自動掛載「調整商品分類」區塊至進銷存商品管理頁面
+  // 自動掛載「調整商品分類」區塊與「光貿電子發票管理中心」
   function initMasterCatalogMounts() {
-    if (!window.AdminMasterCatalog || typeof window.AdminMasterCatalog.mountCategoryAdjustPanel !== 'function') {
-      return;
+    if (window.AdminMasterCatalog && typeof window.AdminMasterCatalog.mountCategoryAdjustPanel === 'function') {
+      var panelRoot = document.getElementById('master-cat-panel-root');
+      if (panelRoot && !panelRoot.dataset.mounted) {
+        panelRoot.dataset.mounted = '1';
+        window.AdminMasterCatalog.mountCategoryAdjustPanel(panelRoot);
+      }
     }
-    var panelRoot = document.getElementById('master-cat-panel-root');
-    if (panelRoot && !panelRoot.dataset.mounted) {
-      panelRoot.dataset.mounted = '1';
-      window.AdminMasterCatalog.mountCategoryAdjustPanel(panelRoot);
+    if (window.AdminInvoicePanel && typeof window.AdminInvoicePanel.init === 'function') {
+      window.AdminInvoicePanel.init();
     }
   }
 
