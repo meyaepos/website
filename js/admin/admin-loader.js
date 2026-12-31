@@ -41,6 +41,7 @@
 
     // 進銷存系統與供應商／中分類小分類基礎資料
     { path: './js/admin/inventory/admin-master-catalog.js', v: DEFAULT_VER },
+    { path: './js/admin/inventory/admin-master-bulk-edit.js', v: '20261231a' },
     { path: './js/admin/inventory/admin-inventory.js', v: '20261215d' },
     { path: './js/admin/inventory/admin-inventory-p2.js', v: '20261215d' },
     { path: './js/admin/inventory/admin-inventory-p3.js', v: '20261215d' },
@@ -105,7 +106,7 @@
     writeSafeScriptTag(SCRIPT_MANIFEST[i]);
   }
 
-  // 自動掛載「調整商品分類」區塊與「光貿電子發票管理中心」
+  // 自動掛載「調整商品分類」區塊至進銷存商品管理頁面
   function initMasterCatalogMounts() {
     if (window.AdminMasterCatalog && typeof window.AdminMasterCatalog.mountCategoryAdjustPanel === 'function') {
       var panelRoot = document.getElementById('master-cat-panel-root');
@@ -116,6 +117,9 @@
     }
     if (window.AdminInvoicePanel && typeof window.AdminInvoicePanel.init === 'function') {
       window.AdminInvoicePanel.init();
+    }
+    if (window.AdminMasterBulkEdit && typeof window.AdminMasterBulkEdit.init === 'function') {
+      window.AdminMasterBulkEdit.init();
     }
   }
 
