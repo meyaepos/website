@@ -1,8 +1,8 @@
 // 檔案路徑：GitHub / js/admin/pos/admin-invoice-panel.js
 /**
- * 光貿電子發票管理中心（後台獨立模組）
+ * 光貿電子發票管理中心（POS 系統內嵌獨立模組）
  * 職責：
- * 1. 於後台提供一鍵「🧾 電子發票管理」視窗（免改 Meya-hq-8k4x.html 即可直接開啟）
+ * 1. 內嵌於左側選單「POS 系統 ／ 電子發票管理（#pos-invoice-root）」，移除懸浮按鈕避免介面錯亂
  * 2. 支援日常操作：查雙統編設定狀態、查當月金額統計、查上傳狀態、查明細、作廢發票、
  *    開立測試／補開發票（含課稅別：應稅／零稅率／免稅）、開立／作廢折讓單、手機條碼驗證
  * 3. 統編反查（ban_query）保留為選填按鈕，不阻斷開立與管理測試流程
@@ -16,10 +16,12 @@ window.AdminInvoicePanel = (function () {
   'use strict';
 
   var state = {
-    overlayEl: null,
+    mounted: false,
+    rootEl: null,
     resultEl: null,
     statusBoxEl: null,
     summaryBoxEl: null,
+    ymInputEl: null,
     issuerCode: 'A',
     loading: false
   };
@@ -75,7 +77,7 @@ window.AdminInvoicePanel = (function () {
         wordBreak: 'break-word',
         fontSize: '12px',
         fontFamily: 'ui-monospace, Menlo, monospace',
-        maxHeight: '220px',
+        maxHeight: '240px',
         overflowY: 'auto'
       }
     }, text));
@@ -98,7 +100,7 @@ window.AdminInvoicePanel = (function () {
   async function refreshStatus() {
     if (!state.statusBoxEl) return;
     clear(state.statusBoxEl);
-    state.statusBoxEl.appendChild(el('span', { style: { color: '#64748b' } }, '讀取光貿設定狀態中…'));
+    state.statusBoxEl.appendChild(el('span', { style: { color: '#64748b', fontSize: '13px' } }, '讀取光貿設定狀態中…'));
     try {
       var res = await callApi('getInvoiceStatus', {});
       var d = res.data || {};
@@ -108,7 +110,7 @@ window.AdminInvoicePanel = (function () {
         style: {
           fontSize: '12px',
           fontWeight: '700',
-          padding: '2px 8px',
+          padding: '3px 9px',
           borderRadius: '999px',
           background: '#e0f2fe',
           color: '#0369a1',
@@ -119,7 +121,7 @@ window.AdminInvoicePanel = (function () {
         state.statusBoxEl.appendChild(el('span', {
           style: {
             fontSize: '12px',
-            padding: '2px 8px',
+            padding: '3px 9px',
             borderRadius: '999px',
             marginRight: '8px',
             background: c.configured ? '#dcfce7' : '#f1f5f9',
@@ -135,16 +137,17 @@ window.AdminInvoicePanel = (function () {
 
   async function refreshSummary(ym) {
     if (!state.summaryBoxEl) return;
+    var targetYm = ym || (state.ymInputEl ? state.ymInputEl.value : currentYm()) || currentYm();
     clear(state.summaryBoxEl);
     state.summaryBoxEl.appendChild(el('div', { style: { color: '#64748b', fontSize: '13px' } }, '統計載入中…'));
     try {
-      var res = await callApi('getInvoiceMonthlySummary', { yearMonth: ym || currentYm() });
+      var res = await callApi('getInvoiceMonthlySummary', { yearMonth: targetYm });
       var d = res.data || {};
       clear(state.summaryBoxEl);
       var grid = el('div', {
         style: {
           display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
+          gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))',
           gap: '10px'
         }
       });
@@ -153,17 +156,17 @@ window.AdminInvoicePanel = (function () {
           style: {
             border: '1px solid #e2e8f0',
             borderRadius: '10px',
-            padding: '10px 12px',
+            padding: '12px 14px',
             background: '#ffffff'
           }
         });
-        card.appendChild(el('div', { style: { fontWeight: '700', fontSize: '13px', marginBottom: '4px' } },
+        card.appendChild(el('div', { style: { fontWeight: '700', fontSize: '13.5px', marginBottom: '4px' } },
           c.code + ' 統編：' + c.name + (c.maskedTaxId ? ' (' + c.maskedTaxId + ')' : '')));
-        card.appendChild(el('div', { style: { fontSize: '12px', color: '#334155', lineHeight: '1.6' } },
+        card.appendChild(el('div', { style: { fontSize: '12.5px', color: '#334155', lineHeight: '1.65' } },
           '有效張數：' + (c.issuedCount || 0) + ' 張｜作廢：' + (c.voidedCount || 0) + ' 張'));
-        card.appendChild(el('div', { style: { fontSize: '12px', color: '#334155', lineHeight: '1.6' } },
+        card.appendChild(el('div', { style: { fontSize: '12.5px', color: '#334155', lineHeight: '1.65' } },
           '應稅：' + fmtMoney(c.salesAmount) + '｜零稅：' + fmtMoney(c.zeroTaxSalesAmount) + '｜免稅：' + fmtMoney(c.freeTaxSalesAmount)));
-        card.appendChild(el('div', { style: { fontSize: '13px', fontWeight: '700', color: '#0f766e', marginTop: '2px' } },
+        card.appendChild(el('div', { style: { fontSize: '13.5px', fontWeight: '700', color: '#0f766e', marginTop: '4px' } },
           '稅額：' + fmtMoney(c.taxAmount) + '｜含稅總計：' + fmtMoney(c.totalAmount)));
         grid.appendChild(card);
       });
@@ -231,92 +234,58 @@ window.AdminInvoicePanel = (function () {
       style: {
         border: '1px solid #e2e8f0',
         borderRadius: '12px',
-        padding: '12px 14px',
+        padding: '14px 16px',
         background: '#f8fafc',
-        marginBottom: '12px'
+        marginBottom: '14px'
       }
     });
     card.appendChild(el('div', {
-      style: { fontWeight: '700', fontSize: '14px', color: '#0f172a', marginBottom: '8px' }
+      style: { fontWeight: '700', fontSize: '14px', color: '#0f172a', marginBottom: '10px' }
     }, title));
     return card;
   }
 
-  function openModal() {
-    if (state.overlayEl) {
-      state.overlayEl.style.display = 'flex';
-      refreshStatus();
-      refreshSummary(currentYm());
-      return;
-    }
-
-    var overlay = el('div', {
-      id: 'amego-invoice-modal-overlay',
-      style: {
-        position: 'fixed',
-        inset: '0',
-        background: 'rgba(15, 23, 42, 0.55)',
-        zIndex: '9999',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        padding: '14px'
-      }
-    });
-    overlay.addEventListener('click', function (ev) {
-      if (ev.target === overlay) overlay.style.display = 'none';
-    });
-
-    var dialog = el('div', {
-      style: {
-        width: '100%',
-        maxWidth: '760px',
-        maxHeight: '90vh',
-        overflowY: 'auto',
-        background: '#ffffff',
-        borderRadius: '16px',
-        padding: '18px',
-        boxShadow: '0 20px 50px rgba(15,23,42,0.3)',
-        color: '#0f172a'
-      }
-    });
+  function buildPanelContent(container) {
+    clear(container);
 
     // Header
     var header = el('div', {
+      className: 'card-head',
       style: {
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'space-between',
-        marginBottom: '12px',
+        marginBottom: '14px',
         gap: '10px',
         flexWrap: 'wrap'
       }
     });
-    header.appendChild(el('h3', { style: { margin: '0', fontSize: '18px', fontWeight: '800' } }, '🧾 光貿電子發票管理中心'));
-    var closeBtn = makeBtn('關閉', '#475569', function () { overlay.style.display = 'none'; });
-    header.appendChild(closeBtn);
-    dialog.appendChild(header);
+    var titleWrap = el('div', {});
+    titleWrap.appendChild(el('h3', { style: { margin: '0 0 4px 0', fontSize: '18px', fontWeight: '800' } }, '🧾 光貿電子發票管理中心'));
+    titleWrap.appendChild(el('p', { className: 'card-desc', style: { margin: '0', fontSize: '13px', color: '#64748b' } },
+      '支援雙公司統編統計、發票狀態與明細查詢、開立測試／補開、折讓單管理；銷售單作廢與退換貨將自動聯動此處光貿 API。'));
+    header.appendChild(titleWrap);
 
-    // Status Bar + Issuer Selector
-    var statusBar = el('div', {
-      style: {
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'space-between',
-        flexWrap: 'wrap',
-        gap: '8px',
-        marginBottom: '12px'
-      }
-    });
-    state.statusBoxEl = el('div', {});
     var issuerSel = makeSelect([
       { value: 'A', label: '操作單位：統編 A' },
       { value: 'B', label: '操作單位：統編 B' }
     ], state.issuerCode);
     issuerSel.addEventListener('change', function () { state.issuerCode = issuerSel.value; });
-    statusBar.appendChild(state.statusBoxEl);
-    statusBar.appendChild(issuerSel);
-    dialog.appendChild(statusBar);
+    header.appendChild(issuerSel);
+    container.appendChild(header);
+
+    // Status Bar
+    var statusBar = el('div', {
+      style: {
+        display: 'flex',
+        alignItems: 'center',
+        flexWrap: 'wrap',
+        gap: '8px',
+        marginBottom: '12px'
+      }
+    });
+    state.statusBoxEl = statusBar;
+    container.appendChild(statusBar);
 
     // Result Banner
     state.resultEl = el('div', {
@@ -325,10 +294,10 @@ window.AdminInvoicePanel = (function () {
         border: '1px solid #0f766e',
         borderRadius: '10px',
         padding: '10px 12px',
-        marginBottom: '12px'
+        marginBottom: '14px'
       }
     });
-    dialog.appendChild(state.resultEl);
+    container.appendChild(state.resultEl);
 
     // Section 1: Monthly Summary
     var secSum = sectionCard('📊 當月雙統編金額統計');
@@ -338,19 +307,20 @@ window.AdminInvoicePanel = (function () {
       value: currentYm(),
       style: { padding: '7px 10px', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '13px' }
     });
+    state.ymInputEl = ymInput;
     sumRow.appendChild(ymInput);
     sumRow.appendChild(makeBtn('重新統計', '#0284c7', function () { refreshSummary(ymInput.value); }));
     secSum.appendChild(sumRow);
     state.summaryBoxEl = el('div', {});
     secSum.appendChild(state.summaryBoxEl);
-    dialog.appendChild(secSum);
+    container.appendChild(secSum);
 
     // Section 2: Query Status / Details / Void
     var secOps = sectionCard('🔍 發票查詢與作廢');
     var opsRow = el('div', { style: { display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' } });
-    var invInput = makeInput('發票號碼（例 AE30103626）', '', '190px');
-    var voidReasonInput = makeInput('作廢原因', '銷貨退回／輸入錯誤', '180px');
-    var saleIdInput = makeInput('關聯銷售單號（選填）', '', '170px');
+    var invInput = makeInput('發票號碼（例 AE30103626）', '', '200px');
+    var saleIdInput = makeInput('關聯銷售單號（選填）', '', '180px');
+    var voidReasonInput = makeInput('作廢原因', '銷貨退回／輸入錯誤', '190px');
     opsRow.appendChild(invInput);
     opsRow.appendChild(saleIdInput);
     opsRow.appendChild(voidReasonInput);
@@ -385,7 +355,7 @@ window.AdminInvoicePanel = (function () {
       } catch (e) { showResult('作廢失敗', e.message, true); }
     }));
     secOps.appendChild(opsBtns);
-    dialog.appendChild(secOps);
+    container.appendChild(secOps);
 
     // Section 3: Quick Issue (Test or Manual Reissue)
     var secIssue = sectionCard('⚡ 快速開立電子發票（支援測試與補開）');
@@ -401,9 +371,9 @@ window.AdminInvoicePanel = (function () {
     ], '應稅');
     var iName = makeInput('品名', '測試商品', '150px');
     var iAmt = makeInput('金額', '100', '90px');
-    var iBan = makeInput('買受人統編（三聯必填）', '', '160px');
+    var iBan = makeInput('買受人統編（三聯必填）', '', '165px');
     var iBuyer = makeInput('抬頭（選填）', '', '140px');
-    var iCarrier = makeInput('手機條碼（選填 /ABC1234）', '', '180px');
+    var iCarrier = makeInput('手機條碼（選填 /ABC1234）', '', '185px');
     iRow.appendChild(iType);
     iRow.appendChild(iTaxType);
     iRow.appendChild(iName);
@@ -451,14 +421,14 @@ window.AdminInvoicePanel = (function () {
       } catch (e) { showResult('開立失敗', e.message, true); }
     }));
     secIssue.appendChild(iBtns);
-    dialog.appendChild(secIssue);
+    container.appendChild(secIssue);
 
     // Section 4: Allowance
     var secAlw = sectionCard('↩️ 折讓單管理');
     var aRow = el('div', { style: { display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' } });
-    var aAmt = makeInput('折讓金額', '', '100px');
-    var aDate = makeInput('原發票日期 YYYYMMDD', '', '170px');
-    var aNo = makeInput('折讓單號（作廢用）', '', '170px');
+    var aAmt = makeInput('折讓金額', '', '110px');
+    var aDate = makeInput('原發票日期 YYYYMMDD', '', '180px');
+    var aNo = makeInput('折讓單號（作廢用）', '', '180px');
     aRow.appendChild(aAmt);
     aRow.appendChild(aDate);
     aRow.appendChild(aNo);
@@ -498,48 +468,62 @@ window.AdminInvoicePanel = (function () {
       } catch (e) { showResult('折讓作廢失敗', e.message, true); }
     }));
     secAlw.appendChild(aBtns);
-    dialog.appendChild(secAlw);
-
-    overlay.appendChild(dialog);
-    document.body.appendChild(overlay);
-    state.overlayEl = overlay;
-
-    refreshStatus();
-    refreshSummary(currentYm());
+    container.appendChild(secAlw);
   }
 
-  function ensureTriggerButton() {
-    if (document.getElementById('btn-open-amego-panel')) return;
-    var btn = el('button', {
-      id: 'btn-open-amego-panel',
-      type: 'button',
-      title: '開啟光貿電子發票管理中心',
-      style: {
-        position: 'fixed',
-        right: '16px',
-        bottom: '16px',
-        zIndex: '900',
-        padding: '10px 14px',
-        borderRadius: '999px',
-        border: '1px solid #0f766e',
-        background: '#0f766e',
-        color: '#ffffff',
-        fontWeight: '700',
-        fontSize: '13px',
-        boxShadow: '0 6px 18px rgba(15,118,110,0.35)',
-        cursor: 'pointer'
-      }
-    }, '🧾 電子發票');
-    btn.addEventListener('click', openModal);
-    document.body.appendChild(btn);
+  function removeLegacyFloatingButton() {
+    var legacyBtn = document.getElementById('btn-open-amego-panel');
+    if (legacyBtn && legacyBtn.parentNode) legacyBtn.parentNode.removeChild(legacyBtn);
+    var legacyOverlay = document.getElementById('amego-invoice-modal-overlay');
+    if (legacyOverlay && legacyOverlay.parentNode) legacyOverlay.parentNode.removeChild(legacyOverlay);
+  }
+
+  function mountInline() {
+    removeLegacyFloatingButton();
+    var root = document.getElementById('pos-invoice-root');
+    if (!root) return false;
+    state.rootEl = root;
+    if (!state.mounted) {
+      buildPanelContent(root);
+      state.mounted = true;
+    }
+    refreshStatus();
+    refreshSummary(state.ymInputEl ? state.ymInputEl.value : currentYm());
+    return true;
+  }
+
+  function openModal() {
+    // 相容舊呼叫：自動切換至左側「POS 系統 ／ 電子發票管理」分頁
+    var navItem = document.querySelector('.nav-item[data-tab="tab-pos-invoice"]');
+    if (navItem && typeof navItem.click === 'function') {
+      navItem.click();
+    }
+    mountInline();
   }
 
   function init() {
-    ensureTriggerButton();
+    removeLegacyFloatingButton();
+    var root = document.getElementById('pos-invoice-root');
+    if (root && !state.mounted) {
+      buildPanelContent(root);
+      state.mounted = true;
+    }
+    if (typeof AdminCore !== 'undefined' && typeof AdminCore.onTabActivated === 'function') {
+      AdminCore.onTabActivated('tab-pos-invoice', function () {
+        mountInline();
+      });
+    }
+    var navItem = document.querySelector('.nav-item[data-tab="tab-pos-invoice"]');
+    if (navItem) {
+      navItem.addEventListener('click', function () {
+        setTimeout(mountInline, 0);
+      });
+    }
   }
 
   return {
     init: init,
+    mountInline: mountInline,
     openModal: openModal,
     refreshStatus: refreshStatus,
     refreshSummary: refreshSummary
